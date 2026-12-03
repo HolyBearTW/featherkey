@@ -269,7 +269,7 @@ int wmain(int argc,wchar_t**argv) {
             return store->text;
         };
         wchar_t profile[MAX_PATH]{};require(GetEnvironmentVariableW(L"LOCALAPPDATA",profile,MAX_PATH)>0,1112);
-        auto file=std::wstring(profile)+L"\\Shanjie\\learning.tsv";
+        auto file=std::wstring(profile)+L"\\Featherkey\\learning.tsv";
         auto learningWritten = [&] { return GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES; };
         const auto picked = composeAndPick();
         if(scenario==L"privacy-transition"){
@@ -305,7 +305,9 @@ int wmain(int argc,wchar_t**argv) {
         require(store->text.starts_with(L"隔離測試前文") && compositions()==0,1110);
         bool paused=store->inputScope!=IS_DEFAULT||scenario==L"privacy-native-password"||
             scenario==L"privacy-property-unavailable";
-        if(scenario!=L"privacy-control")require(learningWritten()!=paused,1113);
+        const bool learned = learningWritten();
+        std::printf("privacy chosen=%u candidates=%u original_units=%zu final_units=%zu prefix_reads=%u file=%d\n",choice,length,original.size(),store->text.size(),store->prefixReads,learned);
+        if(scenario!=L"privacy-control")require(learned!=paused,1113);
         // The context lookup precedes the first composition write. TSF itself
         // reads the text store while applying edits, and those reads can vary.
         std::printf("privacy prefix_reads=%u prewrite_prefix_reads=%u (dummy text, isolated profile)\n",
