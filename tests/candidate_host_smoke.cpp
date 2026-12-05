@@ -156,8 +156,19 @@ int wmain(int argc,wchar_t** argv) {
             assert(longer > listed && back == listed);
             // Timed, with motion on: a width on screen between the two ends, moving one way, landing exactly.
             presenter.hide(); SetEnvironmentVariableW(L"SHANJIE_VERIFY_MOTION",L"1");
+            // The panel as drawn: while it glides the window keeps the larger size, so count the opaque columns
+            // across the panel's middle; the shadow beside it stays well under half alpha.
             auto currentWidth = [&]() -> LONG {
-                RECT r{}; GetClientRect(presenter.window(),&r); return r.right-MulDiv(32,dpi,96);
+                RECT r{}; GetClientRect(presenter.window(),&r);
+                BITMAPINFO info{}; info.bmiHeader.biSize = sizeof(info.bmiHeader); info.bmiHeader.biWidth = r.right; info.bmiHeader.biHeight = -r.bottom;
+                info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32; info.bmiHeader.biCompression = BI_RGB;
+                void* bits = nullptr; auto dc = CreateCompatibleDC(nullptr);
+                auto image = CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0); assert(image); auto old = SelectObject(dc,image);
+                SendMessageW(presenter.window(),WM_PRINTCLIENT,(WPARAM)dc,PRF_CLIENT); GdiFlush();
+                auto row = (const DWORD*)bits+(size_t)(r.bottom/2)*r.right;
+                auto drawn = (LONG)std::count_if(row,row+r.right,[](DWORD pixel) { return (pixel>>24) >= 128; });
+                SelectObject(dc,old); DeleteObject(image); DeleteDC(dc);
+                return drawn;
             };
             auto waitSettled = [&](double minMs,double quietMs,double maxMs) {
                 double started = clockMs(), lastTimer = started;
