@@ -291,7 +291,14 @@ pub struct Host {
     /// The panel surface of an earlier frame.
     backdrop: std::cell::RefCell<Backdrop>,
     /// The frame at rest that the entrance shrinks.
-    rest: std::cell::RefCell<Vec<u32>>,
+    rest: std::cell::RefCell<Rest>,
+}
+/// The frame at rest, and whether it still shows the panel as it is: a frame where only the entrance moves
+/// shrinks the one an earlier frame drew.
+#[derive(Default)]
+struct Rest {
+    pixels: Vec<u32>,
+    current: bool,
 }
 /// The text formats a measure uses, and their trimming signs.
 struct Formats {
@@ -851,6 +858,7 @@ impl Host {
                 self.wheel_delta = 0;
             }
             self.state = state;
+            self.rest.get_mut().current = false;
             self.vertical = vertical;
             self.theme = theme;
             self.size = size;
@@ -988,14 +996,20 @@ impl Host {
         let stride = buffer.width as usize;
         let mut rest = self.rest.borrow_mut();
         let Some(t) = progress(self.opened, NORMAL_MS as f32, SPRING) else {
-            *rest = Vec::new();
+            *rest = Rest::default();
             return self.draw(&mut Canvas::new(buffer.pixels_mut(), stride, w, h), panel);
         };
-        rest.resize((w * h) as usize, 0);
-        self.draw(&mut Canvas::new(&mut rest, w as usize, w, h), panel)?;
+        let still = progress(self.glide.map(|g| g.0), GLIDE_MS, GLIDE).is_none()
+            && progress(self.morph.map(|m| m.0), MORPH_MS, GLIDE).is_none();
+        if !(rest.current && still && rest.pixels.len() == (w * h) as usize) {
+            rest.current = false;
+            rest.pixels.resize((w * h) as usize, 0);
+            self.draw(&mut Canvas::new(&mut rest.pixels, w as usize, w, h), panel)?;
+        }
+        rest.current = still;
         let origin = ((SIDE * self.scale).round(), (TOP * self.scale).round());
         let anchor = (origin.0 + panel.0 / 2.0 * self.scale, origin.1 + if self.above { panel.1 * self.scale } else { 0.0 });
-        Canvas::new(buffer.pixels_mut(), stride, w, h).scaled(&rest, w, h, anchor, OPEN_SCALE + (1.0 - OPEN_SCALE) * t);
+        Canvas::new(buffer.pixels_mut(), stride, w, h).scaled(&rest.pixels, w, h, anchor, OPEN_SCALE + (1.0 - OPEN_SCALE) * t);
         Ok(())
     }
     /// Draws the panel at rest; while it glides the content keeps its resting layout, clipped to the panel.
@@ -1192,6 +1206,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
                 host.palette = p;
                 host.palette_for = (host.theme, host.appearance);
             }
+            host.rest.get_mut().current = false;
             if host.shown() {
                 let _ = host.display();
             }
@@ -1300,6 +1315,46 @@ mod appearance_tests {
             host.hide();
         }
         drop(host);std::env::remove_var("SHANJIE_VERIFY_UI");CoUninitialize();
+    }}
+}
+#[cfg(test)]
+mod entrance_tests {
+    use super::*;
+    #[test]
+    fn the_entrance_keeps_its_frame_at_rest_only_while_the_panel_holds_still() { unsafe {
+        use windows::Win32::System::Com::*;
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+        std::env::set_var("SHANJIE_VERIFY_UI", "1");
+        let mut host = Host::start(HWND::default(), None).unwrap();
+        let caret = RECT { left: 100, top: 100, right: 101, bottom: 140 };
+        let state = |selected| Snapshot { candidates: vec!["輕羽".into(), "候選視窗".into(), "文字輸入".into()], selected: Some(selected), total: 3, ..Default::default() };
+        // The frame the entrance shrinks is the panel as it would be drawn now.
+        let at_rest = |host: &Host| {
+            let (.., w, h) = host.frame(host.panel, 0, 0);
+            let mut fresh = vec![0u32; (w * h) as usize];
+            host.draw(&mut Canvas::new(&mut fresh, w as usize, w, h), host.panel).unwrap();
+            fresh
+        };
+        host.publish(state(0), 2, 16, true, caret, true).unwrap();
+        // Capture runs turn motion off, so the entrance is started by hand before each frame.
+        host.opened = Some(Instant::now());
+        host.display().unwrap();
+        let first = at_rest(&host);
+        assert!(host.rest.borrow().current && host.rest.borrow().pixels == first);
+        host.opened = Some(Instant::now());
+        host.display().unwrap();
+        assert!(host.rest.borrow().pixels == first, "a frame where only the entrance moves keeps the frame at rest");
+        host.opened = Some(Instant::now());
+        host.publish(state(1), 2, 16, true, caret, true).unwrap();
+        let moved = at_rest(&host);
+        assert!(moved != first && host.rest.borrow().pixels == moved, "a new selection during the entrance redraws it");
+        host.opened = Some(Instant::now());
+        host.glide = Some((Instant::now(), host.highlight().unwrap()));
+        host.display().unwrap();
+        assert!(!host.rest.borrow().current, "a frame while the highlight glides is not kept");
+        host.hide();
+        drop(host);
+        CoUninitialize();
     }}
 }
 #[cfg(test)]
