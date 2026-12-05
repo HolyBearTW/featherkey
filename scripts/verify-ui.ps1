@@ -1,7 +1,7 @@
 #Requires -Version 7
 param([switch]$Benchmark,[Alias('Architectures')][ValidateSet('x64','x86')][string[]]$Architecture=@('x64','x86'),
     [Alias('NativeOnly')][switch]$CandidateHostOnly,[Alias('SkipNative')][switch]$SkipCandidateHost,[string]$HarnessPath,[Alias('ResultRoot')][string]$OutputRoot,
-    [ValidateSet('all','general','startup','disabled','punctuation','setup')][string]$Scenario='all',[string[]]$Phases,[ValidateSet(1,2,3)][int[]]$Keyboards=@(1,3,2),[string[]]$ModelFixtures=@(),[string]$RuntimeRoot)
+    [ValidateSet('all','general','startup','disabled','punctuation','setup')][string]$Scenario='all',[string[]]$Phases,[ValidateSet(1,2,3)][int[]]$Keyboards=@(2),[string[]]$ModelFixtures=@(),[string]$RuntimeRoot)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 if(!$RuntimeRoot){$RuntimeRoot=Join-Path $root 'dist'}

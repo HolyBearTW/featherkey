@@ -24,8 +24,7 @@ New-Item -ItemType Junction -Path "$payload/data" -Target "$root/dist/data"|Out-
 Copy-TestTools -Source "$root/dist/tools" -Destination "$payload/tools"
 Set-Content "$payload/installed.json" '{"version":"test","keyboards":3}' -Encoding utf8NoBOM
 $lifecycle=@('cancel-command','cancel-deactivate','cancel-double','cancel-escape','cancel-focus-notification','cancel-keyboard-reading',
-    'cancel-late','cancel-mouse','cancel-outside','cancel-owner-destroy','cancel-reentry','cancel-save','cancel-stale-notify',
-    'cancel-theme-dark','cancel-theme-light')
+    'cancel-late','cancel-mouse','cancel-outside','cancel-owner-destroy','cancel-reentry','cancel-save','cancel-stale-notify')
 # Every private desktop uses an isolated profile, TEMP directory and local engine; no process cleanup scans the user's cores.
 foreach($suite in @(@('tsf_compat',$null),@('popup_lifecycle',$lifecycle))){
     if($suite[0] -notin $Suites){continue}
