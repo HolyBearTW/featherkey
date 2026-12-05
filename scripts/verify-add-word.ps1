@@ -36,9 +36,8 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
     Set-Content "$out/compile.cmd" $command -Encoding utf8NoBOM
     Invoke-Timed -Name "Compile add-word harness ($arch)" -Category 'build.cpp.harness' -Details @{architecture=$arch;source='tests/add_word_popup.cpp'} -Action { Invoke-HarnessBuild $command "$out/compile.cmd" $exe "$out/compile.log";if($LASTEXITCODE){throw "Add-word TSF harness compile failed: $arch"} }
     }
-    $previous=$env:LOCALAPPDATA; $previousTest=$env:SHANJIE_TEST_PROFILE; $previousHeadless=$env:SHANJIE_HEADLESS;$previousTheme=$env:SHANJIE_TEST_POPUP_THEME;$previousModel=$env:SHANJIE_TEST_POPUP_MODEL
+    $previous=$env:LOCALAPPDATA; $previousTest=$env:SHANJIE_TEST_PROFILE; $previousHeadless=$env:SHANJIE_HEADLESS;$previousModel=$env:SHANJIE_TEST_POPUP_MODEL
     try {
-        $env:SHANJIE_TEST_POPUP_THEME="$theme"
         $env:SHANJIE_TEST_POPUP_MODEL=$ModelId
         $env:LOCALAPPDATA=[IO.Path]::Combine($out,'profile'); $env:SHANJIE_TEST_PROFILE='1'; $env:SHANJIE_HEADLESS='1'
         # Elevated test hosts deliberately cannot auto-start a user core. Start
@@ -69,7 +68,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
             if($worker -and !$worker.HasExited){try{$worker.Kill();$worker.WaitForExit(5000)|Out-Null;$workerForceStopped=$true}catch{}}
             if(!$stopCompleted){Complete-TestStage -Stage $stopStage -Status 'failed' -Details @{architecture=$arch;pid=if($worker){$worker.Id}else{$null};worker_force_stopped=$workerForceStopped} -ErrorMessage $stopFailure;$stopCompleted=$true}
         } finally {
-            $env:LOCALAPPDATA=$previous; $env:SHANJIE_TEST_PROFILE=$previousTest; $env:SHANJIE_HEADLESS=$previousHeadless;$env:SHANJIE_TEST_POPUP_THEME=$previousTheme;$env:SHANJIE_TEST_POPUP_MODEL=$previousModel
+            $env:LOCALAPPDATA=$previous; $env:SHANJIE_TEST_PROFILE=$previousTest; $env:SHANJIE_HEADLESS=$previousHeadless;$env:SHANJIE_TEST_POPUP_MODEL=$previousModel
         }
         if($stopFailure){throw $stopFailure}
     }

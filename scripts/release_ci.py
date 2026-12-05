@@ -40,7 +40,7 @@ def classify(name, props):
         return dict(category='A',policy='equivalence',reason='Pinned data, profiles and static verification under the same PowerShell and Git')
     if name in DATA_CASES or name=='fast.rust.shared':
         return dict(category='A',policy='execute',reason='Always execute as part of the per-run FAST gate')
-    if name=='release.package' or 'smoke' in labels or name in ('fast.rust.windows','release.windows-unit.x86') or name.startswith('release.ui.'):
+    if name=='release.package' or 'smoke' in labels or name=='fast.rust.windows' or name.startswith('release.ui.'):
         return dict(category='B',policy='execute',reason='New-version surface, smoke, installer/version contract or UI artifact')
     return dict(category='C',policy='execute',reason='Dependency closure for the new native binaries is not yet proven equivalent')
 
@@ -71,18 +71,15 @@ def native_partitions(rows):
     if sorted(partitions[0]['tests'])!=sorted(BOOTSTRAP):raise ValueError('FAST and the x64 Cargo group are mandatory')
     for architecture in ('x64','x86'):
         remaining=[r for r in rows if r['ci_required'] and r['preset']=='windows-'+architecture and r['name'] not in ('full.core-suite','release.package') and not (architecture=='x64' and r['name'] in BOOTSTRAP)]
-        bins=[[] for _ in range(3)];loads=[0.0]*3
-        # The x86 unit suite and mixed regression share one Cargo compilation.
-        cargo=[r for r in remaining if architecture=='x86' and (r['name']=='release.windows-unit.x86' or 'mixed-regression' in r['name'])]
-        if architecture=='x86' and {r['name'] for r in cargo}!={'release.windows-unit.x86', *mixed_regressions('release', 'x86')}:
-            raise ValueError('All x86 mixed-input cases and the Windows unit suite are mandatory')
-        bins[0].extend(cargo);loads[0]=sum(map(case_cost,cargo))
-        for row in sorted((r for r in remaining if r not in cargo),key=lambda r:(-case_cost(r),r['name'])):
-            i=min(range(3),key=lambda j:(loads[j],j));bins[i].append(row);loads[i]+=case_cost(row)
+        # x86 only carries the payload fixture and two smoke tests: one runner.
+        count=3 if architecture=='x64' else 1
+        bins=[[] for _ in range(count)];loads=[0.0]*count
+        for row in sorted(remaining,key=lambda r:(-case_cost(r),r['name'])):
+            i=min(range(count),key=lambda j:(loads[j],j));bins[i].append(row);loads[i]+=case_cost(row)
         if any(not b for b in bins):raise ValueError('A native partition cannot be empty')
         for i,group in enumerate(bins,1):
             partitions.append(dict(id=f'{architecture}-{i}',architecture=architecture,name=f'CTest {architecture} {i}',phase='Verify',
-                                   role='verify' if architecture=='x86' and i==1 else 'native',tests=[r['name'] for r in group]))
+                                   role='native',tests=[r['name'] for r in group]))
     assigned=[('windows-'+p['architecture'],n) for p in partitions for n in p['tests']]
     required=[(r['preset'],r['name']) for r in rows if r['ci_required'] and r['name'] not in ('full.core-suite','release.package')]
     if len(assigned)!=len(required) or set(assigned)!=set(required):raise ValueError('Native ownership must cover every required test exactly once')

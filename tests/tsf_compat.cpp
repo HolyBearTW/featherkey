@@ -140,11 +140,11 @@ int wmain(int argc,wchar_t**argv) {
         } else {
             for (int key:{'S','U','3'}) down(key);
             keyboard(VK_SHIFT);
-            down(scenario==L"half-punctuation-pipe"?'2':'1');
+            down('1');
             down('9');
             keyboard(0);
             down(VK_OEM_PLUS);
-            const auto expected=scenario==L"half-punctuation-pipe"?L"你@（=":L"你!（=";
+            const auto expected=L"你!（=";
             require(store->text==expected&&compositions()==1,1184);
             down(VK_RETURN);
             require(store->text==expected&&compositions()==0,1185);

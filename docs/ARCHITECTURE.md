@@ -88,7 +88,7 @@ WinUI 3 self-contained unpackaged 程式（x64，.NET 10／Windows App SDK），
 
 示範（`TypingDemo`）是原生 XAML 元素加計時器，格與格之間的動作是 composition 動畫，沒有影片也沒有新相依。每一格的內容來自真實核心與 `tests/windows_interaction.cpp` 的結果（`QuickSetupDemos`）；Windows 關閉動畫時停在該腳本的關鍵畫面，不跑計時器。換頁、選擇、進度與完成（`Choreography`、`ChoiceCards`、`StepProgress`、`FinishMark`）都在 composition 執行緒上跑，不改版面。
 
-`verify-ui.ps1` 的 `--verify-quick-setup <資料夾> flow` 階段在獨立 profile 上檢查上述保存與按鍵、每個示範影格與最小視窗的溢出，並把每一步、換頁中途與完成動畫的影格存成 PNG（`build/ui-review-quick-setup/quick-setup`）。RenderTargetBitmap 看不到執行中的 composition 動畫，所以中途影格是把動畫停下，依同一組關鍵影格與曲線算出該時間點的值後直接設上去再擷取。
+`verify-ui.ps1` 的 `--verify-quick-setup <資料夾> flow` 階段在獨立 profile 上檢查上述保存與按鍵。
 
 ## 安裝與版本目錄
 
@@ -111,9 +111,7 @@ cmake --preset windows-x86                                     # Visual Studio 2
 ctest --preset windows-x64 --show-only
 ```
 
-分級規則、CTest 分類與舊流程覆蓋對照見 [Windows 驗收流程](TESTING.md)。TSF harness 用真正的 Windows context 與 edit session，鍵盤 sink 註冊以 ThreadProxy 代替；測試只用隔離 profile，不安裝或註冊輸入法。舊的 `verify.ps1`、`test-core.ps1` 與個別 `verify-*.ps1` 仍可供除錯與 benchmark 對照，日常驗收以 CTest 分級入口為準。
-
-這些舊入口不是 CTest 成功後的第二輪驗收。相同來源／產物、架構、參數、fixture 與環境的案例已實際通過就直接認列；必要缺項以 CTest 補跑。故障注入、舊 DLL 共存、前景操作等不同目的不能混算，專用入口依 [條件與實際差集](TESTING.md#專用驗收與實際差集) 選最小範圍。修改按鍵路徑或核心請求仍須 `measure-engine.ps1`，功能回歸不能取代其延遲量測。僅編譯或做開發候選包不自動啟動 FULL／RELEASE。
+分級規則與手動工具見 [Windows 驗收流程](TESTING.md)。TSF harness 用真正的 Windows context 與 edit session，鍵盤 sink 註冊以 ThreadProxy 代替；測試只用隔離 profile，不安裝或註冊輸入法。舊的 `verify.ps1`、`test-core.ps1` 與個別 `verify-*.ps1` 留作除錯用，日常驗收以 CTest 分級入口為準。
 
 出貨的詞庫／詞包與測試的 `data`、`eval` 透過 `export-upstream.ps1` 從固定 Git commit 匯出，停用該次匯出的換行轉換；不依 Windows 工作副本的 CRLF。`engine_lm`、`engine_replay` 與 `engine_newword` 含延遲斷言，與其他核心測試分開，逐套、逐案例執行。回收的建置輸出保留在 `.deleted_files`，打包時排除這些目錄。
 

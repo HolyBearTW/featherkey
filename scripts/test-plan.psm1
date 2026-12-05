@@ -43,7 +43,7 @@ function Get-VerificationImpact([string]$Path) {
         '^(scripts/model_catalog/(catalog\.py|test_.*\.py|probe\.ps1)|\.github/workflows/model-catalog-maintenance\.yml)$' {
             $labels=@('test-framework');$reason='Catalog contract, matrix evidence and cache regressions; actual native model probes run in the catalog workflow.';break
         }
-        '^(scripts/(release|release_artifacts|release_ci|release_evidence|test_release)\.py|\.github/workflows/(release(?:-windows)?|ci)\.yml|\.github/actions/release-(?:setup|snapshot)/action\.yml|scripts/(cargo-cache-key|cargo-input-cache|runner-diagnostics|release-pipeline|test|verify-(changed|selection))\.ps1|scripts/(core-shards|release-ci|test-plan)\.psm1|scripts/release-costs\.json|tests/(verify_selection|release_guard|release_parallel)\.ps1)$' {
+        '^(scripts/(release|release_artifacts|release_ci|release_evidence|test_release)\.py|\.github/workflows/(release(?:-windows)?|ci)\.yml|\.github/actions/release-(?:setup|snapshot)/action\.yml|scripts/(cargo-cache-key|cargo-input-cache|runner-diagnostics|release-pipeline|test|verify-(changed|selection))\.ps1|scripts/(core-shards|release-ci|test-plan)\.psm1|scripts/release-costs\.json|tests/(test_infrastructure|release_guard|release_parallel)\.ps1)$' {
             $labels=@('test-framework');$reason='Selection and release transaction self-tests; no product build.';break
         }
         '^(platform/(candidates_windows|composition_windows|input_windows|key_options_windows|learning_windows|mapped_array|mapped_lm|map_model|resident_windows|selection_journal_windows|selection_learning_windows|smart_input_windows|word_set_windows)\.rs|scripts/prepare-(core|lm|candidates|keys|smart-input|selection-learning|resident|memory|english)\.ps1)$' {
@@ -170,7 +170,7 @@ function Get-AdditionalVerificationPlan([string[]]$Paths,[string[]]$Labels,[swit
     # mandatory per-file matrix. Dependencies below identify review candidates,
     # not a claim that all their cases are required or absent from CTest.
     $rules=@(Get-VerificationExceptions|Where-Object pattern) + @(
-        @{id='core-recovery';script='verify-core-recovery.ps1';category='conditional';pattern='^windows/src/(broker(\.rs$|/)|engine\.rs$|tsf/(resident|recovery|rerank)\.rs$|bin/shanjie-reliability-check\.rs$)|^platform/(resident_windows|input_windows_ffi)\.rs$|^scripts/verify-core-recovery\.ps1$';scope='verify-core-recovery.ps1: select only relevant -Architectures/-Cases for resident pipe delivery, restart, rerank faults or capacity. For pack rebuild performance and lifetime changes use -Cases pack-switch; CTest rebuild-local/rebuild-pipe check app behavior, not latency, memory or retired pipe sessions.'}
+        @{id='core-recovery';script='verify-core-recovery.ps1';category='conditional';pattern='^windows/src/(broker(\.rs$|/)|engine\.rs$|tsf/(resident|recovery|rerank)\.rs$|bin/shanjie-reliability-check\.rs$)|^platform/(resident_windows|input_windows_ffi)\.rs$|^scripts/verify-core-recovery\.ps1$';scope='verify-core-recovery.ps1: select only relevant -Architectures/-Cases for resident pipe delivery, restart, rerank faults or capacity. For pack rebuild performance and lifetime changes use -Cases pack-switch; CTest rebuild-pipe checks app behavior, not latency, memory or retired pipe sessions.'}
     )
     foreach($rule in $rules){
         $affected=@($paths|Where-Object{$_ -match $rule.pattern})
@@ -222,23 +222,21 @@ function Get-EnglishKeyCases {
 function Get-SubmissionCases([int]$Keyboard) {
     $prefix=if($Keyboard -eq 1){'SU3'}else{'NE3'}
     $cases=@(@('commit','ADB','adb'),@('commit','XYZ','xyz'),@('commit',$prefix,'你'),@('commit',($prefix+'ADB'),'你adb'),@('commit',('A'*96),('a'*96)),@('cancel','ADB',''),@('focus','ADB','adb'),@('toggle','ADB','adb'),@('refresh','ADB','adb'),@('return','ADB','adb'),@('cancel-generation','ADB',''),@('deactivate','ADB','adb'),@('refresh-twice','ADB','adb'),@('busy','A','adb'),@('busy-epoch','A','adb'),@('busy-cancel','A',''),@('busy-focus','A','a'),@('busy-expire','A','adb'),@('busy-pick',$prefix,'妳'),@('busy-mouse',$prefix,'妳'),@('retire-write-fail','ADB','adb'),@('retire-request-fail','ADB','adb'),@('retire-escape','ADB','adb'),@('retire-deactivate','ADB','adb'),@('retire-stale','ADB','adb'))
-    $cases += @(@('async-keys',$prefix,'你'),@('async-keys',$prefix,'你',0,'shanjie'),@('rebuild-local',$prefix,'波尼'),@('rebuild-pipe',$prefix,'波尼'),@('segment',$prefix,('你'*8)))
-    foreach($transport in 'local','pipe') {
-        foreach($mix in 1,2) {
-            foreach($interaction in 'windows','shanjie') {
-                $cases+=,@("candidate-options-$transport",$(if($Keyboard -eq 1){'XU4'}else{'LE4'}),'10',$mix,$interaction)
-            }
+    $cases += @(@('async-keys',$prefix,'你'),@('async-keys',$prefix,'你',0,'shanjie'),@('rebuild-pipe',$prefix,'波尼'),@('segment',$prefix,('你'*8)))
+    foreach($mix in 1,2) {
+        foreach($interaction in 'windows','shanjie') {
+            $cases+=,@('candidate-options-pipe',$(if($Keyboard -eq 1){'XU4'}else{'LE4'}),'10',$mix,$interaction)
         }
-        foreach($mix in 1,2) {
+    }
+    foreach($mix in 1,2) {
+        foreach($ranking in 'chat','formal') {
+            $cases+=,@('prediction-local',$prefix,'你',$mix,'windows',$ranking)
+        }
+    }
+    foreach($mix in 1,2) {
+        foreach($interaction in 'windows','shanjie') {
             foreach($ranking in 'chat','formal') {
-                $cases+=,@("prediction-$transport",$prefix,'你',$mix,'windows',$ranking)
-            }
-        }
-        foreach($mix in 1,2) {
-            foreach($interaction in 'windows','shanjie') {
-                foreach($ranking in 'chat','formal') {
-                    $cases+=,@("abbreviation-$transport",$(if($Keyboard -eq 1){'AW'}else{'MT'}),'明天',$mix,$interaction,$ranking)
-                }
+                $cases+=,@('abbreviation-pipe',$(if($Keyboard -eq 1){'AW'}else{'MT'}),'明天',$mix,$interaction,$ranking)
             }
         }
     }

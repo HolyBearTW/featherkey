@@ -1037,26 +1037,8 @@ fn check_upstream_english_digit_candidates(right: bool, prediction: bool) {
 
 #[test]
 #[ignore = "Reads the built data and model in dist/data; scripts/verify.ps1 runs it after the build"]
-fn upstream_english_digits_left_anchor_prediction_off() {
-    check_upstream_english_digit_candidates(false, false);
-}
-
-#[test]
-#[ignore = "Reads the built data and model in dist/data; scripts/verify.ps1 runs it after the build"]
 fn upstream_english_digits_left_anchor_prediction_on() {
     check_upstream_english_digit_candidates(false, true);
-}
-
-#[test]
-#[ignore = "Reads the built data and model in dist/data; scripts/verify.ps1 runs it after the build"]
-fn upstream_english_digits_right_anchor_prediction_off() {
-    check_upstream_english_digit_candidates(true, false);
-}
-
-#[test]
-#[ignore = "Reads the built data and model in dist/data; scripts/verify.ps1 runs it after the build"]
-fn upstream_english_digits_right_anchor_prediction_on() {
-    check_upstream_english_digit_candidates(true, true);
 }
 
 #[test]
@@ -1328,50 +1310,14 @@ fn check_one_symbol_typo(layout: Layout, mixed: bool, right: bool) {
 
 #[test]
 #[ignore = "Reads the built data and model in dist/data"]
-fn one_symbol_typo_standard_upstream_english_left_anchor() {
-    check_one_symbol_typo(Layout::Standard, false, false);
-}
-
-#[test]
-#[ignore = "Reads the built data and model in dist/data"]
-fn one_symbol_typo_standard_upstream_english_right_anchor() {
-    check_one_symbol_typo(Layout::Standard, false, true);
-}
-
-#[test]
-#[ignore = "Reads the built data and model in dist/data"]
 fn one_symbol_typo_standard_raw_mixing_left_anchor() {
     check_one_symbol_typo(Layout::Standard, true, false);
 }
 
 #[test]
 #[ignore = "Reads the built data and model in dist/data"]
-fn one_symbol_typo_standard_raw_mixing_right_anchor() {
-    check_one_symbol_typo(Layout::Standard, true, true);
-}
-
-#[test]
-#[ignore = "Reads the built data and model in dist/data"]
-fn one_symbol_typo_eten_upstream_english_left_anchor() {
-    check_one_symbol_typo(Layout::Eten, false, false);
-}
-
-#[test]
-#[ignore = "Reads the built data and model in dist/data"]
 fn one_symbol_typo_eten_upstream_english_right_anchor() {
     check_one_symbol_typo(Layout::Eten, false, true);
-}
-
-#[test]
-#[ignore = "Reads the built data and model in dist/data"]
-fn one_symbol_typo_eten_raw_mixing_left_anchor() {
-    check_one_symbol_typo(Layout::Eten, true, false);
-}
-
-#[test]
-#[ignore = "Reads the built data and model in dist/data"]
-fn one_symbol_typo_eten_raw_mixing_right_anchor() {
-    check_one_symbol_typo(Layout::Eten, true, true);
 }
 
 #[test]

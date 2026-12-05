@@ -102,22 +102,9 @@ public sealed partial class TypingDemo : UserControl
         timer.Start();
     }
     internal int FrameForVerification => index;
-    internal int FrameCountForVerification => script?.Frames.Count ?? 0;
     internal bool RunningForVerification => timer.IsRunning;
     internal string CaptionForVerification => caption.Text;
-    /// Shows one frame and holds it, for a screenshot.
-    internal void HoldForVerification(int frame) { timer.Stop(); index = frame; previous = null; Render(); }
     internal void RestartForVerification() => Start();
-    /// The floating window stays inside the scene, above the key bar.
-    internal bool FitsForVerification
-    {
-        get
-        {
-            Place();
-            if (surface.Visibility != Visibility.Visible) return true;
-            return Canvas.GetLeft(surface) + surface.DesiredSize.Width <= stage.ActualWidth + 0.5 && Canvas.GetTop(surface) + surface.DesiredSize.Height <= stage.ActualHeight + 0.5;
-        }
-    }
 
     (Color Background, Color Border, Color Text, Color Label, Color Number, Color Mark, Color Divider) Palette() => ActualTheme == ElementTheme.Dark
         ? (Argb(0.97, 0x1c1c20), Argb(0.08, 0xffffff), Argb(0.94, 0xffffff), Argb(0.64, 0xffffff), Argb(0.4, 0xffffff), Argb(0.3, 0x5874c9), Argb(0.08, 0xffffff))

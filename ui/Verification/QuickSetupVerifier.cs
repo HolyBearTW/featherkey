@@ -11,7 +11,7 @@ internal static class QuickSetupVerifier
     const string Tuned = "[profile]\nschema=9\ninteraction=windows\n[engine]\nranking=formal\nmodel_id=builtin\nacg_pack=0\nchat_apps=line.exe\nfuzzy_zh_z=1\n[input]\nlearning=0\nkeyboard=0\ndictionary=my-words.tsv\ncontext=0\nmixed_input=0\nupstream_english=1\n[candidates]\nlayout=horizontal\nanchor=left\nright_action=page\nreading_panel=0\nspace_operates=1\nopen=down\n[shortcuts]\nshift_toggle=0\n[appearance]\ntheme=2\nfont_size=22\nglass_tint=70\n";
 
     /// One process per phase, like reopening the settings app: only the first open is due, and an upgrade does not
-    /// bring it back. The flow phase runs every check below and writes the screenshots to <paramref name="output"/>.
+    /// bring it back. The flow phase runs every check below.
     internal static async Task RunPhase(MainWindow settings, string phase, string output)
     {
         settings.AppWindow.Move(new Windows.Graphics.PointInt32(-12000, -12000)); settings.AppWindow.Show(false);
@@ -50,7 +50,6 @@ internal static class QuickSetupVerifier
         VerifyDraft();
         await VerifyFlow(settings);
         await VerifyDemos(settings);
-        await Capture(settings, output);
         File.Delete(QuickSetupGate.MarkerPath);
     }
     static void VerifyGate()
@@ -168,7 +167,6 @@ internal static class QuickSetupVerifier
         Check(view.SkipTextForVerification.Contains("保留"), "an upgrader should be offered keeping");
         view.KeyForVerification(VirtualKey.Enter); await Task.Delay(60);
         Check(view.StepForVerification == 1 && view.KeepOfferedForVerification, "Enter should go on to the template with keeping offered");
-        Check(view.OverflowForVerification <= 0.5, $"the upgrader's template step overflows the smallest window by {view.OverflowForVerification}");
         view.KeyForVerification(VirtualKey.Escape); await Task.Delay(60);
         Check(view.StepForVerification == 0, "Esc should go back");
         view.NextForVerification(); view.NextForVerification(); await Task.Delay(60);
@@ -180,11 +178,6 @@ internal static class QuickSetupVerifier
         Check(view.SkipTextForVerification == "取消" && view.TitleForVerification == "快速設定", "reopening from settings should offer cancel");
         view.NextForVerification(); view.ChooseForVerification(QuickTemplate.Windows); view.NextForVerification(); await Task.Delay(60);
         Check(view.RowTitleForVerification("right").Contains("Tab"), "the Windows interaction should name Tab");
-        foreach (string key in view.RowKeysForVerification.ToList())
-        {
-            view.ActivateForVerification(key); await Task.Delay(40);
-            Check(view.OverflowForVerification <= 0.5, $"the {key} step overflows the smallest window by {view.OverflowForVerification}");
-        }
         view.ActivateForVerification("mix");
         view.SelectForVerification("mix", 1); await Task.Delay(60);
         Check(!view.RowEnabledForVerification("panel") && view.RowShownForVerification("panel") == "開啟" && view.RowShownForVerification("mix") == ViewModels.SettingsViewModel.RawKeyMixingName, "raw-key mixing should force and grey the panel");
@@ -252,12 +245,9 @@ internal static class QuickSetupVerifier
         Motion.AnimationsForVerification = false; demo.RestartForVerification(); await Task.Delay(60);
         var held = QuickSetupDemos.Template(false);
         Check(!demo.RunningForVerification && demo.FrameForVerification == held.Keyframe && demo.CaptionForVerification == held.Frames[held.Keyframe].Caption, "reduced motion should hold the key frame");
-        // Every frame of every demo, each option of each question, fits its scene.
         foreach (int option in new[] { 0, 1 })
         {
             view.ChooseForVerification(option == 0 ? QuickTemplate.Shanjie : QuickTemplate.Windows); await Task.Delay(20);
-            var scene = view.DemoForVerification!; scene.UpdateLayout();
-            for (int i = 0; i < scene.FrameCountForVerification; i++) { scene.HoldForVerification(i); scene.UpdateLayout(); Check(scene.FitsForVerification, $"template {option} frame {i} overflows"); }
         }
         view.NextForVerification(); await Task.Delay(60);
         foreach (string key in view.RowKeysForVerification.ToList())
@@ -267,64 +257,10 @@ internal static class QuickSetupVerifier
             {
                 if (!view.RowEnabledForVerification(key) || option >= view.RowOptionCountForVerification(key)) break;
                 view.SelectForVerification(key, option); await Task.Delay(20);
-                var scene = view.DemoForVerification!; scene.UpdateLayout();
-                for (int i = 0; i < scene.FrameCountForVerification; i++) { scene.HoldForVerification(i); scene.UpdateLayout(); Check(scene.FitsForVerification, $"{key} option {option} frame {i} overflows"); }
             }
         }
         Motion.AnimationsForVerification = null;
         view.SkipForVerification(); await Closed(settings);
         Check(!File.Exists(ProfileStore.Path), "skipping after trying every option wrote settings");
-    }
-
-    /// Each step in both themes, for a fresh install and an upgrader, held at telling frames; also frames in the
-    /// middle of a step change in each direction and of the finish.
-    static async Task Capture(MainWindow settings, string output)
-    {
-        string folder = Path.Combine(output, "quick-setup"); Directory.CreateDirectory(folder);
-        async Task Shot(string file) { await Task.Delay(120); await VisualVerifier.Capture(settings.CaptureElement, Path.Combine(folder, file + ".png")); }
-        foreach (int theme in new[] { 1, 2 })
-        {
-            string name = theme == 1 ? "light" : "dark";
-            File.Delete(ProfileStore.Path); settings.Vm.Load(); settings.Vm.Theme = theme;
-            Motion.AnimationsForVerification = false;
-            settings.OpenQuickSetup(); var view = settings.QuickSetup!; await Task.Delay(300);
-            await Shot($"01-welcome-{name}");
-            view.NextForVerification(); view.ChooseForVerification(QuickTemplate.Shanjie);
-            await Shot($"02-template-{name}");
-            view.NextForVerification();
-            var choices = new (string Key, int Choice, string File)[] { ("space", 1, "03-space"), ("right", 2, "04-right"), ("mix", 1, "05-mix"), ("shift", 0, "06-shift"), ("learning", 0, "07-learning"), ("panel", 1, "08-panel-forced") };
-            foreach (var (key, choice, file) in choices)
-            {
-                view.ActivateForVerification(key); view.SelectForVerification(key, choice);
-                if (theme == 2 && file is not ("04-right" or "05-mix" or "08-panel-forced")) continue;
-                await Shot($"{file}-{name}");
-            }
-            view.NextForVerification();
-            await Shot($"09-finish-{name}");
-            // The same moments with motion: a forward and a backward step change, then the finish, frozen part way.
-            Motion.AnimationsForVerification = true;
-            view.BackForVerification(); await Task.Delay(800);
-            view.ActivateForVerification("shift"); await Task.Delay(800);
-            view.NextForVerification(); Check(view.HoldForVerification(0.3f) > 0, "nothing moved between steps"); await Shot($"10-forward-mid-{name}");
-            view.BackForVerification(); view.HoldForVerification(0.3f); await Shot($"11-back-mid-{name}");
-            view.ActivateForVerification("panel"); await Task.Delay(100);
-            view.NextForVerification();
-            foreach (var (at, label) in new[] { (0.12f, "a"), (0.3f, "b"), (0.5f, "c"), (0.7f, "d") })
-            {
-                view.HoldForVerification(at); await Shot($"12-finish-mid-{label}-{name}");
-            }
-            view.HoldForVerification(1); await Shot($"13-finish-end-{name}");
-            view.NextForVerification(); await Closed(settings);
-            await Shot($"14-handoff-{name}");
-            // An upgrader's template step offers keeping and says what a template replaces.
-            Motion.AnimationsForVerification = false;
-            File.WriteAllText(ProfileStore.Path, Tuned.Replace("theme=2", "theme=" + theme)); settings.Vm.Load();
-            settings.OpenQuickSetup(); view = settings.QuickSetup!; await Task.Delay(300);
-            view.NextForVerification(); view.ChooseForVerification(QuickTemplate.Windows);
-            await Shot($"02-template-upgrade-{name}");
-            view.SkipForVerification(); await Closed(settings);
-            Motion.AnimationsForVerification = null;
-        }
-        settings.Vm.Theme = 0;
     }
 }

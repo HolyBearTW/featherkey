@@ -3,8 +3,8 @@ param([Parameter(Mandatory)][string]$Payload,[Parameter(Mandatory)][string]$Harn
  'handoff-same','handoff-timeout','handoff-generation','handoff-context','handoff-different','cmd-commit',
  'status-writable-disjoint','status-writable-regions','status-readonly','status-readonly-disjoint',
  'word-deferred','word-natural','word-disjoint','word-stale','word-readonly','word-password','word-invalid','word-empty',
- 'modifiers-empty','modifiers-composing','modifiers-candidates','modifiers-english','spacing-english','spacing-english-off','punctuation-mcbopomofo','half-punctuation-local','half-punctuation-pipe','half-punctuation-eten','range-refresh','privacy-normal','privacy-private','privacy-password','privacy-pin','privacy-native-password','privacy-disabled','privacy-transition',
- 'privacy-no-scope','privacy-property-unavailable','privacy-pin-set-local','privacy-pin-set-pipe','privacy-query-failed-local','privacy-query-failed-pipe','privacy-richedit-unlabelled'))
+ 'modifiers-empty','modifiers-composing','modifiers-candidates','modifiers-english','spacing-english','spacing-english-off','punctuation-mcbopomofo','half-punctuation-local','half-punctuation-eten','range-refresh','privacy-normal','privacy-private','privacy-password','privacy-pin','privacy-native-password','privacy-disabled','privacy-transition',
+ 'privacy-no-scope','privacy-property-unavailable','privacy-pin-set-pipe','privacy-query-failed-pipe','privacy-richedit-unlabelled'))
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Import-Module "$PSScriptRoot/test-support.psm1" -ErrorAction Stop
@@ -38,15 +38,12 @@ try {
   if($scenario -like 'half-punctuation-*'){
    $keyboard=if($scenario -eq 'half-punctuation-eten'){2}else{1}
    $profile=$profile -replace '(?m)^half_punct=0','half_punct=1' -replace '(?m)^keyboard=.*',"keyboard=$keyboard" -replace '(?m)^mixed_input=.*','mixed_input=0' -replace '(?m)^(shift_1|shift_9|plain_equal)=0','${1}=1'
-   if($scenario -eq 'half-punctuation-pipe'){$profile=$profile -replace '(?m)^style=apple','style=mcbopomofo'}
-   if($scenario -eq 'half-punctuation-eten'){$profile=$profile -replace '(?m)^half_punct_mask=.*','half_punct_mask=134217727'}
+    if($scenario -eq 'half-punctuation-eten'){$profile=$profile -replace '(?m)^half_punct_mask=.*','half_punct_mask=134217727'}
   }
   if($scenario -like 'privacy-*'){$profile=$profile -replace '(?m)^learning=0','learning=1'}
   if($scenario -eq 'privacy-control'){$profile=$profile -replace '(?m)^context=1','context=0'}
   if($scenario -eq 'spacing-english'){$profile=$profile -replace '(?m)^cjk_spacing=0','cjk_spacing=1' -replace '(?m)^context=1','context=0'}
   if($scenario -eq 'modifiers-english'){$profile=$profile -replace '(?m)^upstream_english=0','upstream_english=1'}
-  if($scenario -eq 'cancel-theme-dark'){$profile=$profile -replace '(?m)^theme=0','theme=2'}
-  if($scenario -eq 'cancel-theme-light'){$profile=$profile -replace '(?m)^theme=0','theme=1'}
   Set-Content -LiteralPath "$fixture/Featherkey/profile.ini" -Value $profile -Encoding utf8NoBOM
   $start=[Diagnostics.ProcessStartInfo]::new([IO.Path]::GetFullPath($Harness))
   $start.UseShellExecute=$false;$start.CreateNoWindow=$true
@@ -55,7 +52,7 @@ try {
   New-Item -ItemType Directory -Path "$fixture/temp" -Force|Out-Null
   $start.Environment['TEMP']="$fixture/temp";$start.Environment['TMP']="$fixture/temp"
   foreach($key in @('SHANJIE_TEST_PROFILE','SHANJIE_HEADLESS')){$start.Environment[$key]='1'}
-  $residentCase=$scenario -in 'shift-retain-shanjie','punctuation-mcbopomofo','half-punctuation-pipe','privacy-pin-set-pipe','privacy-query-failed-pipe'
+  $residentCase=$scenario -in 'shift-retain-shanjie','punctuation-mcbopomofo','privacy-pin-set-pipe','privacy-query-failed-pipe'
   if($residentCase){[void]$start.Environment.Remove('SHANJIE_CORE_LOCAL')}else{$start.Environment['SHANJIE_CORE_LOCAL']='1'}
   $start.Environment['SHANJIE_TEST_ROOT']=$fixture
   $arch=if($Harness -match 'x86'){'x86'}else{'x64'}

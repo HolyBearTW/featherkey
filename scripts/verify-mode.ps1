@@ -2,8 +2,7 @@
 param(
     [ValidateSet('x64','x86')][string[]]$Architectures=@('x64','x86'),
     [string]$HarnessPath,
-    [string]$CaptureRoot
-,[string]$RuntimeRoot)
+    [string]$RuntimeRoot)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!$RuntimeRoot){$RuntimeRoot=Join-Path $root 'dist'}
@@ -16,10 +15,7 @@ if(!$HarnessPath){
     $vs=& "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     $vcvars=Join-Path $vs 'VC/Auxiliary/Build/vcvarsall.bat'
 }
-$captureBase=if($CaptureRoot){[IO.Path]::GetFullPath($CaptureRoot)}else{Join-Path $root 'build/mode-review'}
 foreach($architecture in $Architectures){
-    $capture=if($Architectures.Count -gt 1){Join-Path $captureBase $architecture}else{$captureBase}
-    New-Item -ItemType Directory -Path $capture -Force|Out-Null
     if($HarnessPath){
         $exe=[IO.Path]::GetFullPath($HarnessPath)
         if(!(Test-Path -LiteralPath $exe)){throw "Mode harness is missing: $exe"}
@@ -40,8 +36,8 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
             if($LASTEXITCODE){throw 'Mode harness build failed.'}
         }
     }
-    Invoke-Timed -Name "Mode surface smoke ($architecture)" -Category 'ui.mode-smoke' -Details @{architecture=$architecture;capture_root=$capture} -Action {
-        & $exe "$RuntimeRoot/$architecture/Featherkey.dll" $capture
+    Invoke-Timed -Name "Mode surface smoke ($architecture)" -Category 'ui.mode-smoke' -Details @{architecture=$architecture} -Action {
+        & $exe "$RuntimeRoot/$architecture/Featherkey.dll"
         if($LASTEXITCODE){throw "$architecture mode surface failed."}
     }
 }

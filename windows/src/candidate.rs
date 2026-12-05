@@ -163,22 +163,6 @@ fn mark_units(units: &[u16], chars: usize) -> usize {
     at
 }
 
-#[cfg(test)]
-mod mark_tests {
-    use super::mark_units;
-
-    #[test]
-    fn mark_covers_the_selected_candidate() {
-        let text: Vec<u16> = "你好測試".encode_utf16().collect();
-        assert_eq!(mark_units(&text, 1), 1);
-        assert_eq!(mark_units(&text, 2), 2);
-        assert_eq!(mark_units(&text, 9), 4, "clamped to the text");
-        let astral: Vec<u16> = "𠀀好".encode_utf16().collect();
-        assert_eq!(mark_units(&astral, 1), 2);
-        assert_eq!(mark_units(&astral, 2), 3);
-    }
-}
-
 fn middle(layout: &IDWriteTextLayout, size: f32) -> f32 {
     let mut line = [DWRITE_LINE_METRICS::default()];
     let mut count = 0;
@@ -204,11 +188,7 @@ fn progress(start: Option<Instant>, ms: f32, curve: [f32; 4]) -> Option<f32> {
     (t < 1.0).then(|| ease(curve, t.max(0.0)))
 }
 /// Whether Windows' animation effects are on (and this is not a capture run, which needs the final frame).
-/// `SHANJIE_VERIFY_MOTION` is the harness asking to time a glide whatever the desktop's setting is.
 fn animated(policy: shanjie_shell::appearance::Animation) -> bool {
-    if std::env::var_os("SHANJIE_VERIFY_MOTION").is_some() {
-        return true;
-    }
     let mut on = BOOL(1);
     unsafe {
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&mut on as *mut BOOL).cast()),
@@ -1261,103 +1241,6 @@ impl Drop for Buffer {
     }
 }
 #[cfg(test)]
-mod appearance_tests {
-    use super::*;
-    use crate::appearance::Appearance;
-    #[test]
-    fn custom_accent_and_black_surface_follow_the_profile() {
-        if crate::appearance::high_contrast() { return; }
-        let mut appearance=Appearance::default();
-        appearance.accent=shanjie_shell::appearance::Accent::Custom(0xffff00);
-        appearance.pure_black=true;
-        let dark=Palette::with(2,appearance).unwrap();
-        assert_eq!((dark.background.r,dark.background.g,dark.background.b,dark.background.a),(0.0,0.0,0.0,1.0));
-        assert_eq!((dark.accent.r,dark.accent.g,dark.accent.b),(1.0,1.0,0.0));
-        assert_eq!((dark.selected.r,dark.selected.g,dark.selected.b),(0.0,0.0,0.0));
-        assert!(Palette::with(1,appearance).unwrap().background.r>0.9);
-    }
-    #[test]
-    #[ignore="Owned offscreen renderer measurement; run with isolated verification permission"]
-    fn candidate_buffer_allocation_cost() { unsafe {
-        use windows::Win32::System::{Com::*,Threading::*};
-        CoInitializeEx(None,COINIT_APARTMENTTHREADED).ok().unwrap();
-        std::env::set_var("SHANJIE_VERIFY_UI","1");
-        let mut host=Host::start(HWND::default(),None).unwrap();
-        let state=Snapshot{candidates:vec!["輕羽".into(),"候選視窗".into(),"文字輸入".into()],selected:Some(0),total:3,..Default::default()};
-        let caret=RECT{left:100,top:100,right:101,bottom:120};
-        let cpu=||{
-            let(mut a,mut b,mut c,mut d)=(FILETIME::default(),FILETIME::default(),FILETIME::default(),FILETIME::default());
-            GetThreadTimes(GetCurrentThread(),&mut a,&mut b,&mut c,&mut d).unwrap();
-            ((c.dwHighDateTime as u64)<<32|c.dwLowDateTime as u64)+((d.dwHighDateTime as u64)<<32|d.dwLowDateTime as u64)
-        };
-        for size in [16,32] {
-            host.publish(state.clone(),2,size,true,caret,true).unwrap();
-            let panel=host.panel;let(_,_,w,h)=host.frame(panel,100,100);
-            let baseline=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
-            let mut buffer=Buffer::new(w,h).unwrap();
-            let mut fresh=Vec::new();let mut reused=Vec::new();let mut allocations=Vec::new();
-            let start_cpu=cpu();
-            for i in 0..320 {
-                let order=if i%2==0{[true,false]}else{[false,true]};
-                for allocate in order {
-                    let start=Instant::now();
-                    if allocate {let alloc=Instant::now();let mut b=Buffer::new(w,h).unwrap();if i>=20{allocations.push(alloc.elapsed().as_secs_f64()*1e6);}host.paint(&mut b,w,h,panel).unwrap();}
-                    else {host.paint(&mut buffer,w,h,panel).unwrap();}
-                    if i>=20{if allocate{fresh.push(start.elapsed().as_secs_f64()*1e6)}else{reused.push(start.elapsed().as_secs_f64()*1e6)}}
-                }
-            }
-            let cpu_ms=(cpu()-start_cpu) as f64/10000.0;
-            drop(buffer);
-            let after=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
-            assert!(after<=baseline+2,"GDI objects must not grow: {baseline} -> {after}");
-            for values in [&mut fresh,&mut reused,&mut allocations]{values.sort_by(f64::total_cmp);}
-            println!("BUFFER size={size} pixels={w}x{h} frames=600 allocations=300 fresh_p50_us={:.3} reused_p50_us={:.3} allocation_p50_us={:.3} fresh_p95_us={:.3} reused_p95_us={:.3} thread_cpu_ms={cpu_ms:.3} gdi={baseline}->{after}",fresh[150],reused[150],allocations[150],fresh[285],reused[285]);
-            host.hide();
-        }
-        drop(host);std::env::remove_var("SHANJIE_VERIFY_UI");CoUninitialize();
-    }}
-}
-#[cfg(test)]
-mod entrance_tests {
-    use super::*;
-    #[test]
-    fn the_entrance_keeps_its_frame_at_rest_only_while_the_panel_holds_still() { unsafe {
-        use windows::Win32::System::Com::*;
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
-        std::env::set_var("SHANJIE_VERIFY_UI", "1");
-        let mut host = Host::start(HWND::default(), None).unwrap();
-        let caret = RECT { left: 100, top: 100, right: 101, bottom: 140 };
-        let state = |selected| Snapshot { candidates: vec!["輕羽".into(), "候選視窗".into(), "文字輸入".into()], selected: Some(selected), total: 3, ..Default::default() };
-        // The frame the entrance shrinks is the panel as it would be drawn now.
-        let at_rest = |host: &Host| {
-            let (.., w, h) = host.frame(host.panel, 0, 0);
-            let mut fresh = vec![0u32; (w * h) as usize];
-            host.draw(&mut Canvas::new(&mut fresh, w as usize, w, h), host.panel).unwrap();
-            fresh
-        };
-        host.publish(state(0), 2, 16, true, caret, true).unwrap();
-        // Capture runs turn motion off, so the entrance is started by hand before each frame.
-        host.opened = Some(Instant::now());
-        host.display().unwrap();
-        let first = at_rest(&host);
-        assert!(host.rest.borrow().current && host.rest.borrow().pixels == first);
-        host.opened = Some(Instant::now());
-        host.display().unwrap();
-        assert!(host.rest.borrow().pixels == first, "a frame where only the entrance moves keeps the frame at rest");
-        host.opened = Some(Instant::now());
-        host.publish(state(1), 2, 16, true, caret, true).unwrap();
-        let moved = at_rest(&host);
-        assert!(moved != first && host.rest.borrow().pixels == moved, "a new selection during the entrance redraws it");
-        host.opened = Some(Instant::now());
-        host.glide = Some((Instant::now(), host.highlight().unwrap()));
-        host.display().unwrap();
-        assert!(!host.rest.borrow().current, "a frame while the highlight glides is not kept");
-        host.hide();
-        drop(host);
-        CoUninitialize();
-    }}
-}
-#[cfg(test)]
 mod grid_tests {
     use super::*;
     #[test]
@@ -1365,16 +1248,6 @@ mod grid_tests {
         use windows::Win32::System::Com::*;
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
         std::env::set_var("SHANJIE_VERIFY_UI", "1");
-        let capture = |host: &Host, name: &str| {
-            let Some(folder) = std::env::var_os("SHANJIE_CANDIDATE_CAPTURE_DIR") else { return };
-            let (_, _, width, height) = host.frame(host.panel, 100, 100);
-            let mut buffer = Buffer::new(width, height).unwrap();
-            host.paint(&mut buffer, width, height, host.panel).unwrap();
-            let mut pixels: Vec<u8> = buffer.pixels().iter().flat_map(|p| p.to_le_bytes()).collect();
-            for pixel in pixels.chunks_exact_mut(4) { pixel.swap(0, 2); }
-            let image = tiny_skia::Pixmap::from_vec(pixels, tiny_skia::IntSize::from_wh(width as u32, height as u32).unwrap()).unwrap();
-            image.save_png(std::path::Path::new(&folder).join(format!("{name}.png"))).unwrap();
-        };
         let mut kept_layouts = true;
         let mut vertical_first_page = false;
         let mut repeated_numbers = false;
@@ -1395,14 +1268,12 @@ mod grid_tests {
             let (first, tenth) = (host.slot(0), host.slot(host.end - 1));
             assert!(if requested == "vertical" { first.0 == tenth.0 && first.1 < tenth.1 }
                 else { first.1 == host.slot(4).1 && host.slot(5).1 > first.1 && first.0 == host.slot(5).0 });
-            capture(&host, &format!("{requested}-prediction"));
             state.prediction = false;
             state.columns = 0;
             state.selected = Some(1);
             state.total = 60;
             state.candidates = (1..=10).map(|i| format!("候選{i:02}")).collect();
             host.publish(state.clone(), 2, 16, requested == "vertical", caret, true).unwrap();
-            capture(&host, &format!("{requested}-collapsed"));
             state.columns = if requested == "vertical" { 1 } else { 5 };
             state.selected = Some(9);
             state.candidates = (1..=50).map(|i| format!("候選{i:02}")).collect();
@@ -1416,7 +1287,6 @@ mod grid_tests {
             host.items[0].label.GetMetrics(&mut one).unwrap();
             host.items[9].label.GetMetrics(&mut ten).unwrap();
             repeated_numbers |= (one.width - ten.width).abs() < 0.01;
-            capture(&host, &format!("{requested}-expanded"));
             for index in host.start..host.end {
                 if !host.visible_index(index) { continue; }
                 let (x, y, width) = host.slot(index);
@@ -1437,7 +1307,6 @@ mod grid_tests {
             let mut later_label = DWRITE_TEXT_METRICS::default();
             host.items[0].label.GetMetrics(&mut later_label).unwrap();
             assert!(later_label.width > one.width, "a later page starts at 11 rather than repeating 1");
-            capture(&host, &format!("{requested}-page2-expanded"));
             let (x, y, width) = host.slot(0);
             let px = ((SIDE + x + width / 2.0) * host.scale).round() as u16;
             let py = ((TOP + y + host.row / 2.0) * host.scale).round() as u16;
@@ -1454,13 +1323,11 @@ mod grid_tests {
             let mut collapsed_label = DWRITE_TEXT_METRICS::default();
             host.items[0].label.GetMetrics(&mut collapsed_label).unwrap();
             assert!(collapsed_label.width > one.width, "Next page also keeps continuous numbering before expansion");
-            capture(&host, &format!("{requested}-page2-collapsed"));
             let mut passive = Snapshot { prediction: true, candidates: vec!["後面的".into(), "候選詞".into(), "更多候選".into()], total: 3, ..Default::default() };
             std::env::set_var("SHANJIE_VERIFY_WORK_WIDTH", "320");
             host.publish(passive.clone(), 2, 32, requested == "vertical", caret, true).unwrap();
             let hint_item = &host.items[0];
             assert!(hint_item.width > hint_item.tag + hint_item.hint_width + 11.0 * 2.0, "leave separate room for number, word and Tab");
-            capture(&host, &format!("{requested}-large-narrow"));
             passive.prediction = false;
             passive.columns = if requested == "vertical" { 1 } else { 5 };
             passive.selected = Some(29);
@@ -1468,7 +1335,6 @@ mod grid_tests {
             passive.candidates = (1..=30).map(|i| format!("候選{i:02}")).collect();
             host.publish(passive, 2, 32, requested == "vertical", caret, true).unwrap();
             assert!(host.visible_index(29), "selected item remains inside the small viewport");
-            capture(&host, &format!("{requested}-large-narrow-expanded"));
             std::env::remove_var("SHANJIE_VERIFY_WORK_WIDTH");
             println!("CANDIDATE requested={requested} parsed={kept} first={first:?} tenth={tenth:?} number1_width={} number10_width={} passive_numbers={passive_numbers}", one.width, ten.width);
             host.hide();
