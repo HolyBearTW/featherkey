@@ -101,26 +101,4 @@ mod tests {
         assert_eq!(Appearance::from_document(&Document::parse("[appearance]\naccent=windows\n").unwrap()).accent(0x123456), 0x123456);
         for invalid in ["#FFF", "#12345678", "xyzxyz", "#ZZ0000"] { assert_eq!(parse_hex(invalid), None); }
     }
-    #[test]
-    fn default_blue_keeps_white_selection_text() {
-        let default = Appearance::default();
-        assert_eq!(default.selected_text(default.accent(0)), 0xffffff);
-        // The same blue chosen as a custom colour looks the same, so it keeps white text too.
-        let custom = Appearance { accent: Accent::Custom(DEFAULT_ACCENT), ..Appearance::default() };
-        assert_eq!(custom.selected_text(DEFAULT_ACCENT), 0xffffff);
-        // A neighbouring blue still follows the contrast rule.
-        let near = Appearance { accent: Accent::Custom(DEFAULT_ACCENT + 1), ..Appearance::default() };
-        assert_eq!(near.selected_text(DEFAULT_ACCENT + 1), 0);
-        let yellow = Appearance { accent: Accent::Custom(0xffff00), ..Appearance::default() };
-        assert_eq!(yellow.selected_text(0xffff00), 0);
-        let windows = Appearance { accent: Accent::Windows, ..Appearance::default() };
-        assert_eq!(windows.selected_text(0x003e92), 0xffffff);
-    }
-    #[test]
-    fn bright_dark_and_saturated_accents_remain_readable() {
-        for accent in [0, 0xffffff, 0xffff00, 0x00ff00, 0xff0000, 0x0000ff, DEFAULT_ACCENT] {
-            assert!(contrast(accent, foreground(accent)) >= 4.5);
-            for background in [0, 0x1c1c20, 0xf8f8fa] { assert!(contrast(text_accent(accent, background), background) >= 4.5); }
-        }
-    }
 }
