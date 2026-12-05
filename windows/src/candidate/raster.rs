@@ -126,13 +126,15 @@ fn blend(dst: u32, src: u32) -> u32 {
     src + scale(dst, 255 - (src >> 24))
 }
 
-/// Each channel of `a` toward `b` by `f / 256`.
-#[inline(always)]
-fn lerp(a: u32, b: u32, f: u32) -> u32 {
-    let g = 256 - f;
-    let rb = (((a & 0x00ff_00ff) * g + (b & 0x00ff_00ff) * f) >> 8) & 0x00ff_00ff;
-    let ag = (((a >> 8) & 0x00ff_00ff) * g + ((b >> 8) & 0x00ff_00ff) * f) & 0xff00_ff00;
-    rb | ag
+/// Each channel of the pixels in `a` toward those in `b` by the pixel's weight in 1/256, rounded down; two channels
+/// to a 32-bit lane.
+fn mix(out: &mut [u32], a: &[u32], b: &[u32], weights: impl Iterator<Item = u32>) {
+    for (((o, a), b), f) in out.iter_mut().zip(a).zip(b).zip(weights) {
+        let g = 256 - f;
+        let rb = (((a & 0x00ff_00ff) * g + (b & 0x00ff_00ff) * f) >> 8) & 0x00ff_00ff;
+        let ag = (((a >> 8) & 0x00ff_00ff) * g + ((b >> 8) & 0x00ff_00ff) * f) & 0xff00_ff00;
+        *o = rb | ag;
+    }
 }
 
 #[inline(always)]
@@ -243,13 +245,20 @@ impl<'a> Canvas<'a> {
             (p >> 8, (p & 255) as u32)
         };
         // Each row is first blended between its two source rows into `line`, padded with a transparent pixel on
-        // either side, then across.
-        let columns: Vec<(usize, u32)> = (0..self.width)
-            .map(|x| match place(x, anchor.0) {
+        // either side, then across. Across, the columns fall into runs whose pixels step through `line` one at a
+        // time: each run's columns and the pixel in `line` its first one starts from.
+        let (mut weights, mut runs) = (Vec::with_capacity(self.width as usize), Vec::<(usize, usize, usize)>::new());
+        for x in 0..self.width as usize {
+            let (i, f) = match place(x as i32, anchor.0) {
                 (sx, f) if (-1..width).contains(&sx) => ((sx + 1) as usize, f),
                 _ => (0, 0),
-            })
-            .collect();
+            };
+            weights.push(f);
+            match runs.last_mut() {
+                Some((first, end, start)) if *start + (x - *first) == i => *end = x + 1,
+                _ => runs.push((x, x + 1, i)),
+            }
+        }
         let (mut line, blank) = (vec![0u32; width as usize + 2], vec![0u32; width as usize]);
         let row = |y: i32| (0..height).contains(&y).then(|| &source[(y * width) as usize..][..width as usize]);
         for y in 0..self.height {
@@ -261,11 +270,10 @@ impl<'a> Canvas<'a> {
                 continue;
             }
             let (upper, lower) = (upper.unwrap_or(&blank), lower.unwrap_or(&blank));
-            for (m, (a, b)) in line[1..=width as usize].iter_mut().zip(upper.iter().zip(lower)) {
-                *m = lerp(*a, *b, fy);
-            }
-            for (pixel, &(i, f)) in out.iter_mut().zip(&columns) {
-                *pixel = lerp(line[i], line[i + 1], f);
+            mix(&mut line[1..=width as usize], upper, lower, std::iter::repeat(fy));
+            for &(first, end, start) in &runs {
+                let n = end - first;
+                mix(&mut out[first..end], &line[start..][..n], &line[start + 1..][..n], weights[first..end].iter().copied());
             }
         }
     }
@@ -1143,6 +1151,29 @@ mod tests {
         Canvas::new(&mut pixels, width as usize, width, height).scaled(&source, width, height, (20.0, 8.0), 0.96);
         let edge = pixels[10 * width as usize + 10];
         assert!((150..=158).contains(&(edge >> 24)), "the edge is filtered: {edge:#x}");
+        // Pixel by pixel, the same filter is down the column and then across, each channel rounded down.
+        let (width, height) = (37, 23);
+        let mut seed = 0x2545_f491u32;
+        let source: Vec<u32> = (0..width * height).map(|_| { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; seed }).collect();
+        let at = |x: i32, y: i32| if (0..width).contains(&x) && (0..height).contains(&y) { source[(y * width + x) as usize] } else { 0 };
+        let lerp = |a: u32, b: u32, f: u32| (0..4).map(|c| ((((a >> (8 * c)) & 255) * (256 - f) + ((b >> (8 * c)) & 255) * f) >> 8) << (8 * c)).sum::<u32>();
+        for (anchor, scale) in [((18.5, 0.0), 0.96), ((5.0, 23.0), 0.9), ((0.0, 0.0), 0.97), ((30.0, 11.0), 0.5), ((18.5, 23.0), 1.0)] {
+            let place = |q: i32, anchor: f32| {
+                let p = ((anchor + (q as f32 + 0.5 - anchor) / scale - 0.5) * 256.0).round() as i32;
+                (p >> 8, (p & 255) as u32)
+            };
+            let mut pixels = vec![0xdead_beef; (width * height) as usize];
+            Canvas::new(&mut pixels, width as usize, width, height).scaled(&source, width, height, anchor, scale);
+            for (y, x) in (0..height).flat_map(|y| (0..width).map(move |x| (y, x))) {
+                let ((sx, fx), (sy, fy)) = (place(x, anchor.0), place(y, anchor.1));
+                let expected = if (-1..width).contains(&sx) {
+                    lerp(lerp(at(sx, sy), at(sx, sy + 1), fy), lerp(at(sx + 1, sy), at(sx + 1, sy + 1), fy), fx)
+                } else {
+                    0
+                };
+                assert_eq!(pixels[(y * width + x) as usize], expected, "({x}, {y}) toward {anchor:?} at {scale}");
+            }
+        }
     }
 
     #[test]
