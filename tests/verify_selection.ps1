@@ -26,6 +26,7 @@ Expect 'Cargo cache keys and content-verified metadata are workflow-only changes
 Expect 'ui' @('ui/Controls/Switch.cs') $false @('settings-ui','candidate-host')
 Expect 'add-word' @('windows/src/word_helper.rs') $false @('windows','word','popup-lifecycle')
 Expect 'candidate' @('windows/src/candidate.rs') $false @('windows','candidate-host','tsf-compat')
+Expect 'candidate renderer' @('windows/src/candidate/raster.rs') $false @('windows','candidate-host','tsf-compat')
 Expect 'CLI rowstats remains a manually requested special test' @('scripts/verify-rowstats.ps1') $false @('test-framework')
 Expect 'model manager fixture' @('tests/model_sources_fixture.py') $false @('settings-ui','candidate-host')
 Expect 'installer' @('windows/src/installer/progress.rs') $false @('windows')
