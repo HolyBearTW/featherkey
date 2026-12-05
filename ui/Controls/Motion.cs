@@ -114,33 +114,6 @@ internal sealed class Choreography
         batch.End();
     }
 
-    /// Stops every animation and sets the values it would have <paramref name="progress"/> of the way through.
-    internal int FreezeForVerification(float progress)
-    {
-        double now = progress * total;
-        foreach (var track in tracks)
-        {
-            float local = track.Ms <= 0 ? 1 : (float)Math.Clamp((now - track.Delay) / track.Ms, 0, 1);
-            object value = track.At(Bezier(track.Curve, local));
-            track.Target.StopAnimation(track.Property);
-            if (track.Element is { } element)
-            {
-                // The element's own visual is drawn by XAML for the capture, so the frozen value goes on XAML properties.
-                if (track.Property == "Opacity") element.Opacity = (float)value;
-                else if (value is Vector3 move) element.RenderTransform = new TranslateTransform { X = move.X, Y = move.Y };
-                continue;
-            }
-            switch (track.Target, track.Property, value)
-            {
-                case (Visual v, "Opacity", float f): v.Opacity = f; break;
-                case (Visual v, "Scale", Vector3 f): v.Scale = f; break;
-                case (Visual v, "Offset", Vector3 f): v.Offset = f; break;
-                case (CompositionGeometry g, "TrimEnd", float f): g.TrimEnd = f; break;
-                case (CompositionRoundedRectangleGeometry g, "Size", Vector2 f): g.Size = f; break;
-            }
-        }
-        return tracks.Count;
-    }
     /// The eased fraction of a CSS-style cubic Bézier at time x.
     static float Bezier((float X1, float Y1, float X2, float Y2) p, float x)
     {

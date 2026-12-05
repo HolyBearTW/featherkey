@@ -4,12 +4,11 @@
 #include <cstdio>
 #include <algorithm>
 #include <vector>
-#include "native_capture.h"
 HMODULE module = nullptr;
 long objects = 0;
 int wmain(int argc,wchar_t** argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    assert(argc == 2 || argc == 3); module = LoadLibraryW(argv[1]); assert(module);
+    assert(argc == 2); module = LoadLibraryW(argv[1]); assert(module);
     auto loadIcon = reinterpret_cast<intptr_t(__cdecl*)(bool)>(GetProcAddress(module,"sj_mode_icon")); assert(loadIcon);
     for (bool mode : {true,false}) for (int iconSize : {0,16,20,24}) {
         HICON icon = iconSize ? (HICON)LoadImageW(module,MAKEINTRESOURCEW(mode?101:102),IMAGE_ICON,iconSize,iconSize,0) : (HICON)loadIcon(mode); assert(icon);
@@ -43,14 +42,8 @@ int wmain(int argc,wchar_t** argv) {
         RECT bounds{}; GetWindowRect(window,&bounds); assert(bounds.right < -10000 && bounds.bottom < -10000);
         assert(GetForegroundWindow() == foreground && SendMessageW(window,WM_MOUSEACTIVATE,0,0) == MA_NOACTIVATE);
         assert(GetWindowLongPtrW(window,GWL_EXSTYLE) & WS_EX_LAYERED);
-        if (argc == 3) captureNative(window,std::filesystem::path(argv[2])/L"mode-chinese.bmp",true);
         indicator.hide(); assert(!IsWindowVisible(window)); indicator.show(caret,144,false);
-        if (argc == 3) captureNative(window,std::filesystem::path(argv[2])/L"mode-english-144.bmp",true);
         GetWindowRect(window,&bounds); assert(bounds.right-bounds.left == 42);
-        if (argc == 3) for (auto dpi : {96u,120u,144u,192u}) for (auto chineseMode : {true,false}) {
-            indicator.show(caret,dpi,chineseMode);
-            captureNative(window,std::filesystem::path(argv[2])/((chineseMode ? L"chinese-" : L"english-")+std::to_wstring(dpi)+L".bmp"),true);
-        }
         auto deadline = GetTickCount64()+2500;
         while (IsWindowVisible(window) && GetTickCount64() < deadline) {
             MSG message; while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) { TranslateMessage(&message); DispatchMessageW(&message); }

@@ -125,7 +125,7 @@ internal static class SetupVerifier
             card.Host.AppWindow.Move(new PointInt32(-12000, -12000));
             card.Host.AppWindow.Show(false);
             await Task.Delay(400);
-            await VisualVerifier.Capture(card.CaptureElement, Path.Combine(output, $"update-card-{theme.ToString().ToLowerInvariant()}.png"));
+            card.CaptureElement.UpdateLayout();
         }
     }
 
@@ -174,13 +174,13 @@ internal static class SetupVerifier
             Check(!install.PrimaryEnabledForVerification, "Next was enabled before the install status loaded");
             install.ShowStatusErrorForVerification("找不到安裝程式的資料檔。");
             await Task.Delay(300);
-            await VisualVerifier.Capture(install.CaptureElement, Path.Combine(output, $"setup-status-error-{suffix}.png"));
+            install.CaptureElement.UpdateLayout();
             install.ShowStatus(upgrade);
             Check(install.PrimaryEnabledForVerification && install.PrimaryForVerification == "下一步", "Welcome page actions failed");
-            await VisualVerifier.Capture(install.CaptureElement, Path.Combine(output, $"setup-welcome-{suffix}.png"));
+            install.CaptureElement.UpdateLayout();
             install.Show(SetupWindow.Page.Keyboard);
             Check(install.KeyboardForVerification == 2 && install.PrimaryForVerification == "安裝", "Keyboard page did not keep the installed choice");
-            await VisualVerifier.Capture(install.CaptureElement, Path.Combine(output, $"setup-keyboard-{suffix}.png"));
+            install.CaptureElement.UpdateLayout();
 
             install.Show(SetupWindow.Page.Progress);
             foreach (var line in new[] {
@@ -190,27 +190,27 @@ internal static class SetupVerifier
             Check(install.PrimaryForVerification == "", "Actions were available during the install");
             var steps = install.StepsForVerification;
             Check(steps[0].State == StepState.Succeeded && steps[1].State == StepState.Running && steps[2].State == StepState.Pending, "Step states did not follow progress");
-            await VisualVerifier.Capture(install.CaptureElement, Path.Combine(output, $"setup-progress-{suffix}.png"));
+            install.CaptureElement.UpdateLayout();
             install.Apply(SetupEvent.Parse("""{"stage":"Copy","status":"succeeded","message":""}""")!);
             install.Apply(SetupEvent.Parse("""{"stage":"Validate","status":"failed","message":"x64 安裝註冊校驗失敗。"}""")!);
             install.Apply(SetupEvent.Parse("""{"stage":"Rollback","status":"started","message":""}""")!);
             install.Finish(new(SetupOutcome.Failed, "安裝未完成，已回復安裝前狀態：x64 安裝註冊校驗失敗。\n紀錄：C:\\Program Files\\Featherkey\\.installer-recovery\\1"));
             Check(steps.Any(s => s.Stage == "Rollback" && s.State == StepState.Failed) && install.PrimaryForVerification == "關閉", "Failed install page failed");
-            await VisualVerifier.Capture(install.CaptureElement, Path.Combine(output, $"setup-failed-{suffix}.png"));
+            install.CaptureElement.UpdateLayout();
 
             var done = Open(false, theme);
             done.ShowStatus(fresh);
             done.Finish(new(SetupOutcome.Succeeded, "已更新輕羽注音，並設定登入後啟動常駐核心。"));
             Check(done.PrimaryForVerification == "開啟設定" && done.StepsForVerification.All(s => s.State == StepState.Pending), "Completed install page failed");
-            await VisualVerifier.Capture(done.CaptureElement, Path.Combine(output, $"setup-done-{suffix}.png"));
+            done.CaptureElement.UpdateLayout();
 
             var uninstall = Open(true, theme);
             uninstall.ShowStatus(upgrade);
             Check(uninstall.PrimaryForVerification == "解除安裝", "Uninstall page actions failed");
-            await VisualVerifier.Capture(uninstall.CaptureElement, Path.Combine(output, $"uninstall-{suffix}.png"));
+            uninstall.CaptureElement.UpdateLayout();
             uninstall.Finish(new(SetupOutcome.Cancelled, "已取消系統管理員權限要求，沒有修改任何內容。"));
             Check(uninstall.PrimaryForVerification == "關閉", "Cancelled uninstall page failed");
-            await VisualVerifier.Capture(uninstall.CaptureElement, Path.Combine(output, $"uninstall-cancelled-{suffix}.png"));
+            uninstall.CaptureElement.UpdateLayout();
         }
     }
 

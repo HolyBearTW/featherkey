@@ -10,22 +10,6 @@ using Windows.Storage.Streams;
 namespace Shanjie_UI.Verification;
 internal static class VisualVerifier
 {
-    internal static async Task Capture(FrameworkElement element, string path)
-    {
-        element.UpdateLayout();
-        // Assertions read the controls, never these images; rendering one costs two passes and 600 ms.
-        if (Environment.GetEnvironmentVariable("SHANJIE_VERIFY_VISUAL") != "1") return;
-        var bitmap = new RenderTargetBitmap(); await bitmap.RenderAsync(element);
-        // An offscreen window needs a rendered frame before its native navigation transition settles.
-        await Task.Delay(600); await bitmap.RenderAsync(element);
-        var pixels = await bitmap.GetPixelsAsync();
-        using var stream = new InMemoryRandomAccessStream();
-        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
-        using var reader = DataReader.FromBuffer(pixels); byte[] bytes = new byte[pixels.Length]; reader.ReadBytes(bytes);
-        encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, bytes);
-        await encoder.FlushAsync(); stream.Seek(0);
-        using var output = File.Create(path); await stream.AsStreamForRead().CopyToAsync(output);
-    }
     /// A rescan after download rebuilds the list; the selector must still show the draft model, without prompting or saving.
     private static async Task VerifyModelRescans(MainWindow settings)
     {
@@ -97,7 +81,7 @@ internal static class VisualVerifier
             if (windows) foreach (int theme in new[] { 1, 2 })
             {
                 settings.Vm.Theme = theme; await Task.Delay(100);
-                await Capture(settings.CaptureElement, Path.Combine(output, $"zhuyin-mode-{theme}.png"));
+                settings.CaptureElement.UpdateLayout();
             }
             toggle.SetToggleForVerification(false); settings.Vm.Save(); settings.Vm.Load();
             if (settings.Vm.ZhuyinOnly) throw new InvalidDataException("Pure Zhuyin opt-out was not saved");
@@ -183,7 +167,7 @@ internal static class VisualVerifier
                 if (portrait.PixelWidth == 0 || portrait.UriSource != catalog.Contributors[i].Portrait)
                     throw new InvalidDataException("Bundled contributor portrait failed: " + catalog.Contributors[i].Login);
             }
-            if (feature != "model-picker") await Capture(settings.CaptureElement, Path.Combine(output, $"contributors-{theme}.png"));
+            if (feature != "model-picker") settings.CaptureElement.UpdateLayout();
             foreach (int width in feature == "contributors" ? Array.Empty<int>() : new[] { 840, 1000 })
             {
                 settings.AppWindow.Resize(new Windows.Graphics.SizeInt32(width, 680));
@@ -201,9 +185,9 @@ internal static class VisualVerifier
                 for (DependencyObject parent = choices; parent is not null; parent = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(parent))
                     if (parent is Microsoft.UI.Xaml.Controls.ScrollViewer viewport && viewport.ScrollableWidth > 0.5)
                         throw new InvalidDataException($"Model menu has horizontal overflow: {viewport.ScrollableWidth}");
-                await Capture((FrameworkElement)choices.Parent, Path.Combine(output, $"model-menu-{theme}-{width}.png"));
+                ((FrameworkElement)choices.Parent).UpdateLayout();
                 picker.CloseOptions();
-                await Capture(settings.CaptureElement, Path.Combine(output, $"model-picker-{theme}-{width}.png"));
+                settings.CaptureElement.UpdateLayout();
             }
         }
         settings.Vm.RefreshModels(installed.Where(m => m.Id != Models.ModelCatalog.Builtin)); settings.Vm.SelectModel(chosen);
@@ -274,7 +258,7 @@ internal static class VisualVerifier
         settings.Vm.Load(); await Task.Delay(80); Check();
         File.WriteAllLines(Path.Combine(output, "disabled-rows.txt"), disabled.Order());
         settings.ShowSection(MainWindow.Pages.Composition); await Task.Delay(80);
-        await Capture(settings.CaptureElement, Path.Combine(output, "disabled-settings.png"));
+        settings.CaptureElement.UpdateLayout();
         settings.ShowSection(MainWindow.Pages.General);
     }
 
@@ -298,7 +282,7 @@ internal static class VisualVerifier
         if (heading.ActualHeight <= 0 || heading.TransformToVisual(card).TransformPoint(default).Y >= 0
             || !ReferenceEquals(options.Parent, card) || options.Visibility != Visibility.Collapsed)
             throw new InvalidDataException("The punctuation heading and closed half-width options must belong to the same section");
-        await Capture(settings.CaptureElement, Path.Combine(output, "punctuation-off.png"));
+        settings.CaptureElement.UpdateLayout();
 
         toggle.SetToggleForVerification(true);
         await Task.Delay(100);
@@ -310,7 +294,7 @@ internal static class VisualVerifier
         var bounds = options.TransformToVisual(card).TransformBounds(new Windows.Foundation.Rect(0, 0, options.ActualWidth, options.ActualHeight));
         if (keys.Items.Count != 27 || keys.ActualHeight <= 0 || bounds.Left < 0 || bounds.Right > card.ActualWidth + 1)
             throw new InvalidDataException("The half-width punctuation grid must fit the settings card");
-        await Capture(settings.CaptureElement, Path.Combine(output, "punctuation-expanded.png"));
+        settings.CaptureElement.UpdateLayout();
 
         vm.Keyboard = 3;
         await Task.Delay(80);
@@ -502,7 +486,7 @@ internal static class VisualVerifier
         if(!rejectedHex || !File.ReadAllBytes(Models.ProfileStore.Path).SequenceEqual(validAppearance))throw new InvalidDataException("Invalid HEX changed saved settings");
         settings.Vm.AccentColor="#FFFF00";settings.Vm.Preset(true);
         if(settings.Vm.AccentMode!=2 || !settings.Vm.PureBlack || settings.Vm.AnimationMode!=1)throw new InvalidDataException("Preset replaced personal appearance");
-        settings.ShowAppearance();await Task.Delay(150);await Capture(settings.CaptureElement,Path.Combine(output,"settings-custom-black.png"));
+        settings.ShowAppearance();await Task.Delay(150);settings.CaptureElement.UpdateLayout();
         foreach(bool systemMotion in new[]{false,true}) {
             Controls.Motion.SystemAnimationsForVerification=systemMotion;
             foreach(int mode in new[]{0,1,2}) {
@@ -512,7 +496,7 @@ internal static class VisualVerifier
         }
         Controls.Motion.SystemAnimationsForVerification=null;
         settings.Vm.AccentMode=1;settings.Vm.AnimationMode=0;settings.Vm.PureBlack=false;
-        await Task.Delay(150);await Capture(settings.CaptureElement,Path.Combine(output,"settings-system-accent.png"));
+        await Task.Delay(150);settings.CaptureElement.UpdateLayout();
         settings.Vm.AccentMode=0;settings.Vm.AccentColor="#5874C9";settings.Vm.Save();
         // The single right-arrow selector migrates old switches and persists all three choices in both modes.
         string beforeRight = File.ReadAllText(Models.ProfileStore.Path);
@@ -545,7 +529,7 @@ internal static class VisualVerifier
             var bounds = rightChoice.TransformToVisual(scroll).TransformBounds(new Windows.Foundation.Rect(0, 0, rightChoice.ActualWidth, rightChoice.ActualHeight));
             if (rightChoice.ActualWidth < 140 || rightChoice.ActualHeight <= 0 || bounds.Top < 0 || bounds.Bottom > scroll.ActualHeight)
                 throw new InvalidDataException("Right-arrow selector is outside the settings viewport");
-            await Capture(settings.CaptureElement, Path.Combine(output, $"candidate-right-action-{(windowsMode ? "windows" : "shanjie")}.png"));
+            settings.CaptureElement.UpdateLayout();
         }
         File.WriteAllText(Models.ProfileStore.Path, beforeRight); settings.Vm.Load();
         // 0.6.0: per-key punctuation and a shared preset round-trip that keeps personal data.
@@ -622,10 +606,10 @@ internal static class VisualVerifier
             for (int page = 0; page < MainWindow.Pages.Count; page++)
             {
                 settings.ShowSection(page); await Task.Delay(350);
-                await Capture(settings.CaptureElement, Path.Combine(output, $"settings-{theme}-{page}.png"));
+                settings.CaptureElement.UpdateLayout();
             }
             settings.ShowSection(0); settings.SaveDraft(); await Task.Delay(350);
-            await Capture(settings.CaptureElement, Path.Combine(output, $"settings-{theme}-saved.png"));
+            settings.CaptureElement.UpdateLayout();
             // The status bar in each severity; the app has no warning message yet, so that one is sample text.
             foreach (var (severity, name, text) in new[] {
                 (Microsoft.UI.Xaml.Controls.InfoBarSeverity.Success, "success", "快速設定已套用。"),
@@ -634,21 +618,21 @@ internal static class VisualVerifier
                 (Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error, "error", "無法儲存設定：存取被拒。") })
             {
                 settings.ShowFeedbackForVerification(severity, text); await Task.Delay(350);
-                await Capture(settings.CaptureElement, Path.Combine(output, $"settings-{theme}-status-{name}.png"));
+                settings.CaptureElement.UpdateLayout();
             }
             settings.ShowSection(MainWindow.Pages.Dictionary); settings.Vm.DictionaryText = "invalid"; settings.SaveDraft(); await Task.Delay(350);
-            await Capture(settings.CaptureElement, Path.Combine(output, $"settings-{theme}-error.png"));
+            settings.CaptureElement.UpdateLayout();
             settings.Vm.DictionaryText = ""; settings.LoadProfile(false); settings.ShowSection(MainWindow.Pages.Candidates); await Task.Delay(350);
-            await Capture(settings.CaptureElement, Path.Combine(output, $"settings-{theme}-shanjie.png"));
+            settings.CaptureElement.UpdateLayout();
             settings.LoadProfile(true); await Task.Delay(350);
-            await Capture(settings.CaptureElement, Path.Combine(output, $"settings-{theme}-error-then-preset.png"));
+            settings.CaptureElement.UpdateLayout();
             settings.Vm.Theme = theme; settings.ShowModelOptions(); await Task.Delay(350);
-            await Capture(settings.CaptureElement, Path.Combine(output, $"settings-{theme}-models.png"));
-            settings.ShowAdvancedKeys(); await Task.Delay(350); await Capture(settings.CaptureElement, Path.Combine(output, $"settings-{theme}-advanced-keys.png"));
-            settings.ShowCandidateKeys(); await Task.Delay(350); await Capture(settings.CaptureElement, Path.Combine(output, $"settings-{theme}-candidate-keys.png"));
-            settings.ShowSpaceOptions(); await Task.Delay(350); await Capture(settings.CaptureElement, Path.Combine(output, $"settings-{theme}-space.png"));
-            settings.ShowAppearance(); await Task.Delay(350); await Capture(settings.CaptureElement, Path.Combine(output, $"settings-{theme}-appearance.png"));
-            settings.ShowDictionary(); await Task.Delay(350); await Capture(settings.CaptureElement, Path.Combine(output, $"settings-{theme}-dictionary.png"));
+            settings.CaptureElement.UpdateLayout();
+            settings.ShowAdvancedKeys(); await Task.Delay(350); settings.CaptureElement.UpdateLayout();
+            settings.ShowCandidateKeys(); await Task.Delay(350); settings.CaptureElement.UpdateLayout();
+            settings.ShowSpaceOptions(); await Task.Delay(350); settings.CaptureElement.UpdateLayout();
+            settings.ShowAppearance(); await Task.Delay(350); settings.CaptureElement.UpdateLayout();
+            settings.ShowDictionary(); await Task.Delay(350); settings.CaptureElement.UpdateLayout();
         }
         settings.Close();
     }

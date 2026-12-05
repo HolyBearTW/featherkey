@@ -24,7 +24,6 @@ std::string utf8(const std::wstring& value);
 using Microsoft::WRL::ComPtr;
 #include "thread_proxy.h"
 #include "local_notify.h"
-#include "native_capture.h"
 class EditProbe final : public Microsoft::WRL::RuntimeClass<
     Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, ITfEditSession> {
 public:
@@ -189,8 +188,7 @@ int wmain(int argc,wchar_t** argv) {
  std::wstring mode=argv[2],sequence=argv[3],expected=argv[4];
  const bool candidateMouse=mode==L"candidate-mouse";
  const bool candidateOptions=mode.starts_with(L"candidate-options-");
- const bool captureCandidates=candidateOptions&&GetEnvironmentVariableW(L"SHANJIE_CANDIDATE_CAPTURE_DIR",nullptr,0)>0;
- const bool nativeCandidates=captureCandidates||candidateMouse;
+ const bool nativeCandidates=candidateMouse;
  if(nativeCandidates){SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);SetEnvironmentVariableW(L"SHANJIE_HEADLESS",nullptr);SetEnvironmentVariableW(L"SHANJIE_VERIFY_UI",L"1");}
  const bool digitBatch=mode==L"input-digits";
  auto desktopName=L"Shanjie.Submission."+std::to_wstring(GetCurrentProcessId());
@@ -316,12 +314,6 @@ int wmain(int argc,wchar_t** argv) {
      require(window&&IsWindowVisible(window),1313);
      return window;
    };
-   auto capture=[&](const wchar_t* layout,const wchar_t* action,const wchar_t* stage){
-     if(!captureCandidates||!windows||!raw||sequence!=L"XU4")return;
-     const auto window=nativeWindow();
-     wchar_t folder[32768]{};require(GetEnvironmentVariableW(L"SHANJIE_CANDIDATE_CAPTURE_DIR",folder,32768)>0,1314);std::filesystem::create_directories(folder);
-     captureNative(window,std::filesystem::path(folder)/(mode+L"-"+interaction+L"-"+layout+L"-"+action+L"-"+stage+L".bmp"));
-   };
    if(candidateMouse) {
      auto wheel=[&](short delta) {
        SendMessageW(nativeWindow(),WM_MOUSEWHEEL,MAKEWPARAM(0,delta),0);
@@ -442,14 +434,14 @@ int wmain(int argc,wchar_t** argv) {
      require(press(VK_SPACE),1320);wait([&]{return count()==pageSize&&word(0)==words[10];});require(press(VK_PRIOR),1321);wait([&]{return count()==pageSize&&word(0)==words[0];});
      require(press(VK_RIGHT),1322);pump();
      if(std::wstring_view(action)==L"none") {
-       require(count()==pageSize&&selection()==1&&word(0)==words[0],1323);capture(layout,action,L"one-step");
-       for(int i=0;i<9;++i)require(press(VK_RIGHT),1324);wait([&]{return count()==pageSize&&word(0)==words[10]&&selection()==0;});capture(layout,action,L"next-page");
+       require(count()==pageSize&&selection()==1&&word(0)==words[0],1323);
+       for(int i=0;i<9;++i)require(press(VK_RIGHT),1324);wait([&]{return count()==pageSize&&word(0)==words[10]&&selection()==0;});
        if(windows){require(press(VK_TAB),1325);wait([&]{return count()==pageSize&&word(0)==words[10]&&selection()==1;});}else{require(!press(VK_TAB),1326);wait([&]{return !row();});}
      } else if(std::wstring_view(action)==L"page") {
-       wait([&]{return count()==pageSize&&word(0)==words[10]&&selection()==0;});capture(layout,action,L"next-page");
+       wait([&]{return count()==pageSize&&word(0)==words[10]&&selection()==0;});
        if(windows){require(press(VK_TAB),1327);wait([&]{return count()==pageSize&&word(0)==words[20]&&selection()==0;});}else{require(!press(VK_TAB),1328);wait([&]{return !row();});}
      } else {
-       wait([&]{return count()>=30&&selection()==0;});capture(layout,action,L"expanded");
+       wait([&]{return count()>=30&&selection()==0;});
        require(press(VK_RIGHT),1329);wait([&]{return selection()==(std::wstring_view(layout)==L"vertical"?10u:1u);});require(press(VK_DOWN),1330);wait([&]{return selection()==(std::wstring_view(layout)==L"vertical"?11u:6u);});
        if(windows) {
          clear();

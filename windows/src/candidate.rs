@@ -188,11 +188,7 @@ fn progress(start: Option<Instant>, ms: f32, curve: [f32; 4]) -> Option<f32> {
     (t < 1.0).then(|| ease(curve, t.max(0.0)))
 }
 /// Whether Windows' animation effects are on (and this is not a capture run, which needs the final frame).
-/// `SHANJIE_VERIFY_MOTION` is the harness asking to time a glide whatever the desktop's setting is.
 fn animated(policy: shanjie_shell::appearance::Animation) -> bool {
-    if std::env::var_os("SHANJIE_VERIFY_MOTION").is_some() {
-        return true;
-    }
     let mut on = BOOL(1);
     unsafe {
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&mut on as *mut BOOL).cast()),

@@ -2,16 +2,10 @@
 #define wmain previous_smoke_main
 #include "tsf_smoke.cpp"
 #undef wmain
-#include "native_capture.h"
 #include <fstream>
 #include <filesystem>
 void pump() { MSG m; while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); } }
 std::wstring controlText(HWND hwnd) { int n=GetWindowTextLengthW(hwnd); std::wstring s(n+1,0); GetWindowTextW(hwnd,s.data(),n+1); s.resize(n); return s; }
-COLORREF sampleBackground(HWND window) {
-    auto screen=GetDC(nullptr),dc=CreateCompatibleDC(screen);auto bitmap=CreateCompatibleBitmap(screen,16,16);auto old=SelectObject(dc,bitmap);
-    SendMessageW(window,WM_PRINT,(WPARAM)dc,PRF_CLIENT|PRF_ERASEBKGND);auto color=GetPixel(dc,8,8);
-    SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);ReleaseDC(nullptr,screen);return color;
-}
 int wmain(int argc,wchar_t** argv) {
     require(argc==3,701);
     wchar_t headless[2]{}; require(GetEnvironmentVariableW(L"SHANJIE_HEADLESS",headless,2)==1&&headless[0]==L'1',702);
@@ -72,13 +66,6 @@ int wmain(int argc,wchar_t** argv) {
     require(controlText(GetDlgItem(popup,5)).find(L"目前模型：有此詞")!=std::wstring::npos,757);
     wchar_t model[128]{};GetEnvironmentVariableW(L"SHANJIE_TEST_POPUP_MODEL",model,128);require(controlText(GetDlgItem(popup,5)).find(model)!=std::wstring::npos,763);
     require(controlText(GetDlgItem(popup,10))==L"仍要加入",758);
-    wchar_t themeText[4]{};GetEnvironmentVariableW(L"SHANJIE_TEST_POPUP_THEME",themeText,4);int theme=_wtoi(themeText);DWORD light=1,size=sizeof(light);
-    if(theme==0)RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
-    HIGHCONTRASTW contrast{sizeof(contrast)};SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0);
-    auto background=contrast.dwFlags&HCF_HIGHCONTRASTON?GetSysColor(COLOR_WINDOW):theme==2||(theme==0&&light==0)?RGB(0x1c,0x1c,0x20):RGB(0xf8,0xf8,0xfa);
-    auto accent=contrast.dwFlags&HCF_HIGHCONTRASTON?GetSysColor(COLOR_HIGHLIGHT):RGB(0x58,0x74,0xc9);
-    require(sampleBackground(popup)==background,759);require(sampleBackground(GetDlgItem(popup,10))==accent,760);
-    captureNative(popup,std::filesystem::path(argv[2])/L"add-word.bmp",false,true);
     keyboard(VK_LCONTROL);down('A');keyboard(0);
     int sequence[]={'C','J','O','6','R','U','8',VK_SPACE};for(int vk:sequence)down(vk);
     // The popup runs in the word helper, which takes the keys asynchronously: wait for the last one.

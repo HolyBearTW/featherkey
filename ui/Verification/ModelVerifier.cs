@@ -125,7 +125,7 @@ internal static class ModelVerifier
                 var viewport=(Microsoft.UI.Xaml.Controls.ScrollViewer)settings.FindName("ContentScroll");
                 var bounds=advisoryList.TransformToVisual(viewport).TransformBounds(new Windows.Foundation.Rect(0,0,advisoryList.ActualWidth,advisoryList.ActualHeight));
                 Check(bounds.Top>=-1&&bounds.Bottom<=viewport.ViewportHeight+1,"settings advisory cards fit the visible page: theme "+selectedTheme);
-                await VisualVerifier.Capture(settings.CaptureElement,Path.Combine(output,$"model-advisory-cards-{selectedTheme}.png"));
+                settings.CaptureElement.UpdateLayout();
             }
             settings.Vm.Theme=theme;
             foreach(var size in new[]{new Windows.Graphics.SizeInt32(840,680),new Windows.Graphics.SizeInt32(640,560)})
@@ -151,7 +151,7 @@ internal static class ModelVerifier
                             $"model notes and final hint can be read to the bottom at {size.Width}x{size.Height}: {bounds}");
                     }
                     Check(content.ScrollableHeight>0&&Math.Abs(content.VerticalOffset-content.ScrollableHeight)<1,"long model notes scroll to their full end");
-                    await VisualVerifier.Capture(dialog,Path.Combine(output,$"model-notes-{size.Width}.png"));
+                    dialog.UpdateLayout();
                 }finally{dialog.Hide();await showing;settings.AppWindow.Resize(windowSize);}
             }
             settings.Vm.RefreshModels(ModelCatalog.Installed());string original=settings.Vm.ModelId;int prompts=0;
@@ -247,6 +247,6 @@ internal static class ModelVerifier
         Check(ModelCatalog.Issues().Any(x=>x.Contains(v4.Id)),"invalid local packages have a visible explanation");
         await File.WriteAllBytesAsync(table,original);
         settings.Vm.RefreshModels(ModelCatalog.Installed());settings.Vm.SelectModel(ModelCatalog.Builtin);
-        settings.ShowModelOptions();await Task.Delay(350);await VisualVerifier.Capture(settings.CaptureElement,Path.Combine(output,"model-manager.png"));
+        settings.ShowModelOptions();await Task.Delay(350);settings.CaptureElement.UpdateLayout();
     }
 }
