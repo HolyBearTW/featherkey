@@ -13,6 +13,7 @@ Closes #
 - [ ] `scripts/test.ps1 -Level AFFECTED`
 - [ ] `scripts/test.ps1 -Level FULL`（整合前）
 - [ ] `scripts/test.ps1 -Level RELEASE`（發布前）
+- [ ] 一次性檢查（外觀、效能等；腳本不 commit，結果寫在下方）
 - [ ] 實機確認（寫在下方）
 - [ ] 已註明未執行的測試及原因
 
