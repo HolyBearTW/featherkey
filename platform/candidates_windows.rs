@@ -422,7 +422,7 @@ mod windows_grid_tests {
         for ch in "su3".chars() { e.key(Key::ch(ch, 0)).unwrap(); }
         e.key(Key::new(KeyKind::Down)).unwrap();
         let out = e.key(Key::new(KeyKind::Down)).unwrap();
-        assert_eq!(out.columns, if flags & (1 << 27) != 0 { 1 } else if flags & (1 << 28) != 0 { 5 } else { 3 });
+        assert_eq!(out.columns as usize, if flags & (1 << 27) != 0 { 1 } else if flags & (1 << 28) != 0 { PAGE_SIZE } else { 3 });
         e
     }
 
@@ -447,14 +447,14 @@ mod windows_grid_tests {
     #[test]
     fn vertical_order_moves_down_the_column_and_right_by_one_page() {
         let mut e = expanded((1 << 27) | (1 << 28));
-        for (kind, expected) in [(KeyKind::Down, 1), (KeyKind::Down, 2), (KeyKind::Right, 12),
-            (KeyKind::Down, 13), (KeyKind::Left, 3), (KeyKind::Up, 2), (KeyKind::Left, 2)] {
+        for (kind, expected) in [(KeyKind::Down, 1), (KeyKind::Down, 2), (KeyKind::Right, 11),
+            (KeyKind::Down, 12), (KeyKind::Left, 3), (KeyKind::Up, 2), (KeyKind::Left, 2)] {
             let out = e.key(Key::new(kind)).unwrap();
             assert_eq!(e.cands.as_ref().unwrap().sel, expected, "key={}", kind as u32);
             assert_eq!(out.columns, 1);
         }
         e.page_windows_candidates(true, false).unwrap();
-        assert_eq!(e.cands.as_ref().unwrap().sel, 12, "Page Down retains the offset in a ten-item page");
+        assert_eq!(e.cands.as_ref().unwrap().sel, 11, "Page Down retains the offset in a nine-item page");
         e.page_windows_candidates(false, false).unwrap();
         assert_eq!(e.cands.as_ref().unwrap().sel, 2);
         e.key(Key::new(KeyKind::Up)).unwrap();
@@ -463,31 +463,29 @@ mod windows_grid_tests {
     }
 
     #[test]
-    fn windows_ten_item_pages_pick_zero_and_keep_the_legacy_nine_item_contract() {
+    fn windows_pages_hold_nine_items() {
         for flags in [1 << 28, (1 << 27) | (1 << 28)] {
             for expanded_view in [false, true] {
-                for (pages, digit, target) in [(0, '0', 9), (1, '0', 19), (2, '1', 20), (4, '9', 48)] {
+                for (pages, digit, target) in [(0, '9', 8), (1, '9', 17), (2, '1', 18), (4, '9', 44)] {
                     let mut e = expanded(flags);
                     let expected = e.cands.as_ref().unwrap().list[target].0.clone();
                     if !expanded_view { e.key(Key::new(KeyKind::Up)).unwrap(); }
-                    assert_eq!(e.view(true, String::new()).candidates.len(), if expanded_view { 50 } else { 10 });
+                    let shown = e.view(true, String::new()).candidates.len();
+                    assert_eq!(shown, if expanded_view { 45 } else { 9 });
                     for _ in 0..pages { e.page_windows_candidates(true, false).unwrap(); }
                     assert_eq!(e.key(Key::ch(digit, 0)).unwrap().preedit, expected);
                 }
             }
             let mut e = expanded(flags);
             e.key(Key::new(KeyKind::Space)).unwrap();
-            assert_eq!(e.cands.as_ref().unwrap().sel, 10, "Space advances a complete Windows page");
+            assert_eq!(e.cands.as_ref().unwrap().sel, 9, "Space advances a complete page");
             let mut e = expanded(flags);
             for _ in 0..5 { e.page_windows_candidates(true, false).unwrap(); }
             let out = e.view(true, String::new());
-            assert_eq!(out.first, 10);
-            let expected = e.cands.as_ref().unwrap().list[10].0.clone();
+            assert_eq!(out.first, 9);
+            let expected = e.cands.as_ref().unwrap().list[9].0.clone();
             assert_eq!(e.pick(0).unwrap().unwrap().preedit, expected, "mouse index is relative to the emitted window");
         }
-        let mut legacy = expanded(0);
-        legacy.key(Key::new(KeyKind::Up)).unwrap();
-        assert_eq!(legacy.view(true, String::new()).candidates.len(), 9);
     }
 
     #[test]

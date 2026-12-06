@@ -125,19 +125,15 @@ impl Engine {
     /// `alt` is upstream's map from a list position to a tolerant item's lexicon reading; it follows its items.
     fn make_candidates_with(&self, list: Vec<(String,usize)>, alt: HashMap<usize,Vec<String>>) -> Option<Cands> {
         let (_,length) = list.first()?.clone();
-        let keep: Vec<bool> = list.iter().map(|(word,_)| self.space_inputs_zhuyin || !windows_reading_text(word)).collect();
+        // The typed reading is offered once, as the last item (Microsoft Bopomofo); a lexicon row that is only
+        // the reading is then left out.
+        let reading_item = self.windows_reading_item || !self.space_inputs_zhuyin;
+        let keep: Vec<bool> = list.iter().map(|(word,_)| !reading_item || !windows_reading_text(word)).collect();
         let (start,end) = self.candidate_span(length, false);
         let mut cands = self.windows_candidates(list, self.cand_vertical, self.key_scheme == 1);
         cands.alt = alt;
         retain_with_alt(&mut cands, &keep);
         if end <= self.syls.len() && !(start..end).any(|index| self.is_punct(index)) {
-            if !self.space_inputs_zhuyin {
-                let text = self.syls[start..end].concat();
-                let has_word = !cands.list.is_empty();
-                insert_with_alt(&mut cands, 0, (text.clone(),length));
-                cands.literals.insert(0,WindowsLiteralCandidate { text,start,end });
-                cands.sel = usize::from(has_word);
-            }
             if self.mixed_input {
                 let original: Option<Vec<_>> = (start..end).map(|i| self.typed_literals.get(&i).cloned()).collect();
                 if let Some(original) = original {
@@ -146,6 +142,12 @@ impl Engine {
                     insert_with_alt(&mut cands, index, (text.clone(),length));
                     cands.literals.insert(index,WindowsLiteralCandidate { text,start,end });
                 }
+            }
+            if reading_item {
+                let text = self.syls[start..end].concat();
+                let index = cands.list.len();
+                insert_with_alt(&mut cands, index, (text.clone(),length));
+                cands.literals.insert(index,WindowsLiteralCandidate { text,start,end });
             }
         }
         (!cands.list.is_empty()).then_some(cands)

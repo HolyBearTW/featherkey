@@ -90,7 +90,7 @@ public partial class SettingsViewModel
             UseContext = profile.Flag("input", "context", true);
             foreach (var key in ShiftKeys.Concat(PlainKeys)) key.IsOn = profile.Flag("punctuation", key.Key, Interaction == 1);
             StandaloneTones = profile.Flag("input", "standalone_tones", Interaction == 1);
-            SpaceInputsZhuyin = profile.Flag("input", "space_inputs_zhuyin", true);
+            SpaceInputsZhuyin = profile.Flag("input", "space_inputs_zhuyin", true); ReadingItem = profile.Flag("candidates", "reading_item", false);
             ZhuyinOnly = profile.Flag("input", "zhuyin_only", false);
             EnterCommits = profile.Flag("candidates", "enter_commits", Interaction == 0); EnterToCursor = profile.Flag("candidates", "enter_to_cursor", false); UpCycles = profile.Flag("candidates", "up_cycles", Interaction == 0);
             BackspaceDeletes = profile.Flag("candidates", "backspace_deletes", false);
@@ -176,7 +176,7 @@ public partial class SettingsViewModel
             ("input","punctuation_keeps_reading",PunctuationKeepsReading),
             ("input","learning",Learning), ("input","associations",Associations), ("input","alphanumeric",Alphanumeric), ("input","keyboard",Keyboard), ("input","context",UseContext),
             ("input","standalone_tones",StandaloneTones),
-            ("input","space_inputs_zhuyin",SpaceInputsZhuyin),
+            ("input","space_inputs_zhuyin",SpaceInputsZhuyin), ("candidates","reading_item",ReadingItem),
             ("input","zhuyin_only",ZhuyinOnly),
             ("candidates","space_pages",SpacePages), ("candidates","wrap_pages",WrapPages), ("candidates","right_action",new[] { "none", "page", "expand" }[RightAction]), ("candidates","enter_commits",EnterCommits), ("candidates","enter_to_cursor",EnterToCursor),
             ("candidates","up_cycles",UpCycles), ("candidates","backspace_deletes",BackspaceDeletes), ("candidates","english_hint",EnglishHint),

@@ -15,13 +15,17 @@ use windows::{
 pub fn shift(vk: WPARAM) -> bool {
     [16, 160, 161].contains(&vk.0)
 }
-/// Keypad characters are literal, except 1–9 and 0 when selecting an open candidate.
+/// Keypad characters are literal, except 1–9 when selecting an open candidate.
 pub fn numpad_literal(vk: WPARAM, key: ShanjieKey, s: &Snapshot) -> bool {
     (0x60..=0x6f).contains(&vk.0)
         && key.modifiers & 14 == 0
-        && !((0x60..=0x69).contains(&vk.0)
+        && !((0x61..=0x69).contains(&vk.0)
             && !s.candidates.is_empty()
             && (!s.prediction || s.selected.is_some()))
+}
+/// A Zhuyin symbol or tone mark, as an unfinished reading shows.
+fn is_reading_char(ch: char) -> bool {
+    ('\u{3105}'..='\u{312f}').contains(&ch) || ['\u{2ca}', '\u{2c7}', '\u{2cb}', '\u{2d9}'].contains(&ch)
 }
 fn translate(vk: WPARAM, flags: LPARAM) -> Option<ShanjieKey> {
     let mut key = ShanjieKey {
@@ -440,6 +444,27 @@ impl Data {
         }
         let state = self.state.borrow().snapshot.clone();
         let closed = state.candidates.is_empty() || (state.prediction && state.selected.is_none());
+        // Microsoft Bopomofo: Shift+Enter sends the composition as shown, and the App gets no line break.
+        if key.kind == 3
+            && key.modifiers == 1
+            && p.get("profile", "interaction", "windows") == "windows"
+            && closed
+            && !state.preedit.is_empty()
+            && !input::pending(&state)
+            && !self.state.borrow().engine.mixed_pending()
+            && self.state.borrow().special.mode == 0
+            && self.state.borrow().pinyin.pending.is_empty()
+            && !self.state.borrow().associated.active()
+        {
+            let mut out = {
+                let mut s = self.state.borrow_mut();
+                s.raw_reading.clear();
+                output(s.engine.reset(false))?
+            };
+            out.handled = true;
+            self.apply(context, cookie, out, false)?;
+            return Ok(true);
+        }
         if key.kind == 6
             && closed
             && !self.state.borrow().associated.active()
@@ -632,7 +657,32 @@ impl Data {
             && key.modifiers & 16 != 0
             && key.modifiers & 14 == 0
             && [1, 2].contains(&key.kind);
-        let mixed_letter = (p.flag("input", "mixed_input", false) || (p.flag("input","upstream_english",false) && crate::installation::layout(p.number("input","keyboard",0),self.state.borrow().profile_layout,crate::installation::available())==0))
+        // Microsoft Bopomofo (upstream rule 2n): with a composition and no open English run, Shift+letter drops an
+        // unfinished reading and inserts the capital as one unit, so Zhuyin typed next is Chinese again ("你A我").
+        // Only an empty composition opens upstream's English run.
+        let ms_letter = p.get("profile", "interaction", "windows") == "windows"
+            && !p.flag("input", "mixed_input", false)
+            && key.kind == 1
+            && key.modifiers == 1
+            && (key.ch as u8).is_ascii_alphabetic()
+            && closed
+            && !state.preedit.is_empty()
+            && state.english_run_utf16_len == 0;
+        if ms_letter && input::pending(&state) && state.preedit.chars().all(is_reading_char) {
+            // Only an unfinished reading: drop it and send the capital, leaving no composition.
+            let Some(ch) = ascii_key(vk, flags)? else { return Ok(false); };
+            let mut out = {
+                let mut s = self.state.borrow_mut();
+                s.raw_reading.clear();
+                output(s.engine.reset(true))?
+            };
+            out.commit.push(ch);
+            out.handled = true;
+            self.apply(context, cookie, out, false)?;
+            return Ok(true);
+        }
+        let mixed_letter = !ms_letter
+            && (p.flag("input", "mixed_input", false) || (p.flag("input","upstream_english",false) && crate::installation::layout(p.number("input","keyboard",0),self.state.borrow().profile_layout,crate::installation::available())==0))
             && p.number("input", "keyboard", 0) < 3
             && key.kind == 1
             && (key.ch as u8).is_ascii_alphabetic()
@@ -965,8 +1015,8 @@ mod tests {
         for vk in 0x60..=0x6f { assert!(numpad_literal(WPARAM(vk), key, &state)); }
         for vk in [0x30, 0x39, 0x5f, 0x70, 0x20] { assert!(!numpad_literal(WPARAM(vk), key, &state)); }
         state.candidates = vec!["你".into()]; state.selected = Some(0);
-        for vk in 0x60..=0x69 { assert!(!numpad_literal(WPARAM(vk), key, &state)); }
-        for vk in [0x6a, 0x6b, 0x6d, 0x6e, 0x6f] { assert!(numpad_literal(WPARAM(vk), key, &state)); }
+        for vk in 0x61..=0x69 { assert!(!numpad_literal(WPARAM(vk), key, &state)); }
+        for vk in [0x60, 0x6a, 0x6b, 0x6d, 0x6e, 0x6f] { assert!(numpad_literal(WPARAM(vk), key, &state), "keypad 0 picks nothing"); }
         state.prediction = true; state.selected = None;
         assert!(numpad_literal(WPARAM(0x61), key, &state));
         for modifiers in [2, 4, 8] { key.modifiers = modifiers; assert!(!numpad_literal(WPARAM(0x61), key, &state)); }

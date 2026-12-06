@@ -63,8 +63,8 @@ int wmain(int argc,wchar_t** argv) {
         presenter.publish(frame,preferences,caret,96,true);
         wheel(-WHEEL_DELTA);
         assert(scrolls == 1 && "A single horizontal page cannot scroll");
-        // Five horizontal columns retain the core indices, including clicks in later rows.
-        frame.columns = 5; frame.total = 27;
+        // Nine horizontal columns (one page a row) retain the core indices, including clicks in later rows.
+        frame.columns = 9; frame.total = 27;
         for(int i=9;i<27;i++)frame.candidates.push_back(L"候選"+std::to_wstring(i+1));
         frame.selected = 10; presenter.publish(frame,preferences,caret,96,true);
         RECT grid{}; GetClientRect(presenter.window(),&grid);
@@ -73,7 +73,7 @@ int wmain(int argc,wchar_t** argv) {
         SendMessageW(presenter.window(),WM_LBUTTONDOWN,MK_LBUTTON,cell);
         SendMessageW(presenter.window(),WM_LBUTTONUP,0,cell);
         pump();
-        assert(picks == 2 && pickedIndex == 15);
+        assert(picks == 2 && pickedIndex == 9);
         wheel(-WHEEL_DELTA/2);
         assert(scrolls == 1);
         wheel(-WHEEL_DELTA/2);
