@@ -497,7 +497,8 @@ impl Host {
             self.row = 24.0 * ratio;
             let candidates: &[String] = if self.state.reading_hint { &[] } else { &self.state.candidates };
             for (i, value) in candidates.iter().enumerate() {
-                let number = self.state.first as usize + i + 1;
+                // Every page and every expanded column is numbered 1–9, as the number keys pick.
+                let number = (self.state.first as usize + i) % crate::input::CANDIDATE_PAGE_SIZE + 1;
                 let tag = format!("{}{}", if self.state.associated { "⇧" } else { "" }, number);
                 let hint = if i == 0 && self.state.selected.is_none() && self.state.prediction && !self.state.reading_hint && !self.state.associated {
                     Some(label_piece(&mut self.labels, "Tab")?)
@@ -1265,23 +1266,23 @@ mod grid_tests {
             host.items[1].label.GetMetrics(&mut metrics).unwrap();
             passive_numbers &= metrics.width > 0.0;
             assert!(host.items[0].hint.is_some() && host.items[1..].iter().all(|item| item.hint.is_none()), "Tab is a separate trailing hint on the first prediction");
-            let (first, tenth) = (host.slot(0), host.slot(host.end - 1));
-            assert!(if requested == "vertical" { first.0 == tenth.0 && first.1 < tenth.1 }
-                else { first.1 == host.slot(4).1 && host.slot(5).1 > first.1 && first.0 == host.slot(5).0 });
+            let (first, ninth) = (host.slot(0), host.slot(host.end - 1));
+            assert!(if requested == "vertical" { first.0 == ninth.0 && first.1 < ninth.1 }
+                else { first.1 == ninth.1 && first.0 < ninth.0 }, "a page is one column or one row");
             state.prediction = false;
             state.columns = 0;
             state.selected = Some(1);
             state.total = 60;
-            state.candidates = (1..=10).map(|i| format!("候選{i:02}")).collect();
+            state.candidates = (1..=9).map(|i| format!("候選{i:02}")).collect();
             host.publish(state.clone(), 2, 16, requested == "vertical", caret, true).unwrap();
-            state.columns = if requested == "vertical" { 1 } else { 5 };
+            state.columns = if requested == "vertical" { 1 } else { 9 };
             state.selected = Some(9);
-            state.candidates = (1..=50).map(|i| format!("候選{i:02}")).collect();
+            state.candidates = (1..=45).map(|i| format!("候選{i:02}")).collect();
             host.publish(state, 2, 16, requested == "vertical", caret, true).unwrap();
             let first = host.slot(0);
             let tenth = host.slot(9);
-            if requested == "vertical" { vertical_first_page = (first.0 - tenth.0).abs() < 0.01 && tenth.1 > first.1; }
-            else { horizontal_first_row = first.1 == host.slot(4).1 && first.0 < host.slot(4).0; }
+            if requested == "vertical" { vertical_first_page = (first.0 - host.slot(8).0).abs() < 0.01 && host.slot(8).1 > first.1 && tenth.0 > first.0; }
+            else { horizontal_first_row = first.1 == host.slot(8).1 && first.0 < host.slot(8).0 && tenth.1 > first.1; }
             let mut one = DWRITE_TEXT_METRICS::default();
             let mut ten = DWRITE_TEXT_METRICS::default();
             host.items[0].label.GetMetrics(&mut one).unwrap();
@@ -1300,13 +1301,13 @@ mod grid_tests {
                 assert_eq!(message.wParam.0, index, "mouse target {requested}/{index}");
             }
             let mut later = host.state.clone();
-            later.first = 10;
+            later.first = 9;
             later.selected = Some(0);
-            later.candidates = (11..=60).map(|i| format!("候選{i:02}")).collect();
+            later.candidates = (10..=54).map(|i| format!("候選{i:02}")).collect();
             host.publish(later, 2, 16, requested == "vertical", caret, true).unwrap();
             let mut later_label = DWRITE_TEXT_METRICS::default();
             host.items[0].label.GetMetrics(&mut later_label).unwrap();
-            assert!(later_label.width > one.width, "a later page starts at 11 rather than repeating 1");
+            assert!((later_label.width - one.width).abs() < 0.01, "a later page starts again at 1");
             let (x, y, width) = host.slot(0);
             let px = ((SIDE + x + width / 2.0) * host.scale).round() as u16;
             let py = ((TOP + y + host.row / 2.0) * host.scale).round() as u16;
@@ -1322,26 +1323,26 @@ mod grid_tests {
             host.publish(next_page, 2, 16, requested == "vertical", caret, true).unwrap();
             let mut collapsed_label = DWRITE_TEXT_METRICS::default();
             host.items[0].label.GetMetrics(&mut collapsed_label).unwrap();
-            assert!(collapsed_label.width > one.width, "Next page also keeps continuous numbering before expansion");
+            assert!((collapsed_label.width - one.width).abs() < 0.01, "a collapsed later page is numbered from 1 too");
             let mut passive = Snapshot { prediction: true, candidates: vec!["後面的".into(), "候選詞".into(), "更多候選".into()], total: 3, ..Default::default() };
             std::env::set_var("SHANJIE_VERIFY_WORK_WIDTH", "320");
             host.publish(passive.clone(), 2, 32, requested == "vertical", caret, true).unwrap();
             let hint_item = &host.items[0];
             assert!(hint_item.width > hint_item.tag + hint_item.hint_width + 11.0 * 2.0, "leave separate room for number, word and Tab");
             passive.prediction = false;
-            passive.columns = if requested == "vertical" { 1 } else { 5 };
-            passive.selected = Some(29);
-            passive.total = 30;
-            passive.candidates = (1..=30).map(|i| format!("候選{i:02}")).collect();
+            passive.columns = if requested == "vertical" { 1 } else { 9 };
+            passive.selected = Some(26);
+            passive.total = 27;
+            passive.candidates = (1..=27).map(|i| format!("候選{i:02}")).collect();
             host.publish(passive, 2, 32, requested == "vertical", caret, true).unwrap();
-            assert!(host.visible_index(29), "selected item remains inside the small viewport");
+            assert!(host.visible_index(26), "selected item remains inside the small viewport");
             std::env::remove_var("SHANJIE_VERIFY_WORK_WIDTH");
-            println!("CANDIDATE requested={requested} parsed={kept} first={first:?} tenth={tenth:?} number1_width={} number10_width={} passive_numbers={passive_numbers}", one.width, ten.width);
+            println!("CANDIDATE requested={requested} parsed={kept} first={first:?} tenth={tenth:?} number1_width={} item10_width={} passive_numbers={passive_numbers}", one.width, ten.width);
             host.hide();
         }
         std::env::remove_var("SHANJIE_VERIFY_UI");
         CoUninitialize();
-        assert!(kept_layouts && vertical_first_page && horizontal_first_row && !repeated_numbers && passive_numbers,
+        assert!(kept_layouts && vertical_first_page && horizontal_first_row && repeated_numbers && passive_numbers,
             "kept_layouts={kept_layouts}, vertical_first_page={vertical_first_page}, repeated_numbers={repeated_numbers}, passive_numbers={passive_numbers}");
     }}
     #[test]
@@ -1356,11 +1357,11 @@ mod grid_tests {
         assert_eq!(grid_window(44, Some(43), 0, 4, 3), (33, 44, 4));
         assert_eq!(grid_window(45, Some(20), 0, 0, 3), (18, 21, 1), "always one row");
         assert_eq!(grid_window(9, None, 6, 20, 3), (0, 9, 3), "a stale start is clamped");
-        assert_eq!(grid_window(50, Some(0), 0, 20, 5), (0, 50, 10), "new horizontal ordering has five per row");
-        assert_eq!(grid_window(50, Some(49), 0, 4, 5), (30, 50, 4), "horizontal scrolling preserves the fifth column");
-        assert_eq!(grid_window(45, Some(9), 0, 20, 1), (0, 30, 10), "the original page is the first column");
-        assert_eq!(grid_window(45, Some(30), 0, 20, 1), (10, 40, 10), "later columns remain visible");
-        assert_eq!(grid_window(45, Some(44), 0, 4, 1), (21, 45, 4), "a short work area scrolls rows and columns");
+        assert_eq!(grid_window(45, Some(0), 0, 20, 9), (0, 45, 5), "a horizontal row holds one page");
+        assert_eq!(grid_window(45, Some(44), 0, 4, 9), (9, 45, 4), "horizontal scrolling keeps whole pages");
+        assert_eq!(grid_window(45, Some(9), 0, 20, 1), (0, 27, 9), "the original page is the first column");
+        assert_eq!(grid_window(45, Some(30), 0, 20, 1), (9, 36, 9), "later columns remain visible");
+        assert_eq!(grid_window(45, Some(44), 0, 4, 1), (23, 45, 4), "a short work area scrolls rows and columns");
         assert_eq!(grid_window(5, Some(4), 0, 20, 1), (0, 5, 5), "a short list uses one column");
     }
 }

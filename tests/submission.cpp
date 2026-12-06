@@ -278,8 +278,8 @@ int wmain(int argc,wchar_t** argv) {
  bool deactivated=false;
  if(mode!=L"async-keys" && mode!=L"segment" && !mode.starts_with(L"rebuild-") && !mode.starts_with(L"input-") && !candidateOptions && !candidateMouse) for(wchar_t vk:sequence)press(vk);
  if(candidateOptions || candidateMouse) {
-   require(expected==L"10",1301);
-   constexpr UINT pageSize=10;
+   require(expected==L"9",1301);
+   constexpr UINT pageSize=9;
    wchar_t root[32768]{};require(GetEnvironmentVariableW(L"LOCALAPPDATA",root,32768)>0,1302);
    const std::wstring profile=std::wstring(root)+L"\\Featherkey\\profile.ini";
    wchar_t interaction[32]{};GetPrivateProfileStringW(L"profile",L"interaction",L"windows",interaction,32,profile.c_str());
@@ -307,7 +307,7 @@ int wmain(int argc,wchar_t** argv) {
      for(wchar_t key:sequence) require(press(key),1311);
      wait([&]{return first->composing;},"start composition");
      require(press(VK_DOWN),1312);
-     wait([&]{return count()==pageSize;},"open ten-item page");
+     wait([&]{return count()==pageSize;},"open a candidate page");
    };
    auto nativeWindow=[] {
      HWND window=nullptr;EnumThreadWindows(GetCurrentThreadId(),[](HWND h,LPARAM p)->BOOL{wchar_t name[64]{};GetClassNameW(h,name,64);if(std::wstring_view(name)==L"ShanjieRustCandidates")*reinterpret_cast<HWND*>(p)=h;return TRUE;},reinterpret_cast<LPARAM>(&window));
@@ -342,7 +342,7 @@ int wmain(int argc,wchar_t** argv) {
        require(press(VK_RIGHT),1345);
        wait([&]{return count()>2*pageSize;},"expand the candidate list");
        require(press(VK_DOWN),1346);
-       const UINT offset=vertical?1:5;
+       const UINT offset=vertical?1:pageSize;
        wait([&]{return selection()==offset;},"move the expanded selection");
        if(vertical) {
          wheel(-WHEEL_DELTA);
@@ -379,10 +379,10 @@ int wmain(int argc,wchar_t** argv) {
            wait([&]{return count()==pageSize&&word(0)==firstWord&&selection()==index;},"wheel advances one candidate in the collapsed vertical list");
          }
          wheel(-WHEEL_DELTA);
-         wait([&]{return count()==pageSize&&word(0)!=firstWord&&selection()==0;},"vertical wheel advances from candidate ten to eleven");
+         wait([&]{return count()==pageSize&&word(0)!=firstWord&&selection()==0;},"vertical wheel advances to the next page");
          const auto secondWord=word(0);
          wheel(WHEEL_DELTA);
-         wait([&]{return count()==pageSize&&word(0)==firstWord&&selection()==pageSize-1;},"vertical wheel returns from candidate eleven to ten");
+         wait([&]{return count()==pageSize&&word(0)==firstWord&&selection()==pageSize-1;},"vertical wheel returns to the last candidate of the first page");
          wheel(-WHEEL_DELTA);
          wait([&]{return count()==pageSize&&word(0)==secondWord;},"open the second page for a mouse pick");
          const auto window=nativeWindow();
@@ -426,42 +426,42 @@ int wmain(int argc,wchar_t** argv) {
      clear();std::printf("CANDIDATE_OPTIONS BEGIN layout=%s action=%s interaction=%s\n",utf8(layout).c_str(),utf8(action).c_str(),utf8(interaction).c_str());
      require(WritePrivateProfileStringW(L"candidates",L"layout",layout,profile.c_str())&&WritePrivateProfileStringW(L"candidates",L"right_action",action,profile.c_str()),1315);localNotify(L"Shanjie.ProfileChanged.v2");pump();
      open();std::vector<std::wstring> words;for(UINT page=0;page<3;++page){require(count()==pageSize,1316);for(UINT i=0;i<pageSize;++i)words.push_back(word(i));if(page<2){require(press(VK_NEXT),1317);wait([&]{return count()==pageSize&&word(0)!=words[page*pageSize];});}}
-     require(press(VK_PRIOR),1318);wait([&]{return count()==pageSize&&word(0)==words[10];});require(press(VK_PRIOR),1319);wait([&]{return count()==pageSize&&word(0)==words[0];});
+     require(press(VK_PRIOR),1318);wait([&]{return count()==pageSize&&word(0)==words[pageSize];});require(press(VK_PRIOR),1319);wait([&]{return count()==pageSize&&word(0)==words[0];});
      require(press(VK_PRIOR),1338);
      wait([&]{return count()>0&&word(0)!=words[0];},"wrap back from first page");
      require(press(VK_NEXT),1339);
      wait([&]{return count()==pageSize&&word(0)==words[0];},"wrap to first page");
-     require(press(VK_SPACE),1320);wait([&]{return count()==pageSize&&word(0)==words[10];});require(press(VK_PRIOR),1321);wait([&]{return count()==pageSize&&word(0)==words[0];});
+     require(press(VK_SPACE),1320);wait([&]{return count()==pageSize&&word(0)==words[pageSize];});require(press(VK_PRIOR),1321);wait([&]{return count()==pageSize&&word(0)==words[0];});
      require(press(VK_RIGHT),1322);pump();
      if(std::wstring_view(action)==L"none") {
        require(count()==pageSize&&selection()==1&&word(0)==words[0],1323);
-       for(int i=0;i<9;++i)require(press(VK_RIGHT),1324);wait([&]{return count()==pageSize&&word(0)==words[10]&&selection()==0;});
-       if(windows){require(press(VK_TAB),1325);wait([&]{return count()==pageSize&&word(0)==words[10]&&selection()==1;});}else{require(!press(VK_TAB),1326);wait([&]{return !row();});}
+       for(UINT i=1;i<pageSize;++i)require(press(VK_RIGHT),1324);wait([&]{return count()==pageSize&&word(0)==words[pageSize]&&selection()==0;});
+       if(windows){require(press(VK_TAB),1325);wait([&]{return count()==pageSize&&word(0)==words[pageSize]&&selection()==1;});}else{require(!press(VK_TAB),1326);wait([&]{return !row();});}
      } else if(std::wstring_view(action)==L"page") {
-       wait([&]{return count()==pageSize&&word(0)==words[10]&&selection()==0;});
-       if(windows){require(press(VK_TAB),1327);wait([&]{return count()==pageSize&&word(0)==words[20]&&selection()==0;});}else{require(!press(VK_TAB),1328);wait([&]{return !row();});}
+       wait([&]{return count()==pageSize&&word(0)==words[pageSize]&&selection()==0;});
+       if(windows){require(press(VK_TAB),1327);wait([&]{return count()==pageSize&&word(0)==words[2*pageSize]&&selection()==0;});}else{require(!press(VK_TAB),1328);wait([&]{return !row();});}
      } else {
-       wait([&]{return count()>=30&&selection()==0;});
-       require(press(VK_RIGHT),1329);wait([&]{return selection()==(std::wstring_view(layout)==L"vertical"?10u:1u);});require(press(VK_DOWN),1330);wait([&]{return selection()==(std::wstring_view(layout)==L"vertical"?11u:6u);});
+       wait([&]{return count()>=3*pageSize&&selection()==0;});
+       require(press(VK_RIGHT),1329);wait([&]{return selection()==(std::wstring_view(layout)==L"vertical"?pageSize:1u);});require(press(VK_DOWN),1330);wait([&]{return selection()==pageSize+1;});
        if(windows) {
          clear();
          open();
          require(press(VK_TAB),1340);
-         wait([&]{return count()>=30&&selection()==0;},"Tab expands a Windows candidate list");
+         wait([&]{return count()>=3*pageSize&&selection()==0;},"Tab expands a Windows candidate list");
        }
      }
-     for(UINT zero:{UINT('0'),UINT(VK_NUMPAD0)}) {
+     for(UINT nine:{UINT('9'),UINT(VK_NUMPAD9)}) {
        clear();
        const auto prefix=first->text;
        open();
-       if(zero==VK_NUMPAD0) {
+       if(nine==VK_NUMPAD9) {
          require(press(VK_NEXT),1341);
-         wait([&]{return count()==pageSize&&word(0)==words[10];},"open second page for keypad zero");
+         wait([&]{return count()==pageSize&&word(0)==words[pageSize];},"open second page for keypad nine");
        }
-       const auto picked=word(9);
-       require(picked==words[zero==VK_NUMPAD0?19:9],1342);
-       require(press(zero),1333);
-       wait([&]{return !row()&&first->text==prefix+picked;},"select tenth candidate");
+       const auto picked=word(pageSize-1);
+       require(picked==words[nine==VK_NUMPAD9?2*pageSize-1:pageSize-1],1342);
+       require(press(nine),1333);
+       wait([&]{return !row()&&first->text==prefix+picked;},"select the last candidate of the page");
        require(first->composing&&press(VK_RETURN),1334);
        wait([&]{return !first->composing&&first->text==prefix+picked;},"commit selected word");
      }
@@ -997,7 +997,9 @@ int wmain(int argc,wchar_t** argv) {
    require(first->delayedLocks.empty(),35);
  } else {
    require(store->ends==0&&store->composing,36);
-   press(VK_RETURN);require(store->text==expected,37);require(store->endedText==expected,38);require(!store->composing,39);
+   // Shift+Enter sends the composition and is eaten, so the App gets no line break (Microsoft Bopomofo).
+   if(mode==L"shift-commit") require(press(VK_RETURN,true),43); else press(VK_RETURN);
+   require(store->text==expected,37);require(store->endedText==expected,38);require(!store->composing,39);
  }
  std::printf("PASS mode=%s text=%s submitted=%s\n",utf8(mode).c_str(),utf8(first->text).c_str(),utf8(first->endedText).c_str());
  if(!deactivated) require(SUCCEEDED(service->Deactivate()),40);thread->SetFocus(nullptr);document->Pop(TF_POPF_ALL);thread->Deactivate();if(nativeCandidates&&first->window)DestroyWindow(first->window);std::fflush(stdout);return 0;

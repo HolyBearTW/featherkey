@@ -21,7 +21,7 @@ Replace-Contract 'let columns = if c.expanded { PAGE_SIZE as u32 } else { 0 };' 
 # Selection pages and visual row width are independent.
 Replace-Contract 'let idx = row * cols + d;' 'let idx = sel / PAGE_SIZE * PAGE_SIZE + d;'
 Replace-Contract '                (KeyKind::Space, _) => c.sel = if row == last_row { col } else { below },' @'
-                (KeyKind::Space, _) if c.page_size == 10 => {
+                (KeyKind::Space, _) if cols == 1 => {
                     if let Some(start) = shanjie_page_target(sel, len, true, true, c.page_size) {
                         c.sel = (start + sel % c.page_size).min(len - 1);
                     }

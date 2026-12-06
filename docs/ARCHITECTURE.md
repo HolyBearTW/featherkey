@@ -48,7 +48,7 @@ Alt 在按鍵翻譯中使用與核心抽象 Option 相同的 bit 4，但 TSF 在
 
 單一 Win32 layered popup，由 Rust 以 DirectWrite 量測與字形覆蓋率、整數軟體繪製寫入 premultiplied DIB，在 TSF 同程序內，不啟動子程序或載入 WinUI。視窗 `WS_EX_NOACTIVATE`，不搶焦點；以 premultiplied alpha 合成接近不透明的底面、細邊線、上緣亮邊與柔和陰影，不使用系統背景模糊。開啟時淡入並微幅縮放，選取高亮滑動，顯示中大小或位置改變時滑到新位置；隱藏立即完成，動畫政策關閉或跨螢幕 DPI 改變時直接定位。高對比改用不透明系統色並移除陰影。外觀來源與細節見 [DESIGN.md](DESIGN.md)。
 
-- **排列**由 `[candidates] layout` 決定。直向每欄十項，橫向每列五項，收合清單最多顯示十項。展開後保留相同方向與候選順序。格狀欄寬依內容取最大值，超過工作區時縮欄並省略。編號跨頁接續，數字鍵 1～9、0 選取反白所在十項群組內的對應候選。
+- **排列**由 `[candidates] layout` 決定。每頁九項：直向一欄、橫向一列，收合清單最多顯示九項；打出的注音本身在 `reading_item` 開啟時排在最後一項。展開後保留相同方向與候選順序。格狀欄寬依內容取最大值，超過工作區時縮欄並省略。每頁與每個展開欄都從 1 編號，數字鍵 1～9 選取反白所在頁的對應候選。
 - **尺寸與字型**：字詞預設 16 DIP、序號 9 DIP，依個人字級（14–32）等比縮放；候選列至少 24 DIP，上下各留 5 DIP，與 caret 間距 6 DIP。已安裝時優先用 Noto Sans 家族；否則候選字用 Microsoft JhengHei UI，序號用 Segoe UI（`windows/src/font.rs`）。
 - **配色**：一般主題預設霧藍 `#5874C9`，可跟隨 Windows 強調色或選自訂 HEX；預設藍的選取文字為白色，其他強調色依對比選黑或白。淺色底為 `#F8F8FA`、深色底為 `#1C1C20`，底面 alpha 均為 0.97，字、邊線與標記另有透明度。深色可選不透明純黑，其他底面維持原色。共用政策在 `shared/src/appearance.rs`，Windows 系統色在 `windows/src/appearance.rs`，色值由 `candidate.rs::Palette` 管理；主題偏好與設定程式共用，跟隨 Windows 時讀 `AppsUseLightTheme`，高對比優先使用系統色。
 - **組字面板**（`[candidates] reading_panel`，預設關閉）：關閉時與上游相同，組字只在 App 內，沒有候選也沒有提示就不顯示面板，有候選時也不畫整句列（`shanjie_shell::input::panel_view`）。開啟後在候選窗位置顯示整句組字，游標移進句子時標出游標所在的字，使用者可依需要開啟（游標在句尾時不標；原鍵混打標的是正在打的注音）。原鍵混打需要它，`Document::reading_panel()` 在這個模式下讀出為開，不改寫設定值；舊 `[candidates] reading` 仍由遷移刪除，與它無關。
