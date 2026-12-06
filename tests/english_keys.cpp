@@ -292,6 +292,15 @@ int wmain(int argc,wchar_t** argv) {
         for(auto ch:std::wstring(L"CL3M/4A87"))press(ch==L'/'?VK_OEM_2:ch,false,true);
         require(store->text==expected,963);
         press(VK_RETURN);require(store->text==expected,964);
+    }else if(scenario==L"shift-unit"){
+        // Microsoft Bopomofo: inside a composition Shift+letter is one capital unit and Zhuyin goes on as Chinese;
+        // over only an unfinished reading it drops the reading and sends the capital.
+        press('S');press('U');press('3');press('A',true);press('S');press('U');press('3');press(VK_RETURN);
+        expect(L"你A你",1018);
+        press('S');press('A',true);
+        expect(L"你A你A",1019);
+        press('S');press('U');press('3');press(VK_RETURN);
+        expect(L"你A你A你",1020);
     }else if(scenario==L"shift-caps"){
         press('R',true,true);press('U',false,true);press(VK_RETURN);require(store->text==L"rU",921);
     }else if(scenario==L"eten"){

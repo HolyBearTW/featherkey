@@ -23,6 +23,10 @@ pub fn numpad_literal(vk: WPARAM, key: ShanjieKey, s: &Snapshot) -> bool {
             && !s.candidates.is_empty()
             && (!s.prediction || s.selected.is_some()))
 }
+/// A Zhuyin symbol or tone mark, as an unfinished reading shows.
+fn is_reading_char(ch: char) -> bool {
+    ('\u{3105}'..='\u{312f}').contains(&ch) || ['\u{2ca}', '\u{2c7}', '\u{2cb}', '\u{2d9}'].contains(&ch)
+}
 fn translate(vk: WPARAM, flags: LPARAM) -> Option<ShanjieKey> {
     let mut key = ShanjieKey {
         kind: 0,
@@ -653,7 +657,32 @@ impl Data {
             && key.modifiers & 16 != 0
             && key.modifiers & 14 == 0
             && [1, 2].contains(&key.kind);
-        let mixed_letter = (p.flag("input", "mixed_input", false) || (p.flag("input","upstream_english",false) && crate::installation::layout(p.number("input","keyboard",0),self.state.borrow().profile_layout,crate::installation::available())==0))
+        // Microsoft Bopomofo (upstream rule 2n): with a composition and no open English run, Shift+letter drops an
+        // unfinished reading and inserts the capital as one unit, so Zhuyin typed next is Chinese again ("你A我").
+        // Only an empty composition opens upstream's English run.
+        let ms_letter = p.get("profile", "interaction", "windows") == "windows"
+            && !p.flag("input", "mixed_input", false)
+            && key.kind == 1
+            && key.modifiers == 1
+            && (key.ch as u8).is_ascii_alphabetic()
+            && closed
+            && !state.preedit.is_empty()
+            && state.english_run_utf16_len == 0;
+        if ms_letter && input::pending(&state) && state.preedit.chars().all(is_reading_char) {
+            // Only an unfinished reading: drop it and send the capital, leaving no composition.
+            let Some(ch) = ascii_key(vk, flags)? else { return Ok(false); };
+            let mut out = {
+                let mut s = self.state.borrow_mut();
+                s.raw_reading.clear();
+                output(s.engine.reset(true))?
+            };
+            out.commit.push(ch);
+            out.handled = true;
+            self.apply(context, cookie, out, false)?;
+            return Ok(true);
+        }
+        let mixed_letter = !ms_letter
+            && (p.flag("input", "mixed_input", false) || (p.flag("input","upstream_english",false) && crate::installation::layout(p.number("input","keyboard",0),self.state.borrow().profile_layout,crate::installation::available())==0))
             && p.number("input", "keyboard", 0) < 3
             && key.kind == 1
             && (key.ch as u8).is_ascii_alphabetic()
