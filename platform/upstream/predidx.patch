@@ -34,11 +34,18 @@ diff --git a/core/src/engine.rs b/core/src/engine.rs
      lm: Option<LmState>,
      profile: Profile,
      /// Whether the table applies (default on; `set_demote`).
-@@ -1392,6 +1394,7 @@
+@@ -1392,6 +1394,14 @@
  /// The precompiled always-on lexicon in the data directory (docs/spec/lexicon-binary.md): optional; when it is there the core is mapped from it
  /// instead of built from the text, and a file that fails any check (or is stale) is a load failure, never the text route.
  pub const LEXICON_BIN_FILE: &str = "lexicon-core.sjlx";
 +pub const PREDIDX_BIN_FILE: &str = crate::predidx::FILE;
++
++/// Attach the data folder's index to a capped core built directly by an integration test.
++#[doc(hidden)]
++pub fn attach_predidx(core: &Lexicon, capped: &crate::lm::CappedCore, data_dir: &Path, lm: &Lm) -> Result<(), crate::predidx::PredidxError> {
++    let path = crate::predidx::optional(data_dir.join(PREDIDX_BIN_FILE));
++    crate::predidx::attach(path.as_deref(), core, lm, capped)
++}
  
  /// Evaluation only (`shanjie-eval --lexicon-bin`, `shanjie-replay --lexicon-bin`): the `.sjlx` every lexicon load of this process maps instead
  /// of looking in the data directory, its five source files' SHA-256 checked too. `None`: the data directory decides again.
