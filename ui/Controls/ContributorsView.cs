@@ -6,12 +6,16 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Shanjie_UI.Models;
+using Windows.UI.ViewManagement;
 namespace Shanjie_UI.Controls;
 
 /// <summary>A row of bundled contributor portraits; the page makes no network request.</summary>
 public sealed partial class ContributorsView : UserControl
 {
     internal readonly List<Ellipse> Faces = [];
+    internal Glass.GlassWindow? GlassHost { private get; set; }
+    Action? refreshOpenCard;
+    internal void RefreshGlass() => refreshOpenCard?.Invoke();
 
     public ContributorsView()
     {
@@ -45,7 +49,40 @@ public sealed partial class ContributorsView : UserControl
                 Content = details, Placement = PlacementMode.Bottom,
                 Style = (Style)Application.Current.Resources["SjContributorToolTip"]
             };
-            face.ActualThemeChanged += (owner, _) => tip.RequestedTheme = owner.ActualTheme;
+            void ApplyGlass()
+            {
+                var theme = face.ActualTheme;
+                tip.RequestedTheme = theme;
+                var host = GlassHost;
+                bool dark = theme == ElementTheme.Dark;
+                bool highContrast = Motion.HighContrast;
+                bool pureBlack = dark && host?.PureBlack == true;
+                uint solidColor = dark ? 0x161619u : 0xF9F9FAu;
+                if (pureBlack) solidColor = 0;
+                else if (host?.SolidFallback == true) solidColor = dark ? 0x202020u : 0xF3F3F3u;
+                var fallback = highContrast ? new UISettings().UIElementColor(UIElementType.Window)
+                    : AppearanceController.ColorOf(solidColor);
+                tip.Background = !highContrast && !pureBlack && host is { CanShowGlass: true }
+                    ? new AcrylicBrush
+                    {
+                        TintColor = AppearanceController.ColorOf(dark ? 0x1C1C20u : 0xF6F6F8u),
+                        // Use the same density floor and luminosity as the settings window.
+                        TintOpacity = 0.68 + 0.32 * host.Tint,
+                        TintLuminosityOpacity = 0.38,
+                        FallbackColor = fallback
+                    }
+                    : new SolidColorBrush(fallback);
+            }
+            tip.Opened += (_, _) => { refreshOpenCard = ApplyGlass; ApplyGlass(); };
+            tip.Closed += (_, _) =>
+            {
+                if (refreshOpenCard == ApplyGlass) refreshOpenCard = null;
+            };
+            face.ActualThemeChanged += (owner, _) =>
+            {
+                tip.RequestedTheme = owner.ActualTheme;
+                if (tip.IsOpen) ApplyGlass();
+            };
             ToolTipService.SetToolTip(face, tip);
             Faces.Add(face);
             faces.Children.Add(face);
