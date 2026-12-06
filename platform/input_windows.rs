@@ -100,6 +100,20 @@ impl Engine {
         let commit = self.display.chars().take(before).collect::<String>() + &reading + &self.display.chars().skip(after).collect::<String>();
         self.clear_all(); self.view(true,commit)
     }
+    /// Key scheme 1 lists a punctuation mark by itself (Microsoft Bopomofo). A full-width mark no scheme 1 key types
+    /// (the backquote table, Windows literals) keeps the alternatives it has under scheme 0, so its list stays reachable.
+    /// Rule 1m's six Ctrl marks and the tone marks keep upstream's single item.
+    fn windows_mark_alternatives(&self, anchor_start: Option<usize>) -> bool {
+        if self.key_scheme != 1 || self.avail_for(anchor_start) != 0 {
+            return false;
+        }
+        let touching = anchor_start.unwrap_or_else(|| self.cursor.saturating_sub(1));
+        if touching >= self.syls.len() || !self.is_punct(touching) {
+            return false;
+        }
+        let mut mark = self.syls[touching][PUNCT_PREFIX.len()..].chars();
+        matches!((mark.next(), mark.next()), (Some(c), None) if !c.is_ascii() && !"，。；、【】ˇˋˊ˙".contains(c))
+    }
     /// Windows items on a lexicon window upstream just opened: the typed reading as the last item (a lexicon row
     /// that is only the reading is then left out) and, with raw-key mixing, the original letters after the
     /// selection. Windows built from a prediction row, English, digit or punctuation windows keep upstream's list
