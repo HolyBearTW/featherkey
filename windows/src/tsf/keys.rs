@@ -248,6 +248,10 @@ impl Data {
                 .thread
                 .as_ref()
                 .is_some_and(|t| compartment(t, &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE));
+            // The symbol grid opens in English mode as well, and keeps its keys while it is open.
+            if !chinese && (Special::symbol_keyboard(key, p) || (s.special.grid() && s.context.as_ref() == Some(context))) {
+                return Ok(KeyAction::Ime);
+            }
             if !chinese && s.shift_ascii && s.context.as_ref() == Some(context) {
                 if key.modifiers & 14 != 0 {
                     return Ok(KeyAction::Pass);
