@@ -196,6 +196,12 @@ int wmain(int argc,wchar_t**argv) {
             require(SUCCEEDED(keys->OnKeyDown(context.Get(), 'G', flags('G', false), &eaten)) && eaten, 1187);
             require(store->text == L"漢 F 你 g C ab" && compositions() == 0, 1188);
 
+            // After a non-Han character the key is not claimed at all: IMM32 hosts drop a claimed key handed back.
+            require(SUCCEEDED(keys->OnTestKeyDown(context.Get(), VK_LEFT, flags(VK_LEFT, false), &offered)) && !offered, 1294);
+            store->externalCaret(7);
+            require(SUCCEEDED(keys->OnTestKeyDown(context.Get(), 'H', flags('H', false), &offered)) && !offered, 1295);
+            require(store->text == L"漢 F 你 g C ab" && compositions() == 0, 1296);
+
             // Modified keys still reach the host, including Ctrl+Alt and the next key in a private field.
             keyboard(VK_CONTROL, VK_MENU);
             require(SUCCEEDED(keys->OnTestKeyDown(context.Get(), 'D', flags('D', false), &offered)) && !offered, 1152);
