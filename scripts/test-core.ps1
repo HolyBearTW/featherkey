@@ -381,8 +381,7 @@ pub fn windows_test_remove(path: impl AsRef<std::path::Path>) -> std::io::Result
         }
     } else { Write-Host "Core test-source cache hit: upstream $upstreamPin, source tree verified." }
     $skips = @(
-        'english_codes_through_the_c_abi'      # makes a FIFO with /usr/bin/mkfifo
-        'load_lm_refuses_a_bad_trigram_table'  # rewrites a table a live engine still maps; Windows refuses writes to a mapped file
+        'junction_and_symlink_defenses'        # CreateSymbolicLinkW needs Developer Mode or an elevated token
     )
     $skipArguments = foreach ($skip in $skips) { '--skip'; $skip }
     $selected = if ($Tests) { $Tests } else { Get-ChildItem -LiteralPath "$tree/tests" -Filter *.rs | ForEach-Object BaseName }

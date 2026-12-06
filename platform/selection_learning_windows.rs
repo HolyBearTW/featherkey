@@ -239,6 +239,8 @@ mod windows_selection_learning_tests {
         assert_eq!(e.reset(ResetMode::Commit).commit, "楓之谷");
         other.learning_open(&dir).unwrap();
         assert_eq!(weight(&other), Some(1.0));
+        // The learning store keeps its file open while an engine has it.
+        drop((e, other));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

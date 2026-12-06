@@ -79,5 +79,5 @@ prepare 腳本以確切錨點核對替換位置，錨點對不上就失敗。不
 `scripts/test-core.ps1` 在獨立的 `build/test` 樹跑上游 core 的全部單元與整合測試（包括上游的 Windows 學習儲存測試），使用完整原始模型組。Windows 只做以下調整，其餘斷言照上游：
 
 - 符號連結改為複製；不存在的來源以資料夾代替（同樣是「存在但讀不到」）。
-- `load_lm_refuses_a_bad_trigram_table` 與需要 `mkfifo` 的 `english_codes_through_the_c_abi` 不在 Windows 執行。
+- `learn_store_win` 的 `junction_and_symlink_defenses` 需要開發人員模式或系統管理員權限才能建立符號連結，一般驗證不執行。
 - Windows 自己的組字政策預設關閉時與上游相同，上游斷言不改寫；開啟後的行為由 `platform/` 內的單元測試涵蓋。
