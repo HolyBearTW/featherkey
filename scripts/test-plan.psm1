@@ -225,7 +225,7 @@ function Get-SubmissionCases([int]$Keyboard) {
     $cases += @(@('async-keys',$prefix,'你'),@('async-keys',$prefix,'你',0,'shanjie'),@('rebuild-pipe',$prefix,'波尼'),@('segment',$prefix,('你'*8)))
     foreach($mix in 1,2) {
         foreach($interaction in 'windows','shanjie') {
-            $cases+=,@('candidate-options-pipe',$(if($Keyboard -eq 1){'XU4'}else{'LE4'}),'10',$mix,$interaction)
+            $cases+=,@('candidate-options-pipe',$(if($Keyboard -eq 1){'XU4'}else{'LE4'}),'9',$mix,$interaction)
         }
     }
     foreach($mix in 1,2) {
@@ -259,7 +259,7 @@ function Get-SubmissionCases([int]$Keyboard) {
             }
         }
     }
-    if($Keyboard -eq 1) { $cases+=,@('candidate-mouse','XU4','10',0,'windows') }
+    if($Keyboard -eq 1) { $cases+=,@('candidate-mouse','XU4','9',0,'windows') }
     return ,$cases
 }
 

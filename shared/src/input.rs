@@ -3,14 +3,12 @@ use shanjie_core::ffi::ShanjieKey;
 use std::{collections::HashMap, fs, path::Path};
 /// Visible columns in a top-to-bottom expanded grid.
 pub const GRID_COLUMNS: usize = 3;
-pub const CANDIDATE_PAGE_SIZE: usize = 10;
-pub const HORIZONTAL_COLUMNS: usize = 5;
+/// Nine items a page, numbered 1–9 on every page, as Microsoft Bopomofo.
+pub const CANDIDATE_PAGE_SIZE: usize = 9;
+/// A horizontal page is one row.
+pub const HORIZONTAL_COLUMNS: usize = CANDIDATE_PAGE_SIZE;
 pub fn candidate_digit(ch: u32) -> Option<usize> {
-    match ch {
-        49..=57 => Some((ch - 49) as usize),
-        48 => Some(CANDIDATE_PAGE_SIZE - 1),
-        _ => None,
-    }
+    (49..=57).contains(&ch).then(|| (ch - 49) as usize)
 }
 /// The two core calls the phonetic helpers need; the platform engine implements it.
 pub trait Core { fn key(&mut self, key: ShanjieKey) -> Option<Snapshot>; fn reset(&mut self, discard: bool) -> Option<Snapshot>; }
@@ -234,34 +232,35 @@ mod candidate_tests {
         assert!(!pages_candidates(&list, 1) && !pages_candidates(&list, 2), "modified keys go to the App");
         assert!(!pages_candidates(&Snapshot { prediction: true, ..list.clone() }, 0));
         assert!(!pages_candidates(&Snapshot::default(), 0));
-        for (selected, len, forward, wrap, expected) in [(4, 23, true, true, Some(10)), (13, 23, true, true, Some(20)),
-            (22, 23, true, true, Some(0)), (22, 23, true, false, None), (4, 23, false, true, Some(20)),
-            (4, 23, false, false, None), (13, 23, false, false, Some(0)), (3, 9, true, true, None), (3, 9, false, true, None),
-            (3, 10, true, true, None), (3, 10, false, true, None)] {
+        for (selected, len, forward, wrap, expected) in [(4, 20, true, true, Some(9)), (13, 20, true, true, Some(18)),
+            (19, 20, true, true, Some(0)), (19, 20, true, false, None), (4, 20, false, true, Some(18)),
+            (4, 20, false, false, None), (13, 20, false, false, Some(0)), (3, 9, true, true, None), (3, 9, false, true, None),
+            (3, 10, true, true, Some(9))] {
             assert_eq!(page_target(selected, len, forward, wrap), expected, "{selected}/{len} forward={forward} wrap={wrap}");
         }
     }
     #[test]
-    fn zero_selects_the_tenth_symbol_and_shift_zero_the_tenth_association() {
+    fn nine_selects_the_last_symbol_and_shift_nine_the_last_association_of_a_page() {
         let p = Document::parse("").unwrap();
-        let zero = ShanjieKey { kind: 1, ch: '0' as u32, modifiers: 0 };
+        let nine = ShanjieKey { kind: 1, ch: '9' as u32, modifiers: 0 };
         let mut symbols = Special::default();
         symbols.mode = 4;
-        assert_eq!(symbols.view().candidates.len(), 10);
-        let expected = symbols.view().candidates[9].clone();
-        assert_eq!(symbols.key(zero, &p).commit, expected);
+        assert_eq!(symbols.view().candidates.len(), 9);
+        let expected = symbols.view().candidates[8].clone();
+        assert_eq!(symbols.key(nine, &p).commit, expected);
         symbols.mode = 4;
         let page = symbols.page(true, false);
-        assert_eq!(page.first, 10);
-        assert_eq!(symbols.key(zero, &p).commit, page.candidates[9]);
+        assert_eq!(page.first, 9);
+        assert_eq!(symbols.key(nine, &p).commit, page.candidates[8]);
         let mut associated = Associated::default();
         associated.open((1..=20).map(|i| format!("詞{i}")).collect(), Snapshot::default());
-        assert_eq!(associated.view().candidates.len(), 10);
-        assert!(!associated.handles(zero), "unmodified zero keeps its ordinary input meaning");
-        let shifted = ShanjieKey { modifiers: 1, ..zero };
+        assert_eq!(associated.view().candidates.len(), 9);
+        assert!(!associated.handles(nine), "unmodified nine keeps its ordinary input meaning");
+        assert!(!associated.handles(ShanjieKey { modifiers: 1, ch: '0' as u32, ..nine }), "Shift+0 is not a pick");
+        let shifted = ShanjieKey { modifiers: 1, ..nine };
         assert!(associated.handles(shifted));
         associated.page(true, false);
-        assert_eq!(associated.key(shifted).commit, "詞20");
+        assert_eq!(associated.key(shifted).commit, "詞18");
     }
     #[test]
     fn both_interactions_preserve_expanded_arrows_and_step_collapsed_items() {
