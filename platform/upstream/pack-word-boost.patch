@@ -581,7 +581,7 @@ diff --git a/core/tests/engine_share.rs b/core/tests/engine_share.rs
 diff --git a/core/tests/pack_layer.rs b/core/tests/pack_layer.rs
 --- a/core/tests/pack_layer.rs
 +++ b/core/tests/pack_layer.rs
-@@ -485,17 +485,17 @@
+@@ -485,16 +485,16 @@
  
  /// docs/spec/lexicon-and-packs.md §1: for every pack mask the lexicon with the packs as a layer answers as the lexicon parsed from one text.
  #[test]
@@ -604,7 +604,6 @@ diff --git a/core/tests/pack_layer.rs b/core/tests/pack_layer.rs
 +#[cfg_attr(debug_assertions, ignore = "builds 82 lexicons of the real data and walks every prediction bucket: far too slow in an opt-level 1 debug build; the release core job and make test-rust run it")]
  fn every_pack_mask_reads_as_the_lexicon_parsed_from_one_text_over_the_mapped_core() {
      let r = real_with(mapped_core());
-     let dir = root().join("data/lexicon");
 @@ -506,10 +506,35 @@
          panic!("the mapped core differs from the text-built core: {e}");
      }
