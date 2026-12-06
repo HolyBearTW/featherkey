@@ -153,6 +153,13 @@ mod windows_pack_cache_tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Writes `raw` with a paired classes.sjc beside it (K 0: only <s> and </s> have a class), as upstream's loader requires.
+    fn write_model(path: &std::path::Path, raw: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, raw).unwrap();
+        let classes = crate::lm::test_classes(raw, 0, 0.8, &[1, 2, 0xFFFF, 0xFFFF, 0xFFFF], &[1.0, 1.0, 0.0, 0.0, 0.0], &[0.1; 9]);
+        std::fs::write(path.with_file_name("classes.sjc"), classes).unwrap();
+    }
     fn synthetic_sjlm(ni_count: u32, nu_count: u32) -> Vec<u8> {
         // Vocab strictly UTF-8 sorted after <s>, </s>: 你 (E4 BD A0) < 好 (E5 A5 BD) < 妳 (E5 A6 B3).
         let mut b = b"SJLM0001".to_vec();
@@ -221,8 +228,8 @@ mod windows_pack_cache_tests {
         let raw_b = synthetic_sjlm(1, 100);
         let map_a = dir.join("models/a/bigram.sjlm");
         let map_b = dir.join("models/b/bigram.sjlm");
-        std::fs::create_dir_all(map_a.parent().unwrap()).unwrap(); std::fs::write(&map_a, &raw_a).unwrap();
-        std::fs::create_dir_all(map_b.parent().unwrap()).unwrap(); std::fs::write(&map_b, &raw_b).unwrap();
+        write_model(&map_a, &raw_a);
+        write_model(&map_b, &raw_b);
 
         let loads_start = thread_loads().1;
         let mut eng_a = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
@@ -383,7 +390,7 @@ mod windows_pack_cache_tests {
         }
         let lm = dir.join("bigram.sjlm");
         let raw = synthetic_sjlm(100, 1);
-        std::fs::create_dir_all(lm.parent().unwrap()).unwrap(); std::fs::write(&lm, &raw).unwrap();
+        write_model(&lm, &raw);
         let image = dir.join(LEXICON_BIN_FILE);
         (dir, lm, image)
     }
