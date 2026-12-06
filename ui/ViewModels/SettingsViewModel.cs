@@ -29,7 +29,11 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] public partial bool SpaceCommits { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CandidateHelp)), NotifyPropertyChangedFor(nameof(CanWrapSpacePages))] public partial bool SpaceOperates { get; set; }
     [ObservableProperty] public partial bool PinyinSpaceConverts { get; set; }
-    [ObservableProperty] public partial bool SpaceInputsZhuyin { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ReadingItemShown)), NotifyPropertyChangedFor(nameof(CanChooseReadingItem))] public partial bool SpaceInputsZhuyin { get; set; }
+    /// Literal space output always offers the reading (`make_candidates_with`); the stored choice survives for when it is turned back on.
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ReadingItemShown))] public partial bool ReadingItem { get; set; }
+    public bool CanChooseReadingItem => SpaceInputsZhuyin;
+    public bool ReadingItemShown { get => ReadingItem || !SpaceInputsZhuyin; set { if (SpaceInputsZhuyin) ReadingItem = value; } }
     [ObservableProperty] public partial bool ZhuyinOnly { get; set; }
     partial void OnZhuyinOnlyChanged(bool value) => NotifyAbbreviation();
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanWrapSpacePages))] public partial bool SpacePages { get; set; }
