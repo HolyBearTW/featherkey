@@ -181,7 +181,7 @@ int wmain(int argc,wchar_t** argv) {
         const auto openReading = [&](bool confirmed = false) {
             engine.context(L"");
             for (unsigned char ch : std::string("m06ru04")) { press(1, ch); }
-            assert(candidate.preedit == L"元件");
+            assert(candidate.preedit == (confirmed ? L"原鍵" : L"元件"));
             press(11);
             press(10);
             if (confirmed) {
@@ -286,18 +286,29 @@ int wmain(int argc,wchar_t** argv) {
             assert(sent + candidate.commit == L"原鍵混打" && candidate.preedit.empty());
         }
         typePhrase();
-        assert(candidate.preedit == L"原件混打" || candidate.preedit == L"元件混打");
+        assert(candidate.preedit == L"原鍵混打");
         openAt(0);
         assert(candidate.candidates.size() >= 2 && candidate.candidates[0] == L"原鍵混打" && candidate.candidates[1] == first && offers(L"原鍵"));
         press(3);
         assert(candidate.preedit == L"原鍵混打");
         press(3);
         assert(candidate.commit == L"原鍵混打" && candidate.preedit.empty());
-        const auto predict = [&](const char* keys, const wchar_t* expected) {
+        const auto typeForPrediction = [&](const char* keys) {
+            assert(engine.reset(true, candidate));
             assert(engine.prediction(true, candidate));
             engine.context(L"");
             for (unsigned char ch : std::string(keys)) { press(1, ch); }
-            assert(candidate.prediction && !candidate.candidates.empty() && candidate.candidates.front() == expected);
+        };
+        const auto expectPrediction = [&](const char* keys, const wchar_t* expected) {
+            typeForPrediction(keys);
+            if (candidate.candidates.empty() || candidate.candidates.front() != expected) {
+                std::cerr << "Prediction for " << keys << " should start with " << shanjie::utf8(expected) << '\n';
+            }
+            assert(candidate.prediction && !candidate.readingHint &&
+                !candidate.candidates.empty() && candidate.candidates.front() == expected);
+        };
+        const auto predict = [&](const char* keys, const wchar_t* expected) {
+            expectPrediction(keys, expected);
             press(13);
             assert(candidate.selected == 0);
             press(3);
@@ -307,6 +318,16 @@ int wmain(int argc,wchar_t** argv) {
         };
         predict("m06ru04", L"原鍵");
         predict("m06ru04cjp4283", L"原鍵混打");
+        predict("m06", L"原鍵"); // After the first complete syllable.
+        predict("m06ru0", L"原鍵"); // The raw-key preview still shows an unfinished syllable.
+        predict("m06ru04cjp428", L"原鍵混打");
+        expectPrediction("m06ru0", L"原鍵");
+        assert(engine.pick(0, candidate));
+        assert(candidate.preedit == L"原鍵" && candidate.commit.empty());
+        press(3);
+        assert(candidate.commit == L"原鍵");
+        typeForPrediction("m06ru03"); // A different completed tone.
+        assert(!offers(L"原鍵") && !offers(L"原鍵混打"));
     }
     std::cout << "PASS: three corrected phrases add both the word and the phrase despite auto-submit\n";
     std::cout << "PASS: latest model, required class pairing, passive/entered prediction, live off, key options and composed punctuation\n";

@@ -187,19 +187,31 @@ impl Engine {
     }
 
     fn prefer_confirmed_prediction(&self, plan: &PredPlan, row: &mut Vec<Pred>) {
-        if !self.windows_selection_learning || !self.learning || self.paused {
+        if !self.windows_selection_learning || !self.learning || self.paused || self.learner.is_empty() {
             return;
         }
-        let preferred = plan.qs.iter()
-            .filter(|q| matches!(q.call, PCall::General(_))
-                && (NEWWORD_MIN..=NEWWORD_MAX).contains(&q.units.len())
-                && q.units.iter().all(|unit| unit.done))
+        let queries = plan.qs.iter()
+            .filter(|q| matches!(q.call, PCall::General(_)) && q.units.len() <= NEWWORD_MAX);
+        let exact = queries.clone()
+            .filter(|q| q.units.len() >= NEWWORD_MIN && q.units.iter().all(|unit| unit.done))
             .filter_map(|q| {
                 let reading = &self.syls[q.start..];
                 self.learner.confirmed_candidates(reading).next()
                     .map(|word| (q, reading, word))
             })
             .min_by_key(|(q, _, _)| q.start);
+        let preferred = exact.or_else(|| {
+            queries.clone().next()?;
+            // Confirmed new words are outside the model index. Use its reading compatibility for completions too.
+            self.learner.records().iter()
+                .filter(|r| r.context == crate::learn::ENTER_WORD
+                    && r.weight >= crate::learn::ENTER_WORD_CONFIRMATIONS)
+                .flat_map(|r| queries.clone()
+                    .filter(move |q| q.max_chars.is_none_or(|limit| r.reading.len() <= limit)
+                        && reading_matches_in(&q.units, &r.reading, q.mode))
+                    .map(move |q| (q, r.reading.as_slice(), r.word.as_str())))
+                .min_by_key(|(q, reading, _)| (q.start, reading.len()))
+        });
         if let Some((query, reading, word)) = preferred {
             row.retain(|item| item.word != word);
             row.insert(0, Pred {
@@ -211,6 +223,11 @@ impl Engine {
 
     fn apply_pred(&mut self, p: Pred) -> Result<Output, EngineError> {
         if self.restore_windows_selection() { self.refresh()?; }
+        if self.mixed_input && !self.mixed_latin {
+            // A selectable prediction consumes the unfinished phonetic suffix and its raw keys.
+            self.mixed_raw.clear();
+            self.mixed_shifted_end = 0;
+        }
         let out = self.apply_pred_without_selection_learning(p)?;
         self.preview_windows_selection();
         Ok(out)
