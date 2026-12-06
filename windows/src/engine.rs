@@ -220,11 +220,17 @@ fn rerank_worker(runner: Runner) {
 /// Shell bits of `Op::Options` beside the core's Windows options (`shanjie_shell::profile::Document::input_options`).
 pub const OPTION_MCBOPOMOFO: u32 = 1 << 26;
 pub const OPTION_VERTICAL: u32 = 1 << 27;
-/// The word being edited inside the sentence, `[start, end)` in UTF-16 units; none for the whole composition.
+/// The word being edited inside the sentence, `[start, end)` in UTF-16 units: upstream's active span, shown only
+/// while the caret is inside the sentence, and never for the whole composition.
 unsafe fn active_segment(r: &ShanjieOutput) -> Option<[u32; 2]> {
     let (start, len) = (r.active_span_utf16_start, r.active_span_utf16_len);
     let whole = CStr::from_ptr(r.preedit).to_str().map_or(0, |p| p.encode_utf16().count()) as u32;
-    (len != 0 && !(start == 0 && len == whole)).then_some([start, start + len])
+    (len != 0 && r.cursor_utf16 < whole && !(start == 0 && len == whole)).then_some([start, start + len])
+}
+/// The candidate window's grid shape: upstream reports the vertical 3-column window as `candidate_columns` 3
+/// with `candidate_vertical` 1; the window draws that column by column, which it marks as 1.
+fn grid_columns(r: &ShanjieOutput) -> u32 {
+    if r.candidate_vertical == 1 && r.candidate_columns > 0 { 1 } else { r.candidate_columns }
 }
 pub struct Engine {
     pub handle: *mut ShanjieEngine,
@@ -520,7 +526,7 @@ impl Engine {
             out.english_run_utf16_len = r.english_run_utf16_len;
             out.candidates = (0..r.candidate_count).map(|i| string(*r.candidates.add(i as usize))).collect();
             out.selected = usize::try_from(r.candidate_selected).ok();
-            out.columns = r.candidate_columns;
+            out.columns = grid_columns(r);
             out.first = r.candidate_first;
             out.total = r.candidate_total;
             out.prediction = shanjie_windows_is_prediction_row(self.handle) != 0
@@ -681,7 +687,7 @@ impl Engine {
                 english_run_utf16_start: r.english_run_utf16_start,
                 english_run_utf16_len: r.english_run_utf16_len,
                 selected: usize::try_from(r.candidate_selected).ok(),
-                columns: r.candidate_columns,
+                columns: grid_columns(r),
                 first: r.candidate_first,
                 total: r.candidate_total,
                 prediction: shanjie_windows_is_prediction_row(self.handle) != 0

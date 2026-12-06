@@ -544,12 +544,12 @@ impl Data {
                     if (forward && position + 1 >= s.snapshot.total as usize) || (!forward && position == 0) {
                         return Ok(());
                     }
-                    // Prediction uses Left/Right. In a collapsed list, Down would expand it.
-                    match (s.snapshot.prediction, forward, s.snapshot.columns) {
-                        (true, false, _) => KeyKind::Left,
-                        (true, true, _) | (false, true, 0) => KeyKind::Right,
-                        (false, false, _) => KeyKind::Up,
-                        (false, true, _) => KeyKind::Down,
+                    // Prediction uses Left/Right; a vertical list (collapsed or in columns) steps with Down/Up.
+                    match (s.snapshot.prediction, forward) {
+                        (true, false) => KeyKind::Left,
+                        (true, true) => KeyKind::Right,
+                        (false, false) => KeyKind::Up,
+                        (false, true) => KeyKind::Down,
                     }
                 }
                 None => return Ok(()),
