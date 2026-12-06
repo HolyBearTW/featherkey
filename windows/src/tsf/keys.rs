@@ -115,12 +115,16 @@ fn tab_can_defer(s: &State, key: ShanjieKey) -> bool {
     if key.modifiers & !1 != 0 || s.associated.active() || !s.pinyin.pending.is_empty() {
         return false;
     }
+    // Upstream scheme 1 (the Windows template) keeps Tab and Shift+Tab in a composition (rules 8m and 21m).
+    if s.prefs.get("profile", "interaction", "windows") == "windows" && !s.snapshot.preedit.is_empty() {
+        return true;
+    }
     if out.prediction && !out.reading_hint && !out.candidates.is_empty() {
         return key.modifiers == 0 || out.selected.is_some();
     }
-    (key.modifiers == 0 && !out.prediction && !out.candidates.is_empty())
-        || (!s.prefs.zhuyin_only() && input::pending(out)
-            && out.english_run_utf16_len == 0 && !s.engine.mixed_pending())
+    // Upstream scheme 0 closes an open list on Tab, sends the composition and passes the key on, so it cannot wait.
+    !s.prefs.zhuyin_only() && out.candidates.is_empty() && input::pending(out)
+        && out.english_run_utf16_len == 0 && !s.engine.mixed_pending()
 }
 fn held(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key.0 as i32) as u16 & 0x8000 != 0 }
@@ -669,6 +673,16 @@ impl Data {
                 };
                 out
             };
+            let mut out = out;
+            // Upstream scheme 1 passes Shift+letters and symbols on with nothing composed (K8); full width still types them full-width.
+            if !out.handled && out.commit.is_empty() && out.preedit.is_empty() && key.kind == 1 && key.modifiers & 14 == 0
+                && self.state.borrow().full_width
+            {
+                if let Some(ch) = ascii_key(vk, flags)? {
+                    out.commit.push(ch);
+                    out.handled = true;
+                }
+            }
             let was_handled = out.handled;
             self.apply(
                 context,
