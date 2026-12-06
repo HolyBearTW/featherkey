@@ -47,6 +47,8 @@ Windows 的一般注音可暫留未完成音節已輸入的聲調。例如「ㄋ
 
 原生 DLL、常駐核心、管理工具、安裝程式與加詞工具帶有輕羽注音的產品名稱、檔案說明及版本資訊。版本沿用 Cargo 現有值，預發布版本保留後綴。版本資源編碼取自原作者 #189。[BopoMola #189](https://github.com/Nanako0129/BopoMola/pull/189)
 
+Windows 學習檔採用 `NRNW` 完整性標籤，涵蓋新建、重寫及改名前留下的學習檔。低完整性本機核心可以組字和提交，磁碟學習停用。離線清除沿用共用學習鎖與 `learning.epoch`，一併清除兩個資料夾內的學習檔，避免下次啟動重新搬入舊紀錄。 [原作者 #182](https://github.com/Nanako0129/BopoMola/pull/182) · [原作者 #190](https://github.com/Nanako0129/BopoMola/pull/190)
+
 自有 `featherkey-core.exe` 啟動先套用 HKCU 的 WER 排除，失敗則沿用上游拒絕啟動政策；不對載入 TIP 的第三方 App 設定 WER。排除不隨程序退出而刪除，以供同名舊版本繼續使用。完全移除安裝目錄時移除排除；仍有在用舊版或待清理檔案時保留，後續檔案清理不以 SYSTEM 的 HKCU 代替原使用者刪除。測試身分使用隔離 backend，不修改實際 WER 政策。
 
 原始上游與 shipping overlay 的 CLI／rowstats 以相同 judge、模型、profile 及詞包逐 byte 比對；ACG＋IT 與本 fork 四詞包配置分開比較。模型效能工具分開固定核心換模型、前後版各自核心與配套，以及解碼預熱實驗；hash 驗證不在量測程序內執行，報告實際融合與三檔參數，不強制配對。首次開啟指新程序，OS 檔案快取未清除。
