@@ -43,9 +43,9 @@ mod windows_smart_tests {
         e.set_upstream_english(true,true,true,true).unwrap();
         e.set_windows_input_options(1 << 22);
         e.key(Key::ch('s',0)).unwrap();
-        assert_eq!(e.key(Key::ch('\\',MOD_CONTROL)).unwrap().preedit,"ㄋ、","the kept unfinished reading");
-        assert_eq!(e.key(Key::ch('a',MOD_SHIFT)).unwrap().preedit,"、A");
-        assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit,"、A");
+        assert_eq!(e.key(Key::ch(',',MOD_SHIFT)).unwrap().preedit,"ㄋ，","the kept unfinished reading");
+        assert_eq!(e.key(Key::ch('a',MOD_SHIFT)).unwrap().preedit,"，A");
+        assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit,"，A");
     }
     #[test]
     fn incomplete_reading_keeps_unconvertible_tone_digits() {
@@ -926,10 +926,6 @@ impl Engine {
         Ok(out)
     }
 
-    fn ascii_on(&self) -> bool {
-        !self.abbr && self.layout == Layout::Standard
-    }
-
     pub fn windows_shift_mode(&mut self, to_english: bool) -> Result<Output, EngineError> {
         if !to_english && self.windows_shift_ascii {
             self.windows_shift_ascii = false;
@@ -1093,11 +1089,6 @@ impl Engine {
                 self.ascii = false;
             }
             return Ok(out);
-        }
-        // The explicit upstream Microsoft scheme owns its key rules. A window
-        // keeps the scheme it opened with even if the setting changes meanwhile.
-        if self.cands.as_ref().map_or(self.key_scheme == 1, |c| c.ms) {
-            return self.key_original(key);
         }
         // Literal tokens keep typed order and use the existing cursor, deletion and commit paths.
         // This precedes English/digit interpretation, including tone keys that otherwise start a digit run.
