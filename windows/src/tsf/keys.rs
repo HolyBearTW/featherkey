@@ -374,6 +374,26 @@ impl Data {
         });
         inserted.get()
     }
+    /// Whether the English key will get a CJK space, read before the key is claimed. IMM32 hosts
+    /// (MobaXterm, PuTTY) drop a key that OnTestKeyDown claims and OnKeyDown then hands back.
+    fn english_spacing_applies(self: &Rc<Self>, context: &ITfContext) -> bool {
+        let spaced = Rc::new(std::cell::Cell::new(false));
+        let result = spaced.clone();
+        let target = context.clone();
+        let data = self.clone();
+        let _ = self.request(context, TF_ES_SYNC | TF_ES_READ, move |cookie| {
+            if unsafe { super::privacy::private_scope(&target, cookie)? } {
+                return Ok(());
+            }
+            if shanjie_shell::spacing::last(&left_context(&target, cookie)?).is_some_and(shanjie_shell::spacing::is_han) {
+                result.set(true);
+            } else {
+                data.ascii_spacing_continuation.set(true);
+            }
+            Ok(())
+        });
+        spaced.get()
+    }
 
     pub(super) fn key_down(
         self: &Rc<Self>,
@@ -716,8 +736,13 @@ impl ITfKeyEventSink_Impl for Service_Impl {
             return Ok(false.into());
         }
         self.data.poll_rebuild_before_key();
-        let result=self.data.key_action(context.ok()?, key, flags).map(|action| !matches!(action, KeyAction::Pass));
-        self.data.diagnostic("test_down.exit",context.as_ref(),Some(key),Some(match &result{Ok(v)=>*v as i32,Err(e)=>e.code().0}));
+        let context = context.ok()?;
+        let result=self.data.key_action(context, key, flags).map(|action| match action {
+            KeyAction::Pass => false,
+            KeyAction::English(_) => self.data.english_spacing_applies(context),
+            _ => true,
+        });
+        self.data.diagnostic("test_down.exit",Some(context),Some(key),Some(match &result{Ok(v)=>*v as i32,Err(e)=>e.code().0}));
         Ok(result?.into())
     }
     fn OnTestKeyUp(&self, context: Ref<ITfContext>, key: WPARAM, flags: LPARAM) -> Result<BOOL> {
