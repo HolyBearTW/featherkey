@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub const SCHEMA: u32 = 9;
+pub const SCHEMA: u32 = 10;
 
 /// The model bundle the package ships: always upstream's current released set, whatever it is called.
 pub const BUILTIN: &str = "builtin";
@@ -247,6 +247,11 @@ impl Document {
         if schema < 9 && windows {
             self.set("shortcuts", "backquote_symbols", 1);
         }
+        // The typed reading left the candidate list with the ten-item pages; it comes back as the last item once,
+        // also wherever the old space-key switch used to offer it. A later opt-out stays.
+        if schema < 10 && (windows || !self.flag("input", "space_inputs_zhuyin", true)) {
+            self.set("candidates", "reading_item", 1);
+        }
         let defaults = Self::parse(if windows {
             include_str!("../../profiles/windows.ini")
         } else {
@@ -340,6 +345,7 @@ impl Document {
         flags |= (self.mcbopomofo_punctuation() as u32) << 26;
         flags |= (self.vertical_candidates() as u32) << 27;
         flags |= (u32::from(cfg!(windows))) << 28;
+        flags |= (self.flag("candidates", "reading_item", false) as u32) << 29;
         flags
     }
     pub fn vertical_candidates(&self) -> bool {
@@ -544,6 +550,24 @@ mod tests {
         let preset=super::preset(&old.content(),true).unwrap();
         assert_eq!(super::Document::parse(&preset).unwrap().model_id(),"model-v5-classes-v3");
         assert!(!super::export_preset(&old.content(),"public").unwrap().contains("model_id="));
+    }
+    #[test]
+    fn reading_item_migration_shows_it_once() {
+        for (schema, interaction, space, shown) in [
+            (9, "windows", 1, true),
+            (9, "shanjie", 1, false),
+            (9, "shanjie", 0, true),
+            (10, "windows", 1, false),
+        ] {
+            let text = format!("[profile]\nschema={schema}\ninteraction={interaction}\n[input]\nspace_inputs_zhuyin={space}\n[candidates]\nreading_item=0\n");
+            let mut doc = super::Document::parse(&text).unwrap();
+            doc.migrate();
+            assert_eq!(doc.flag("candidates", "reading_item", !shown), shown, "{interaction} schema {schema}");
+            assert_eq!(doc.input_options() & (1 << 29) != 0, shown);
+            doc.set("candidates", "reading_item", 0);
+            doc.migrate();
+            assert!(!doc.flag("candidates", "reading_item", true), "an opt-out after the migration stays");
+        }
     }
     #[test]
     fn backquote_migration_aligns_legacy_windows_once() {
@@ -833,8 +857,8 @@ mod tests {
         assert!(!doc.0["input"].contains_key("shift_punctuation"));
         assert!(!doc.0["input"].contains_key("plain_punctuation"));
         assert!(SHIFT_KEYS.iter().all(|(c, _)| doc.shift_punctuation(*c)));
-        // Existing profiles retain whole-line Enter and the kept unfinished reading.
-        assert_eq!(doc.input_options(), 1 | 0x1fff << 1 | 1 << 22 | (u32::from(cfg!(windows)) << 27) | (u32::from(cfg!(windows)) << 28));
+        // Existing profiles retain whole-line Enter and the kept unfinished reading, and show the typed reading again.
+        assert_eq!(doc.input_options(), 1 | 0x1fff << 1 | 1 << 22 | (u32::from(cfg!(windows)) << 27) | (u32::from(cfg!(windows)) << 28) | 1 << 29);
         // Each mark is now independent: 「 on, 、 (backslash) still off.
         doc.set("punctuation", "plain_lbracket", 1);
         assert_eq!(doc.input_options() >> 14 & 0x3f, 1);

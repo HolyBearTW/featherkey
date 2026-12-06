@@ -243,9 +243,10 @@ mod windows_composition_tests {
         let mut e = engine(false,false);
         type_keys(&mut e,"su3cl3");
         let out = e.key(Key::new(KeyKind::Down)).unwrap();
-        assert_eq!(out.candidates[0],"ㄋㄧˇㄏㄠˇ");
-        assert_eq!(out.selected,Some(1));
-        let out = e.pick(0).unwrap().unwrap();
+        let last = out.candidates.len()-1;
+        assert_eq!(out.candidates[last],"ㄋㄧˇㄏㄠˇ");
+        assert_eq!(out.selected,Some(0));
+        let out = e.pick(last).unwrap().unwrap();
         assert_eq!(out.preedit,"ㄋㄧˇㄏㄠˇ");
         assert!(out.commit.is_empty() && !e.windows_phonetic_pending());
         assert!(e.fixed.iter().all(|f| f.pre.is_none()));
@@ -265,9 +266,19 @@ mod windows_composition_tests {
         e.set_windows_input_options(1 << 20);
         type_keys(&mut e,"ru6");
         let out = e.key(Key::new(KeyKind::Down)).unwrap();
-        assert_eq!(out.candidates,vec!["ㄐㄧˊ","𠮷"]);
-        assert_eq!(out.selected,Some(1));
-        assert_eq!(e.pick(0).unwrap().unwrap().preedit,"ㄐㄧˊ");
+        assert_eq!(out.candidates,vec!["𠮷","ㄐㄧˊ"],"the typed reading is the last item");
+        assert_eq!(out.selected,Some(0));
+        assert_eq!(e.pick(1).unwrap().unwrap().preedit,"ㄐㄧˊ");
+        let mut e = Engine::with_lexicon(Arc::new(Lexicon::parse("ㄐㄧˊ 𠮷 -0.1\nㄐㄧˊ 吉 -0.2\n").unwrap()),Layout::Standard);
+        e.set_windows_input_options(1 << 29);
+        type_keys(&mut e,"ru6");
+        let out = e.key(Key::new(KeyKind::Down)).unwrap();
+        assert_eq!(out.candidates.last().map(String::as_str),Some("ㄐㄧˊ"),"the reading item without the Space option");
+        assert_eq!(out.selected,Some(0));
+        let mut e = Engine::with_lexicon(Arc::new(Lexicon::parse("ㄐㄧˊ 𠮷 -0.1\n").unwrap()),Layout::Standard);
+        e.set_windows_input_options(0);
+        type_keys(&mut e,"ru6");
+        assert_eq!(e.key(Key::new(KeyKind::Down)).unwrap().candidates,vec!["𠮷"],"no reading item when off");
     }
     #[test]
     fn reordered_syllable_at_composition_limit_keeps_the_commit() {
@@ -298,8 +309,8 @@ mod windows_composition_tests {
     fn reading_candidate_near_composition_limit_keeps_surrounding_text() {
         let mut e = engine(false,false);
         for _ in 0..MAX_SYLLABLES-1 { type_keys(&mut e,"su3"); }
-        e.key(Key::new(KeyKind::Down)).unwrap();
-        let out = e.pick(0).unwrap().unwrap();
+        let last = e.key(Key::new(KeyKind::Down)).unwrap().candidates.len()-1;
+        let out = e.pick(last).unwrap().unwrap();
         assert_eq!(out.preedit,"你".repeat(MAX_SYLLABLES-2)+"ㄋㄧˇ");
         assert!(out.commit.is_empty());
         assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit,out.preedit);
