@@ -1105,15 +1105,32 @@ impl Engine {
                 _ => {}
             }
         }
+        // Key scheme 1 drops an unfinished reading before a rule 2m symbol (K9). When Windows shows that reading as the
+        // typed keys (mixed input: 1 shows as 1), the shown keys stay as text and the symbol follows them (K10).
+        if self.key_scheme == 1 && self.cands.is_none() && self.drun.is_none() && self.run.is_empty()
+            && self.syls.is_empty() && self.pend.iter().any(Option::is_some) {
+            if let Some(c) = self.ms_punct_of(key.ch, key.modifiers, key.kind == KeyKind::Char) {
+                let shown = self.view(true, String::new()).preedit;
+                if shown != self.pending() {
+                    self.clear_pend();
+                    self.mixed_raw.clear();
+                    self.insert_windows_literal(&shown)?;
+                    return self.insert_punct(c);
+                }
+            }
+        }
         // An open digit run (upstream digits.md A.3.4) sees every key first, as in upstream's dispatch.
         // The Windows punctuation, literal and mixed policies would otherwise keep its tail as an
         // unfinished reading (1 then Ctrl+\ showing ㄅ、 instead of 1、).
         if self.drun.is_some() {
             // Commit, candidate opening and cursor movement preserve the displayed digit.
             // Its Zhuyin symbol remains selectable in the opened candidate list.
-            if matches!(key.kind, KeyKind::Enter | KeyKind::Down | KeyKind::Left | KeyKind::Right | KeyKind::Home | KeyKind::End)
-                && key.modifiers == 0
-                && self.lone_digit().is_some() {
+            // A key scheme 1 symbol (rule 2m) keeps it too, where upstream drops the unfinished reading (K9).
+            let navigation = matches!(key.kind, KeyKind::Enter | KeyKind::Down | KeyKind::Left | KeyKind::Right | KeyKind::Home | KeyKind::End)
+                && key.modifiers == 0;
+            let ms_symbol = self.key_scheme == 1 && self.cands.is_none()
+                && self.ms_punct_of(key.ch, key.modifiers, key.kind == KeyKind::Char).is_some();
+            if (navigation || ms_symbol) && self.lone_digit().is_some() {
                 if let Some(run) = self.drun.as_mut() { run.m = 1; }
                 self.clear_pend();
             }
