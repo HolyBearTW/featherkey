@@ -43,6 +43,36 @@ Replace-LearningContract '        self.fixed.push(Fixed { entered: false, start,
         self.fixed.push(Fixed { entered, start, end, word, pre, key, pick_keys, zh,
 '@.TrimEnd()
 Replace-LearningContract '                    || learner.new_word_day(r, &f.word).is_some()' "                    || learner.new_word_day(r, &f.word).is_some()`n                    || learner.has_confirmed_candidate(r, &f.word)"
+$scoreFixed = @'
+        let mut lp_fixed = Vec::with_capacity(self.fixed.len());
+        let mut delta_fixed = Vec::with_capacity(self.fixed.len());
+        for f in &self.fixed {
+'@.TrimEnd()
+Replace-LearningContract $scoreFixed @'
+        // Exact recalled choices participate in this decode. The user's actual picks stay in self.fixed.
+        let mut preferred = self.confirmed_composition_defaults();
+        let fixed = if preferred.is_empty() {
+            &self.fixed
+        } else {
+            preferred.extend(self.fixed.iter().cloned());
+            preferred.sort_by_key(|f| f.start);
+            &preferred
+        };
+        let mut lp_fixed = Vec::with_capacity(fixed.len());
+        let mut delta_fixed = Vec::with_capacity(fixed.len());
+        for f in fixed {
+'@.TrimEnd()
+$decodeGaps = @'
+        for gap in 0..=self.fixed.len() {
+            let from = if gap == 0 { 0 } else { self.fixed[gap - 1].end };
+            let right = self.fixed.get(gap);
+'@.TrimEnd()
+Replace-LearningContract $decodeGaps @'
+        for gap in 0..=fixed.len() {
+            let from = if gap == 0 { 0 } else { fixed[gap - 1].end };
+            let right = fixed.get(gap);
+'@.TrimEnd()
+Replace-LearningContract 'let prev = match gap.checked_sub(1).map(|g| &self.fixed[g]) {' 'let prev = match gap.checked_sub(1).map(|g| &fixed[g]) {'
 $fixedScore = '                // A fixed new word scores S(w) of its record, below ACTIVE too (docs/spec/learning.md §8.4).'
 Replace-LearningContract "`n            } else {`n$fixedScore" "`n            } else if self.learner.has_confirmed_candidate(r, &f.word) {`n                (NEWWORD_SHADOW, 0.0)`n            } else {`n$fixedScore"
 $windowTail = "        }`n        self.variant_move(&mut list, &mut rows, false);`n        // Fuzzy input"

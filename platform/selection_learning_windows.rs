@@ -157,6 +157,35 @@ impl Engine {
         Ok(())
     }
 
+    fn confirmed_composition_defaults(&self) -> Vec<Fixed> {
+        if !self.windows_selection_learning || !self.learning || self.paused || self.learner.is_empty() {
+            return Vec::new();
+        }
+        let mut preferred = Vec::new();
+        let cut = self.run_cut();
+        let mut start = 0;
+        while start + NEWWORD_MIN <= self.syls.len() {
+            let max = NEWWORD_MAX.min(self.syls.len() - start);
+            let found = (NEWWORD_MIN..=max).rev().find_map(|length| {
+                let end = start + length;
+                let word = self.learner.confirmed_candidates(&self.syls[start..end]).next()?;
+                if cut.is_some_and(|i| start < i && i < end)
+                    || self.fixed.iter().any(|f| f.start < end && start < f.end)
+                {
+                    return None;
+                }
+                Some((end, word))
+            });
+            if let Some((end, word)) = found {
+                preferred.push(Fixed::frozen(start, end, word.to_string()));
+                start = end;
+            } else {
+                start += 1;
+            }
+        }
+        preferred
+    }
+
     fn prefer_confirmed_prediction(&self, plan: &PredPlan, row: &mut Vec<Pred>) {
         if !self.windows_selection_learning || !self.learning || self.paused {
             return;
@@ -167,7 +196,7 @@ impl Engine {
                 && q.units.iter().all(|unit| unit.done))
             .filter_map(|q| {
                 let reading = &self.syls[q.start..];
-                self.learner.confirmed_candidates(reading).find(|word| *word != q.shown)
+                self.learner.confirmed_candidates(reading).next()
                     .map(|word| (q, reading, word))
             })
             .min_by_key(|(q, _, _)| q.start);
