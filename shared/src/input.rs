@@ -255,7 +255,11 @@ impl Special {
                 && k.modifiers == 0
                 && (p.flag("shortcuts", "backquote_symbols", p.get("profile", "interaction", "windows") == "windows")
                     || p.flag("shortcuts", "code_input", true)))
-                || (p.flag("shortcuts", "symbol_keyboard", true) && k.ch == 44 && k.modifiers == 6))
+                || Self::symbol_keyboard(k, p))
+    }
+    /// Ctrl+Alt+comma, in either input mode; Caps Lock does not change the shortcut.
+    pub fn symbol_keyboard(k: ShanjieKey, p: &Document) -> bool {
+        p.flag("shortcuts", "symbol_keyboard", true) && k.kind == 1 && k.ch == 44 && k.modifiers & !16 == 6
     }
     pub fn clear(&mut self) {
         *self = Self::default();
@@ -326,7 +330,7 @@ impl Special {
             return self.view();
         }
         if self.mode == 4 {
-            if k.modifiers == 0 {
+            if k.modifiers & !16 == 0 {
                 match k.kind {
                     1 => { if let Some(index) = candidate_digit(k.ch) { return self.pick(index); } }
                     3 => return self.pick(self.selected % CANDIDATE_PAGE_SIZE),
@@ -759,6 +763,16 @@ mod special_tests {
             assert!(out.preedit.is_empty() && out.candidates.is_empty());
             assert_eq!(special.mode, 0);
         }
+    }
+    #[test]
+    fn caps_lock_keeps_the_symbol_grid_shortcut_and_its_picks() {
+        let prefs = Document::parse("[shortcuts]\nsymbol_keyboard=1\n").unwrap();
+        let open = ShanjieKey { kind: 1, ch: 44, modifiers: 6 | 16 };
+        assert!(Special::starts(open, &prefs));
+        let mut special = Special::default();
+        special.key(open, &prefs);
+        assert_eq!(special.key(ShanjieKey { kind: 1, ch: '1' as u32, modifiers: 16 }, &prefs).commit, "，");
+        assert!(!Special::starts(open, &Document::parse("[shortcuts]\nsymbol_keyboard=0\n").unwrap()));
     }
     #[test]
     fn backquote_defaults_follow_interaction_and_explicit_opt_out() {

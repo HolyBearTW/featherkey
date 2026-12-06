@@ -245,6 +245,12 @@ int wmain(int argc,wchar_t**argv) {
         require(SUCCEEDED(keys->OnTestKeyDown(context.Get(),VK_OEM_COMMA,flags(VK_OEM_COMMA,false),&accepted))&&accepted,1106);
         BOOL eaten=FALSE;require(SUCCEEDED(keys->OnKeyDown(context.Get(),VK_OEM_COMMA,flags(VK_OEM_COMMA,false),&eaten))&&eaten,1107);
         keyboard(0);down(VK_ESCAPE);
+        // Ctrl+Alt+comma also opens the symbol grid in English mode, and its digits pick from it.
+        auto english=store->text;v.lVal=0;require(SUCCEEDED(mode->SetValue(serviceClient,&v))&&!chinese(),1290);
+        keyboard(VK_CONTROL,VK_MENU);accepted=FALSE;eaten=FALSE;
+        require(SUCCEEDED(keys->OnTestKeyDown(context.Get(),VK_OEM_COMMA,flags(VK_OEM_COMMA,false),&accepted))&&accepted,1291);
+        require(SUCCEEDED(keys->OnKeyDown(context.Get(),VK_OEM_COMMA,flags(VK_OEM_COMMA,false),&eaten))&&eaten,1292);
+        keyboard(0);down('1');require(store->text==english+L"，"&&compositions()==0,1293);
         std::puts("EVIDENCE synthetic SetKeyboardState + TSF callbacks; no hardware or foreground App acceptance");
     } else if(scenario.starts_with(L"privacy-")) {
         ComPtr<ITfUIElementMgr> ui;ComPtr<IEnumTfUIElements> elements;
