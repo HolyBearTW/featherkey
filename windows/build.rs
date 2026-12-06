@@ -58,6 +58,7 @@ fn main() {
                 product_name: brand::NAME,
                 file_description: &description,
                 internal_name: name,
+                legal_copyright: "© 2026 Nanako Tsai 與 BopoMola、Featherkey 貢獻者",
                 original_filename: filename,
                 prerelease: !env!("CARGO_PKG_VERSION_PRE").is_empty(),
             });

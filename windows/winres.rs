@@ -1,6 +1,9 @@
 //! VERSIONINFO resource encoding adapted from Nanako Tsai's BopoMola #189.
 //! https://github.com/Nanako0129/BopoMola/pull/189
 
+const LANGUAGE_ID: u16 = 0x0404; // zh-TW
+const UNICODE_CODE_PAGE: u16 = 1200;
+
 pub struct VersionInfo<'a> {
     pub version: (u16, u16, u16),
     pub version_str: &'a str,
@@ -8,6 +11,7 @@ pub struct VersionInfo<'a> {
     pub product_name: &'a str,
     pub file_description: &'a str,
     pub internal_name: &'a str,
+    pub legal_copyright: &'a str,
     pub original_filename: &'a str,
     pub prerelease: bool,
 }
@@ -58,7 +62,7 @@ fn build_string_table(entries: &[(&str, &str)]) -> Vec<u8> {
     push_u16(&mut out, 0); // wLength
     push_u16(&mut out, 0); // wValueLength
     push_u16(&mut out, 1); // wType = 1 (text)
-    push_wstr_nul(&mut out, "040904B0");
+    push_wstr_nul(&mut out, &format!("{LANGUAGE_ID:04X}{UNICODE_CODE_PAGE:04X}"));
     pad4(&mut out);
     for (k, v) in entries {
         pad4(&mut out);
@@ -87,8 +91,8 @@ fn build_var_file_info() -> Vec<u8> {
     push_u16(&mut var, 0); // wType = 0 (binary)
     push_wstr_nul(&mut var, "Translation");
     pad4(&mut var);
-    push_u16(&mut var, 0x0409); // en-US
-    push_u16(&mut var, 0x04B0); // Unicode (1200)
+    push_u16(&mut var, LANGUAGE_ID);
+    push_u16(&mut var, UNICODE_CODE_PAGE);
     patch_len(&mut var);
 
     let mut out = Vec::new();
@@ -113,6 +117,7 @@ pub fn build_version_res(info: &VersionInfo<'_>) -> Vec<u8> {
         ("FileDescription", info.file_description),
         ("FileVersion", info.version_str),
         ("InternalName", info.internal_name),
+        ("LegalCopyright", info.legal_copyright),
         ("OriginalFilename", info.original_filename),
         ("ProductName", info.product_name),
         ("ProductVersion", info.version_str),
@@ -160,7 +165,7 @@ pub fn build_version_res(info: &VersionInfo<'_>) -> Vec<u8> {
     push_u32(&mut res, 0); // Version
     push_u32(&mut res, 0); // Characteristics
 
-    // 2. RT_VERSION (16), ID 1 (VS_VERSION_INFO), Language 0x0409 (en-US).
+    // 2. RT_VERSION (16), ID 1 (VS_VERSION_INFO).
     push_u32(&mut res, u32::try_from(vs.len()).expect("VS_VERSION_INFO exceeds u32::MAX"));
     push_u32(&mut res, 32); // HeaderSize
     push_u16(&mut res, 0xFFFF); // Type ordinal marker
@@ -169,7 +174,7 @@ pub fn build_version_res(info: &VersionInfo<'_>) -> Vec<u8> {
     push_u16(&mut res, 1); // VS_VERSION_INFO
     push_u32(&mut res, 0); // DataVersion
     push_u16(&mut res, 0x0030); // MOVEABLE | PURE
-    push_u16(&mut res, 0x0409); // en-US
+    push_u16(&mut res, LANGUAGE_ID);
     push_u32(&mut res, 0); // Version
     push_u32(&mut res, 0); // Characteristics
 

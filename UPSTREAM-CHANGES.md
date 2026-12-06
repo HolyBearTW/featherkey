@@ -35,7 +35,7 @@ Windows 的過期 Engine、已完成預載與重建結果沿用既有背景釋�
 
 上游 learning status getter 已接到 Windows Snapshot、Named Pipe、候選提示、語言列及設定頁。讀取前文前，TSF 依 Windows scope、原生密碼欄位與宿主名稱判斷是否暫停，並透過 Local／Named Pipe 核心清除舊前文及過期語意工作。比照上游 #186、#190 保護 `IS_ALPHANUMERIC_PIN_SET`，也在 InputScope 查詢失敗時暫停前文與學習，保留進行中的基本組字與提交。宿主明確回傳空 scope 或不支援屬性時採一般欄位處理。`GetValue` 的 `E_FAIL` 比照上游，只在非密碼的 RichEdit 焦點視窗（如 Windows 11 記事本）視為未設定 scope，其他視窗採未知欄位處理；非空選取回傳空值時，改在選取起點重查一次。恢復時使用原有學習設定及檔案格式。
 
-原生 DLL、常駐核心、管理工具、安裝程式與加詞工具帶有輕羽注音的產品名稱、檔案說明及版本資訊。版本沿用 Cargo 現有值，預發布版本保留後綴。版本資源編碼取自原作者 #189。[BopoMola #189](https://github.com/Nanako0129/BopoMola/pull/189)
+原生 DLL、常駐核心、管理工具、安裝程式與加詞工具帶有輕羽注音的產品名稱、檔案說明及版本資訊。檔案語言為繁體中文（台灣），著作權欄署名 Nanako Tsai 與 BopoMola、Featherkey 貢獻者。版本沿用 Cargo 現有值，預發布版本保留後綴。版本資源編碼取自原作者 #189。[BopoMola #189](https://github.com/Nanako0129/BopoMola/pull/189)
 
 自有 `featherkey-core.exe` 啟動先套用 HKCU 的 WER 排除，失敗則沿用上游拒絕啟動政策；不對載入 TIP 的第三方 App 設定 WER。排除不隨程序退出而刪除，以供同名舊版本繼續使用。完全移除安裝目錄時移除排除；仍有在用舊版或待清理檔案時保留，後續檔案清理不以 SYSTEM 的 HKCU 代替原使用者刪除。測試身分使用隔離 backend，不修改實際 WER 政策。
 
