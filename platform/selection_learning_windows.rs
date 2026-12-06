@@ -157,6 +157,29 @@ impl Engine {
         Ok(())
     }
 
+    fn prefer_confirmed_prediction(&self, plan: &PredPlan, row: &mut Vec<Pred>) {
+        if !self.windows_selection_learning || !self.learning || self.paused {
+            return;
+        }
+        let preferred = plan.qs.iter()
+            .filter(|q| matches!(q.call, PCall::General(_))
+                && (NEWWORD_MIN..=NEWWORD_MAX).contains(&q.units.len())
+                && q.units.iter().all(|unit| unit.done))
+            .filter_map(|q| {
+                let reading = &self.syls[q.start..];
+                self.learner.confirmed_candidates(reading).find(|word| *word != q.shown)
+                    .map(|word| (q, reading, word))
+            })
+            .min_by_key(|(q, _, _)| q.start);
+        if let Some((query, reading, word)) = preferred {
+            row.retain(|item| item.word != word);
+            row.insert(0, Pred {
+                word: word.to_string(), reading: reading.to_vec(), start: query.start,
+                key: query.key.clone(), weight: 0.0,
+            });
+        }
+    }
+
     fn apply_pred(&mut self, p: Pred) -> Result<Output, EngineError> {
         if self.restore_windows_selection() { self.refresh()?; }
         let out = self.apply_pred_without_selection_learning(p)?;

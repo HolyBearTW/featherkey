@@ -293,6 +293,20 @@ int wmain(int argc,wchar_t** argv) {
         assert(candidate.preedit == L"原鍵混打");
         press(3);
         assert(candidate.commit == L"原鍵混打" && candidate.preedit.empty());
+        const auto predict = [&](const char* keys, const wchar_t* expected) {
+            assert(engine.prediction(true, candidate));
+            engine.context(L"");
+            for (unsigned char ch : std::string(keys)) { press(1, ch); }
+            assert(candidate.prediction && !candidate.candidates.empty() && candidate.candidates.front() == expected);
+            press(13);
+            assert(candidate.selected == 0);
+            press(3);
+            assert(candidate.preedit == expected && candidate.commit.empty());
+            press(3);
+            assert(candidate.commit == expected && candidate.preedit.empty());
+        };
+        predict("m06ru04", L"原鍵");
+        predict("m06ru04cjp4283", L"原鍵混打");
     }
     std::cout << "PASS: three corrected phrases add both the word and the phrase despite auto-submit\n";
     std::cout << "PASS: latest model, required class pairing, passive/entered prediction, live off, key options and composed punctuation\n";
