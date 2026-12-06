@@ -45,7 +45,7 @@ Windows 的一般注音可暫留未完成音節已輸入的聲調。例如「ㄋ
 
 語言列按鈕從 TSF 的鍵盤開關取得中英狀態。Featherkey 也訂閱該隔間的變更，用系統快捷鍵等外部方式切換時會刷新工作列圖示及文字。沿用原有的單按 Shift、工作列操作及組字政策。[BopoMola #269](https://github.com/Nanako0129/BopoMola/pull/269)
 
-原生 DLL、常駐核心、管理工具、安裝程式與加詞工具帶有輕羽注音的產品名稱、檔案說明及版本資訊。版本沿用 Cargo 現有值，預發布版本保留後綴。版本資源編碼取自原作者 #189。[BopoMola #189](https://github.com/Nanako0129/BopoMola/pull/189)
+原生 DLL、常駐核心、管理工具、安裝程式與加詞工具帶有輕羽注音的產品名稱、檔案說明及版本資訊。檔案語言為繁體中文（台灣），著作權欄署名 Nanako Tsai 與 BopoMola、Featherkey 貢獻者。版本沿用 Cargo 現有值，預發布版本保留後綴。版本資源編碼取自原作者 #189。[BopoMola #189](https://github.com/Nanako0129/BopoMola/pull/189)
 
 Windows 學習檔採用 `NRNW` 完整性標籤，涵蓋新建、重寫及改名前留下的學習檔。低完整性本機核心可以組字和提交，磁碟學習停用。離線清除沿用共用學習鎖與 `learning.epoch`，一併清除兩個資料夾內的學習檔，避免下次啟動重新搬入舊紀錄。 [原作者 #182](https://github.com/Nanako0129/BopoMola/pull/182) · [原作者 #190](https://github.com/Nanako0129/BopoMola/pull/190)
 
