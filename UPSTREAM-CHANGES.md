@@ -20,7 +20,7 @@ v1.0.0 已提供的功能一律改用上游版本，移除 Windows 自己的實�
 | --- | --- | --- |
 | `core/src/learn.rs` | 選字預覽以異動日誌撤回更新、新增與淘汰的紀錄；計分與衰減不變 | `platform/selection_journal_windows.rs`、`prepare-selection-learning.ps1` |
 | `core/src/engine.rs` 選字學習 | 數字鍵、Enter、滑鼠及預測選字先建立可回復的學習，提交時保存一次。分段 Enter 保留前綴的讀音與選字標記，取消或刪改時撤回暫存學習 | `prepare-selection-learning.ps1`、`platform/selection_learning_windows.rs` |
-| `core/src/engine.rs` 候選 | 上游開好的詞庫候選窗後面補 Windows 項目：讀音項（`reading_item`）放最後；原鍵混打時，原始按鍵接在反白項之後 | `prepare-candidates.ps1`、`platform/input_windows.rs` |
+| `core/src/engine.rs` 候選 | 上游開好的詞庫候選窗後面補 Windows 項目：讀音項（`reading_item`）放最後；原鍵混打時，原始按鍵接在反白項之後。方案 1 下反引號打出的全形符號照方案 0 列替代項 | `prepare-candidates.ps1`、`platform/input_windows.rs` |
 | `core/src/engine.rs` 按鍵 | `key` 改為 Windows 入口（上游原函式改名 `key_original`），兩種按鍵方案都經過它：字面數字、可關閉的單獨聲調、純注音輸出、「標點保留未完成讀音」（掛在上游 `insert_punct`／`insert_half_punct`）、原鍵混打與容錯、Enter 只提交游標前。原鍵混打用的英文詞表由 Windows 以上游工具產生，核對 v0.6.0 記錄的雜湊後編進核心 | `prepare-keys.ps1`、`prepare-smart-input.ps1`、`platform/key_options_windows.rs`、`platform/smart_input_windows.rs`、`platform/composition_windows.rs` |
 | `core/src/engine.rs` 組字上限 | Windows 選項位元 30 把方案 1 的逐段送出上限從 31 提高到 `MAX_SYLLABLES`（128） | `prepare-smart-input.ps1` |
 | `core/src/engine.rs` 資源 | 常駐快取共用不可變詞庫、詞包、數字表、英文比較表、模型、會意與常談，快取鍵包含所選詞包、各詞表與模型配套。個人詞典按「讀音＋字詞」替換相同的內建列，保留 `manual` 保護與詞包標記 | `prepare-resident.ps1`、`platform/resident_windows.rs`、`platform/input_windows.rs` |
@@ -63,7 +63,9 @@ prepare 腳本以確切錨點核對替換位置，錨點對不上就失敗。不
 - **候選窗方向**由 `[candidates] layout=vertical|horizontal` 決定，Windows 範本為直向，上游範本為橫向。
 - **單按 Shift 切換中英**：Windows 保留，兩個範本預設開。上游 v1.0.0 的 Windows 版刻意不做，這裡因微軟注音使用者習慣保留。
 - **「標點保留未完成讀音」**（`[input] punctuation_keeps_reading`）：新設定檔預設關，與上游相同；舊版升級的設定檔設為開。
-- **反引號＋標點**：Windows 範本預設開，上游範本關。
+- **反引號＋標點**：Windows 範本預設開，上游範本關。打出的全形符號在方案 1 下按 ↓ 仍列上游標點表的替代項（例如「 的 『《），方案 1 原本只列符號本身；Ctrl＋符號的 6 個標點與聲調符號照上游只列自己。
+- **單按數字後接符號**：方案 1 下單按數字（顯示為數字）或原鍵混打顯示的數字後按符號鍵，數字保留在組字區、符號接在後面（`1` 再 `Shift+5` 是 `1%`）；上游方案 1 會丟掉未完成讀音、只送出符號。
+- **全形模式**：方案 1 在沒有組字時把 Shift＋字母與符號鍵交給 App；Windows 在全形模式下改由輸入法送出全形字元。
 - **英文段的 Tab**：Windows 範本進入英文補全列後，Tab 補上反白的字並留在組字中。
 - **語意校正**由常駐核心在每個會話的背景執行緒執行，Enter 最多等 100 毫秒；上游在背景佇列跑完後回主執行緒套用。
 - **依 App 自動**選聊天／書面以執行檔名稱判斷（`[engine] chat_apps`）。
