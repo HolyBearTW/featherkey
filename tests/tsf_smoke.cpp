@@ -665,7 +665,12 @@ int wmain(int argc, wchar_t** argv) {
             std::wstring before(first);SysFreeString(first);
             press(VK_RIGHT,1032);UINT rightCount=0;candidates->GetCount(&rightCount);
             if(std::wstring(action)==L"expand") {
-                require(rightCount>10&&rightCount<=50,1034);press(VK_DOWN,1035);candidates->GetSelection(&selection);require(selection==5,1037);
+                constexpr UINT pageSize = 9; // A horizontal row is one nine-item page.
+                constexpr UINT gridCapacity = 5 * pageSize;
+                require(rightCount>pageSize&&rightCount<=gridCapacity,1034);
+                press(VK_DOWN,1035);candidates->GetSelection(&selection);
+                if(selection!=pageSize) std::fprintf(stderr,"Expanded Down selection: expected %u, actual %u, count %u\n",pageSize,selection,rightCount);
+                require(selection==pageSize,1037);
             } else if(std::wstring(action)==L"page") {
                 BSTR next=nullptr;require(SUCCEEDED(candidates->GetString(0,&next)),1038);
                 require(std::wstring(next)!=before,1039);SysFreeString(next);
