@@ -37,12 +37,18 @@ Replace-LearningContract '                    || learner.new_word_day(r, &f.word
 $fixedScore = '                // A fixed new word scores S(w) of its record, below ACTIVE too (docs/spec/learning.md §8.4).'
 Replace-LearningContract "`n            } else {`n$fixedScore" "`n            } else if self.learner.has_confirmed_candidate(r, &f.word) {`n                (NEWWORD_SHADOW, 0.0)`n            } else {`n$fixedScore"
 $windowTail = "        }`n        self.variant_move(&mut list, &mut rows, false);`n        // Fuzzy input"
+Replace-LearningContract '        for l in (1..=self.lex.max_len.max(NEWWORD_MAX).min(self.avail())).rev() {' "        let special_items = list.len() - rows.len();`n        let mut preferred = None;`n        for l in (1..=self.lex.max_len.max(NEWWORD_MAX).min(self.avail())).rev() {"
 Replace-LearningContract $windowTail (@'
             for word in self.learner.confirmed_candidates(key) {
-                if seen.insert(word.to_string()) { list.push((word.to_string(), l)); }
+                if seen.insert(word.to_string()) {
+                    let item = (word.to_string(), l);
+                    if preferred.is_none() { preferred = Some(item); }
+                    else { list.push(item); }
+                }
             }
         }
         self.variant_move(&mut list, &mut rows, false);
+        if let Some(item) = preferred { list.insert(rows.len() + special_items, item); }
         // Fuzzy input
 '@.TrimEnd())
 $forget = "                f.pre = None;`n            }`n        }`n        self.learner.forget(reading, word);"
