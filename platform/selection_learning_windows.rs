@@ -1,4 +1,11 @@
 // Windows selection learns are provisional until the composition is confirmed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WindowsEnter {
+    None,
+    Pick,
+    Commit,
+}
+
 #[derive(Clone, Default)]
 struct WindowsLearningPrefix {
     left: String,
@@ -23,6 +30,20 @@ impl WindowsLearningPrefix {
 }
 
 impl Engine {
+    pub fn key(&mut self, key: Key) -> Result<Output, EngineError> {
+        let enter = if key.kind != KeyKind::Enter || key.modifiers != 0 || !self.windows_selection_learning {
+            WindowsEnter::None
+        } else if self.cands.is_some() || self.pred_sel.is_some() {
+            WindowsEnter::Pick
+        } else {
+            WindowsEnter::Commit
+        };
+        let previous = std::mem::replace(&mut self.windows_enter, enter);
+        let out = self.key_with_selection_learning(key);
+        self.windows_enter = previous;
+        out
+    }
+
     fn restore_windows_selection(&mut self) -> bool {
         self.learner.windows_rollback_preview()
     }
@@ -31,12 +52,12 @@ impl Engine {
         if !self.windows_selection_learning || !self.learning || self.syls.is_empty() { return; }
         self.restore_windows_selection();
         self.learner.windows_begin_preview();
-        self.learn_windows_composition(&self.display.clone());
+        self.learn_windows_composition(&self.display.clone(), false);
     }
 
-    fn learn_windows_composition(&mut self, display: &str) {
+    fn learn_windows_composition(&mut self, display: &str, confirm_words: bool) {
         let Some(mut whole) = self.windows_learning_prefix.clone() else {
-            self.learn_commit_original(display);
+            self.learn_commit_original(display, confirm_words);
             return;
         };
         whole.append(self, display);
@@ -45,7 +66,7 @@ impl Engine {
         std::mem::swap(&mut self.fixed, &mut whole.fixed);
         std::mem::swap(&mut self.path, &mut whole.path);
         std::mem::swap(&mut self.display, &mut whole.display);
-        self.learn_commit_original(&self.display.clone());
+        self.learn_commit_original(&self.display.clone(), confirm_words);
         std::mem::swap(&mut self.left, &mut whole.left);
         std::mem::swap(&mut self.syls, &mut whole.syls);
         std::mem::swap(&mut self.fixed, &mut whole.fixed);
@@ -56,7 +77,41 @@ impl Engine {
     fn learn_commit(&mut self, display: &str) {
         if self.windows_partial_commit { return; }
         self.restore_windows_selection();
-        self.learn_windows_composition(display);
+        self.learn_windows_composition(display, self.windows_enter == WindowsEnter::Commit);
+    }
+
+    fn confirm_enter_words(&mut self, display: &str, touched: &mut Vec<Record>, today: i64) {
+        if !self.fixed.iter().any(|f| f.entered && f.pre.as_ref().is_some_and(|pre| !pre.is_empty() && pre != &f.word)) {
+            return;
+        }
+        let unknown = self.bit5_unknown();
+        let mut selected = self.fixed.iter().filter(|f| {
+            f.entered && f.end == f.start + 1 && !unknown.get(f.start).copied().unwrap_or(false)
+                && is_single(&f.word) && f.word.chars().all(|c| is_han(c) && !NEWWORD_BREAK.contains(c))
+        }).peekable();
+        while let Some(first) = selected.next() {
+            let start = first.start;
+            let mut end = first.end;
+            let mut word = first.word.clone();
+            let changed = |f: &Fixed| f.pre.as_ref().is_some_and(|pre| !pre.is_empty() && pre != &f.word);
+            let mut corrected = changed(first);
+            while let Some(f) = selected.next_if(|f| f.start == end) {
+                end = f.end;
+                word.push_str(&f.word);
+                corrected |= changed(f);
+            }
+            let length = end - start;
+            if !corrected || !(NEWWORD_MIN..=NEWWORD_MAX).contains(&length) || word.chars().all(|c| NEWWORD_DIGITS.contains(c)) {
+                continue;
+            }
+            let reading = &self.syls[start..end];
+            let offset: usize = (0..start).map(|i| self.token_width(i)).sum();
+            if !self.in_lexicon(reading, &word) && !self.room_for_new_word(reading)
+                && display.chars().skip(offset).take(length).eq(word.chars())
+            {
+                touched.extend(self.learner.confirm_candidate(reading, &word, today));
+            }
+        }
     }
 
     fn choose(&mut self, idx: usize) -> Result<(), EngineError> {

@@ -88,3 +88,34 @@ mod windows_selection_journal_tests {
         }
     }
 }
+// Counts are separate from the weights used by the decoder and prediction.
+pub(crate) const ENTER_WORD: &str = "#enter";
+pub(crate) const ENTER_WORD_CONFIRMATIONS: f64 = 3.0;
+
+impl Learner {
+    pub(crate) fn confirm_candidate(&mut self, reading: &[String], word: &str, today: i64) -> Option<Record> {
+        let Some(index) = self.find(ENTER_WORD, reading, word) else {
+            return Some(self.bump(ENTER_WORD, reading, word, today, 1.0));
+        };
+        if self.records[index].weight >= ENTER_WORD_CONFIRMATIONS {
+            return None;
+        }
+        self.windows_remember(index);
+        let record = &mut self.records[index];
+        record.weight += 1.0;
+        record.day = today;
+        Some(record.clone())
+    }
+
+    pub(crate) fn has_confirmed_candidate(&self, reading: &[String], word: &str) -> bool {
+        self.find(ENTER_WORD, reading, word)
+            .is_some_and(|i| self.records[i].weight >= ENTER_WORD_CONFIRMATIONS)
+    }
+
+    pub(crate) fn confirmed_candidates(&self, reading: &[String]) -> impl Iterator<Item = &str> {
+        self.index.get(&reading_key(reading)).into_iter().flatten()
+            .map(|&i| &self.records[i])
+            .filter(|r| r.context == ENTER_WORD && r.weight >= ENTER_WORD_CONFIRMATIONS)
+            .map(|r| r.word.as_str())
+    }
+}
