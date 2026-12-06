@@ -779,8 +779,8 @@ impl Engine {
                 lm
             } else {
                 // A model without a class table beside it loads without the class term, as before (fixtures, user packages).
-                let classes = path.with_file_name("classes.sjc").exists();
-                let loaded = Arc::new(if classes { Lm::load(path) } else { Lm::load_without_classes(path) }.map_err(|_| EngineError::LoadFailed)?);
+                // Upstream S2k: a model without its classes.sjc is a failed load, never a class-less model.
+                let loaded = Arc::new(Lm::load(path).map_err(|_| EngineError::LoadFailed)?);
                 count_windows_load(true);
                 let mut cache = LM_CACHE.get_or_init(Default::default).lock().map_err(|_| EngineError::LoadFailed)?;
                 cache.retain(|(key, lm)| lm.strong_count() > 0 && key != &stamp);
