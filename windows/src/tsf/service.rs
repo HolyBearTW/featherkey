@@ -518,13 +518,12 @@ impl Data {
     ) -> Result<()> {
         let out = {
             let mut s = self.state.borrow_mut();
-            let wrap = s.prefs.flag("candidates", "wrap_pages", true);
             if s.special.mode != 0 {
-                s.special.page(forward, wrap)
+                s.special.page(forward, true)
             } else if s.associated.active() {
-                s.associated.page(forward, wrap)
+                s.associated.page(forward, true)
             } else {
-                output(s.engine.perform(crate::broker::Op::Page { forward, wrap }))?
+                output(s.engine.perform(crate::broker::Op::Page { forward }))?
             }
         };
         self.apply(context, cookie, out, false)
@@ -1042,7 +1041,7 @@ impl Data {
                     .set(current.number("appearance", "font_size", 18));
                 c.data
                     .anchor_right
-                    .set(current.get("candidates", "anchor", "right") == "right");
+                    .set(current.get("profile", "interaction", "windows") == "windows");
                 c.data.reading_panel.set(current.reading_panel());
                 c.data.english_hint.set(current.flag("candidates", "english_hint", true));
                 c.data.vertical.set(current.vertical_candidates());
@@ -1280,7 +1279,7 @@ impl ITfTextInputProcessorEx_Impl for Service_Impl {
             candidates
                 .data
                 .anchor_right
-                .set(preferences.get("candidates", "anchor", "right") == "right");
+                .set(preferences.get("profile", "interaction", "windows") == "windows");
             candidates.data.reading_panel.set(preferences.reading_panel());
             candidates.data.english_hint.set(preferences.flag("candidates", "english_hint", true));
             candidates.data.vertical.set(preferences.vertical_candidates());
