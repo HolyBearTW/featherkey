@@ -2,7 +2,7 @@
 
 這份是唯一的工作規則；其他文件只描述目前的程式與待驗收項目。使用 PowerShell 7、繁體中文，遵循使用者的模組化、必要測試與介面 skill 要求。
 
-> 凡涉及編譯、測試、CTest、CI、FULL、RELEASE、測試分類或選測規則的工作，執行前必須先讀取目前工作樹的 `docs/TESTING.md`，確認適用的測試層級、特殊測試及排除條件。不得只憑既有記憶或先前對話決定測試範圍。執行前先列出選測計畫與依據，禁止未經確認便追加重型測試。
+> 涉及編譯、測試或發布的工作，先讀目前工作樹的 `docs/TESTING.md` 並列出選測計畫；未經確認不追加重型測試。
 
 ## 開始前
 
@@ -29,9 +29,9 @@
 - **不直接 push main。** 每個任務從最新的 `main` 開新分支，名稱 `type/short-name`（`feat/`、`fix/`、`docs/`、`test/`、`ci/`、`refactor/`、`chore/`），完成後開 PR 合入；不 force push 共用分支。
 - 開工前先看有沒有對應的 issue 或別人的 PR；有就在 issue 留言認領，沒有就先開一個，避免兩個人做同一件事。
 - PR 與 issue 的標題、內文、留言盡量用繁體中文；程式碼、檔名與專有名詞可保留原文，commit 訊息仍用英文。
-- PR 標題格式 `type: 說明`（`type` 保留英文），內文用 [PR 模板](.github/pull_request_template.md)，關聯 issue 寫 `Closes #N`。一個 PR 只做一件事；功能與修正的 PR 不改版本號，發布另開升版 PR（見下方「版本號」）。
+- PR 標題格式 `type: 說明`（`type` 保留英文），內文用 [PR 模板](.github/pull_request_template.md)，關聯 issue 寫 `Closes #N`。同一目的的連續改動可以放在同一個 PR，彼此無關的改動一定要拆開；功能與修正的 PR 不改版本號，發布另開升版 PR（見下方「版本號」）。
 - PR 要先跟上最新 `main`（rebase 或 merge 都可以），並依下方「驗證」表跑過該跑的項目後再開；沒跑的在 PR 裡寫明。
-- PR 的 `ci.yml` 與手動 `workflow_dispatch` 固定執行 `CI` 集合：上游資料、core overlay、shared／windows Rust 單元測試及低成本測試框架自檢，不依變更擴大、不建置完整產品或下載／轉換模型。維持 `ci`／`unit-tests` 名稱；一般分支 push 不觸發；只改根目錄 `*.md`、`docs/**` 或 Issue／PR 模板的 PR 也不觸發。完整 CTest 由本機 Windows 執行。Release workflow 只在版本號改變時建置、驗收與發布，一般合入不在 Actions 重跑；手動預設僅驗證模式保留。`RELEASE -CiSafe` 略過的互動項目須在本機補驗，不能宣稱通過。CI artifact 附 JUnit、日誌與 JSON 報告。合入時，已是每個邏輯變更各自一個 commit 的用 merge，其餘用 squash。
+- PR 的 `ci.yml` 與手動 `workflow_dispatch` 固定執行 `CI` 集合：上游資料、core overlay、shared／windows Rust 單元測試及發布防護自檢，不依變更擴大、不建置完整產品或下載／轉換模型。維持 `ci`／`unit-tests` 名稱；一般分支 push 不觸發；只改根目錄 `*.md`、`docs/**` 或 Issue／PR 模板的 PR 也不觸發。完整 CTest 由本機 Windows 執行。Release workflow 只在版本號改變時建置、驗收與發布，一般合入不在 Actions 重跑；手動預設僅驗證模式保留。`RELEASE -CiSafe` 略過的互動項目須在本機補驗，不能宣稱通過。CI artifact 附 JUnit、日誌與 JSON 報告。合入時，已是每個邏輯變更各自一個 commit 的用 merge，其餘用 squash。
 - Bug 與功能建議用 [issue 模板](.github/ISSUE_TEMPLATE/)；問題要附版本、Windows 版本與重現步驟。
 
 ## Commit、push 與發布
@@ -39,14 +39,12 @@
 - 一個邏輯變更一個 commit（行為連同它的測試、UI 文字、README、Changelog 各自分開），以 `git add <檔案>` 分組，訊息用英文 `type: description`。完成並測試後直接 commit，不必先問。
 - push、開 PR、Release、安裝到實機、刪除使用者資料都先問。
 - 完整建置與 Release 只產生單檔安裝程式 `Featherkey-Windows-Setup.exe`；要使用者測試時一併建好它。輕量 CI 不建置安裝包。
-- **個人編譯與正式驗收分離：** 使用者僅要求編譯、確認產物或建立開發用候選包時，不得擅自啟動完整 FULL／RELEASE 驗證。涉及程式修改時，依變更範圍執行必要的 FAST／AFFECTED 測試；已完成且有效的相同驗證不得因 Markdown 舊指令而重複執行。只有準備 PR 整合、正式發布，或使用者明確要求時，才執行相應完整驗收。若 AFFECTED 計畫擴大為 FULL，而本次只授權編譯，先保留待驗項目，不因編譯需求直接啟動；正式產物仍須遵守下列發布防護。
+- **只要求編譯或建候選包時**，不啟動 FULL／RELEASE；改到程式就跑 FAST／AFFECTED，計畫擴大到 FULL 時先列為待驗並告知。
 
 ### 本機正式發布防護
 
-- 「打包新版本」的本機入口是 `pwsh -File scripts/release.ps1`。它只重用同 commit、同四處版本、乾淨工作樹、完整 x64／x86 RELEASE 清冊與 JUnit 通過、所有子案例已執行，且建置檔／候選安裝包／JUnit 雜湊仍一致的紀錄；無效就重新建置並跑 RELEASE，有效則不重跑。
-- `package.ps1` 預設只產生 `build/release-candidates/<id>/` 的候選包。RELEASE 在這裡驗證候選包，不呼叫正式發布入口；整套通過後才可由 `package.ps1 -Promote -ReportPath <report.json>` 的程式防護提升至 `dist/Featherkey-Windows-Setup.exe`，並寫 `dist/release.json`。
-- `status=passed`、不完整清冊、跳過／未執行、CI-safe、舊 commit／版本或變更過的產物均不能授權本機正式發布。正式動作不得直接繞過此入口；不得把候選包當成正式發布完成。
-- GitHub Actions 的 RELEASE -CiSafe 只匯出標示為 CI artifact 的產物，不產生本機完整驗收標記；日常 PR 仍用固定輕量 CI。遠端 push／tag／Release 仍須使用者授權。
+- 本機發布入口是 `pwsh -File scripts/release.ps1`：只重用同 commit、同版本、乾淨工作樹、雙架構 RELEASE 全部通過且產物雜湊未變的紀錄，否則重新建置並跑 RELEASE。
+- 候選包在 `build/release-candidates/<id>/`，只有 `package.ps1 -Promote -ReportPath <report.json>` 能提升到 `dist/`。CiSafe、跳過、不完整或過期的紀錄都不能授權；不得繞過這個入口，也不把候選包當成發布完成。
 
 ### 版本號
 
@@ -54,6 +52,7 @@
 - **發布走升版 PR**：功能 PR 都合入 main 後，另開一個只含版本號、`docs/releases/RELEASE-NOTES-<版本>.md` 與 `Changelog.md` 的 PR；它合入 main 時 Actions 建立 Release。其他 PR 不碰這些檔案。既有 Release 不會被重跑改寫，要改說明或 pre-release 狀態用 `gh release edit`。
 - **預發布不遞增版本號。** 下一個要發布的版本固定為 `X.Y.Z`（目前正式版之後的那一版），預發布只加後綴：`X.Y.Z-beta.1`、`X.Y.Z-beta.2`……，`RELEASE-CHANNEL.json` 的 `prerelease` 設 `true`，tag 為 `vX.Y.Z-beta.N`。例：正式版是 0.15.3，預發布依序為 `0.15.4-beta.1`、`0.15.4-beta.2`，不是 0.15.4、0.15.5。
 - 轉正式版時只拿掉後綴成 `X.Y.Z`，`prerelease` 設 `false`，`recommended_stable` 改成該版。beta 期間不更改 `X.Y.Z`。
+
 ## 文件
 
 - 文件只寫目前狀態並保持精簡。各版變更寫在 `Changelog.md` 與 `docs/releases/`；待辦與需要實機確認的項目開 issue，能用腳本測的先自己測。
@@ -69,56 +68,25 @@
 
 ## 驗證：做多少
 
-所有一般驗收統一由 `scripts/test.ps1` 和 CTest 管理。本機 AFFECTED 依 `scripts/test-plan.psm1` 的影響規則選測；規則無法明確判斷時擴大到 FULL。GitHub Actions 使用固定 CI 集合，沒有這項擴大機制。變更影響表與 CTest 案例清冊見 [docs/TESTING.md](docs/TESTING.md)。
+**常駐測試只守使用者看得到的行為**：打錯字或候選錯、提交遺失或重複、隱私、當機與卡住、資料遺失、設定沒生效、舊設定遷移，以及發布防護。其他檢查（外觀、動畫、像素、耗時、「這次改動有沒有接好」、測試框架自己的規則）寫成放在 ignored `build/` 的一次性腳本，跑完把結果貼在 PR，不 commit、不登記 CTest。修正使用者回報的錯誤時，把重現步驟加進最適合的既有 harness。
 
-日常未提交修改使用 `-ChangeScope Worktree`，單次提交使用 `-ChangeScope Commit`；兩者都包含 staged／unstaged／untracked 修改，但不代表整條分支已驗證。預設 `Branch -BaseRef origin/main` 保留上游累積比較語意，PR／整合用它或 FULL；不能靜默忽略分支中尚未驗證的舊變更。已含 CMake 重構的分支若因此擴大，先看 PlanOnly 的範圍與理由，再按本次目的明確選擇範圍。
+| 時機 | 跑 |
+| --- | --- |
+| 日常修改 | `pwsh -File scripts/test.ps1 -Level FAST`；過程中只跑改到那一處的單一案例 |
+| 功能完成 | `pwsh -File scripts/test.ps1 -Level AFFECTED -ChangeScope Worktree`（先 `-PlanOnly` 看範圍） |
+| PR 或整合前 | `pwsh -File scripts/test.ps1 -Level FULL` |
+| 正式版 Release 前 | `pwsh -File scripts/test.ps1 -Level RELEASE` |
+| beta Release 前 | `ctest --preset windows-x64 -L ui -LE ci-safe`，只補 Actions `RELEASE -CiSafe` 略過的互動項目 |
 
-上游的 `verify-changed.ps1` 保留為 AFFECTED 相容入口，`-DryRun` 對應 `test.ps1 -PlanOnly`，只輸出計畫、狀態為 `planned`，不能當成測試成功。`-Architecture x86` 也先依同一規則選測：純文件不建置、不測試、不封裝；有界變更執行對應 x86 回歸與共用 x64 基線，未知影響才保守擴大到雙架構 RELEASE。`verify-selection.ps1` 匯入同一份影響規則，不再維護第二套 Steps／Suites 排程。
-
-| 時機／變更 | 跑 | 用途 |
-| --- | --- | --- |
-| 自動 PR／手動輕量 CI | `pwsh -File scripts/test.ps1 -Level CI -CiSafe` | 固定必要基線，不分析分支差異、不擴大至 FULL、不建置產品 |
-| 日常程式修改 | `pwsh -File scripts/test.ps1 -Level FAST` | 靜態資料清冊、核心 overlay 與共用／Windows Rust 單元測試；純文件不建置、不測試；程式碼檔不以行首符號判定純註解 |
-| 功能完成 | `pwsh -File scripts/test.ps1 -Level AFFECTED` | FAST 加上依變更模組選出的完整相關回歸；未知影響自動擴大至 FULL |
-| PR 或整合前 | `pwsh -File scripts/test.ps1 -Level FULL` | 完整 x64 驗收，保留上游核心、模型、TSF 與每項既有回歸斷言 |
-| 正式版 Release 前 | `pwsh -File scripts/test.ps1 -Level RELEASE` | FULL、x86 回歸、離屏互動 harness、WinUI、候選 host 與安裝包檢查 |
-| beta Release 前 | `ctest --preset windows-x64 -L ui -LE ci-safe` 與 `ctest --preset windows-x86 -L ui -LE ci-safe` | 只補雲端 `RELEASE -CiSafe` 略過的 `release.ui.*`；其餘由升版合入後的 Actions RELEASE 驗收 |
-
-### 條件式驗證與去重
-
-- **修改按鍵路徑或核心請求時，仍須額外執行 `pwsh -File scripts/measure-engine.ps1`。** 一般功能測試或核心內部延遲斷言不等於其 IPC／每鍵量測；未改這些路徑不需量測。
-- `ui/` 變更由 AFFECTED 的 `settings-ui`＋`candidate-host` 負責；原生候選變更依上游選 `candidate-host`＋`tsf-compat`，不擴成整套 WinUI。`platform/`／`prepare-core.ps1` 保留 Rust、core、混打、英文／提交與額外延遲量測，不一律擴 FULL。FULL 單獨不含全部 `release.ui.*`；缺少必要項目時，只透過 CTest 補缺項，不重跑舊 wrapper。
-- 去重依實際斷言、架構、參數、fixture、產物／來源與環境。以仍有效的 JSON／JUnit／子案例結果認列已通過項目；只有登記或選中、PlanOnly、跳過與失敗都不算完成。同一驗證不因不同腳本名稱再跑一次；部分涵蓋時，只補尚未驗證且確實必要的配置。無法拆分的工具先說明重複範圍，不直接啟動整套。
-- 其他專用 fixture、故障注入、舊版共存、視覺／實機與選用量測的目的、前置條件及選測參數見 [docs/TESTING.md](docs/TESTING.md#專用驗收與實際差集)。上游未訂逐檔強制規則者需依實際變更判斷，不能一律加跑。
-- 自動提示規則只在 `scripts/test-plan.psm1` 維護。新增或修改 Markdown 驗證要求時，須同步程式規則與 `tests/verify_selection.ps1`；PlanOnly 只能提示規則文件變動，**不會理解任意自然語言或自動把新條文轉為測試**。額外提示不是 PASS，也不改變 CI 固定集合。
-
-### 防止驗證規則遺漏
-
-- 新功能或行為修正須在同一變更加入相應回歸；歷史 PR 的具體提醒應落成適合的既有 harness／單元測試與選測規則，不要求日後逐一重讀舊 PR。新增 `verify*`／`test*`／`measure*` PowerShell 入口須有已註冊 CTest delegate，或在 `test-plan.psm1` 的 `Get-VerificationExceptions` 說明條件、用途與不等價範圍；`fast.infrastructure` 自動拒絕未分類入口、失去 CTest 登記的 delegate 與過期例外。
-- 候選按鍵、互動模式、profile 邏輯／範本變更，須保留 Windows／上游模式、舊選項遷移及明確使用者選項的對應測試。範本變更的 AFFECTED 包含 shared 單元、標準／善解 TSF 與 WinUI；CI 依實際 CTest 清冊檢查關鍵選測要求，FULL 本身仍只代表固定 x64 集合。以目前 main 已合入的預設與斷言為準，不把歷史評論中的舊預設重新套回產品。
-- `status=passed` 只代表該層選中的測試通過。報告 `verification_summary` 另列必要額外項目、已知覆蓋待審及條件式審查；有 pending 時不得宣稱變更已完成所有必要驗收。條件式審查不代表要把每支專用工具全部跑一遍。CI 五項成功也不代表任意新程式分支都有斷言；新行為仍須設計測試，無法自動判定者明列未驗與理由。
-
-### CTest 操作
-
-```powershell
-cmake --preset windows-x64
-cmake --build --preset windows-x64 --target shanjie_tsf_smoke
-ctest --preset windows-x64 --show-only
-ctest --preset windows-x64 -L tsf --output-on-failure
-pwsh -File scripts/test.ps1 -Level AFFECTED -RetryFailures
-```
-
-`-RetryFailures` 只對失敗 CTest 項目最多重跑一次；必要 fixture 由 CTest 重新加入。兩次 JUnit／日誌各自保留，JSON 的 `attempts` 與 `flaky_tests` 保留首次失敗。英文鍵與提交測試的全部模式／鍵盤／按鍵組合由同一份清冊產生執行計畫與 `subcases` 結果；未執行不算通過。每次分級驗收都在 `build/reports/<run>/report.json` 記錄層級、選中與未選測試的原因、結果、耗時、快取資訊與 JUnit 位置；CTest 原始日誌和 JUnit XML 也保存在同一個 ignored build 目錄。回報必須列出實際跑過與未跑的測試及原因。不得把未執行的 Windows／TSF 測試說成通過。
-
-`scripts/verify.ps1` 與 `scripts/test-core.ps1` 保留作為舊入口、核心除錯與 benchmark 對照；日常與 PR 驗收使用上列分級入口。上游核心測試原有的記憶體使用限制排程仍保留，混打測試逐項使用獨立測試程序，避免其他案例淘汰快取身分斷言正在比對的快取；`engine_lm` 與 `engine_replay` 延遲斷言仍各自序列執行。CTest 對模型使用、核心 fixture 與 UI 工作加鎖；私人桌面案例各用獨立 profile，不註冊輸入法、不切換桌面、不讀寫真實使用者資料。
-
-保留上游 #100 的核心通過結果快取與只同步變更內容。AFFECTED 與直接呼叫 `test-core.ps1` 可重用輸入與日誌完全一致的通過結果。Beta 的 `RELEASE -CiSafe` 每次執行一般核心回歸，長句、引擎共享、延遲回放五個測試執行檔可在來源、工具鏈、執行檔、參數、資料、模型及日誌完全吻合時重用通過收據。報告須列出重用項目。FULL、正式版 RELEASE、本機完整 RELEASE 和 benchmark 必須實際執行核心斷言。`test-core.ps1 -Rerun` 可強制實跑。保留 #96 的工具私人副本與 WinUI 啟動前隔離。截圖只在 `verify-ui.ps1 -Visual` 要求時產生。
+- 選測規則只在 `scripts/test-plan.psm1`；判斷不了就擴大到 FULL。層級內容、x86 範圍與手動工具見 [docs/TESTING.md](docs/TESTING.md)。
+- 改到按鍵路徑或核心請求，另跑 `pwsh -File scripts/measure-engine.ps1`；沒改到就不量。
+- 回報列出實際跑過與沒跑的測試及原因。只有登記、PlanOnly、跳過、CiSafe 略過或失敗都不算通過；`status=passed` 只代表選中的項目通過。
+- 失敗修完只重跑失敗的案例（`-RetryFailures` 或 `ctest -R`），整輪結束才跑一次完整驗證。已通過的不重跑，也不因腳本名稱不同再跑一次。
+- 不要在使用者安裝或使用輸入法時跑驗證。
 
 ### 建置與 Rust
 
-- FAST／AFFECTED 由 CTest 呼叫 Cargo 原生測試；FAST 是快速基線，AFFECTED 依變更再選相關回歸；Rust 測試框架仍由 Cargo 管理，不另造一套。
-- `build.ps1`、Cargo、NuGet／dotnet、模型與資料準備都有內容或工具鏈驗證過的增量快取；不要只因產物存在就跳過驗證。
-- RELEASE 先建置 x64／x86，再建立與乾淨 commit、版本及 SHA-256 綁定的唯讀產物快照；兩架構測試與最終封裝必須使用該快照的 DLL、工具、資料與建置輸入。兩架構全部必要 JUnit／JSON／子案例通過後才執行 `release.package`；快照或候選包變更使收據失效，舊版無快照收據不能授權發布。一般修改不強制打包。
+- `build.ps1`、Cargo、NuGet／dotnet、模型與資料準備都有內容驗證過的增量快取；不要只因產物存在就跳過驗證。
 - 全域 `~/.cargo/config.toml` 已設定：registry 快取每日自動 GC、dev/test 只留行號除錯資訊、相依套件 `opt-level = 1`。不要在 repo 裡設 `target-dir`（腳本寫死 `windows/target`）。
 - 清掉 30 天沒用的 target：`pwsh -File ~/.cargo/clean-stale-targets.ps1 -WhatIf` 先預覽。
 
@@ -130,17 +98,14 @@ pwsh -File scripts/test.ps1 -Level AFFECTED -RetryFailures
 
 ## 多餘的驗證（不要做）
 
-以下都是過去 commit 做過、後來刪掉或證明沒有用的：
+過去做過、後來刪掉的：
 
-- **驗證紀錄與證據文件**：`VERIFICATION.md`、`docs/verification.md`、`docs/releases/VERIFICATION-*.md`，以及「record … verification／evidence／boundary」這類 commit（歷史上 26 個；0.13.x 有四個 commit 只為在證據檔加一兩行）。結果在回報裡說，未驗的開 issue，不另寫紀錄。
-- **以版本號命名的一次性測試**：`features_090`、`features_0100`、`compat_0122` 與對應的 `verify-features-*.ps1` 已整併至功能命名的 harness。新回歸加進適合的既有 harness，並在 CMake／CTest 登記穩定案例，不另開一次性腳本。
-- **沒人讀的 fixture 與參數**：`tests/fixtures/classes-v5` 沒有任何測試引用、harness 的模型參數沒有用到，都已刪除。新增 fixture 必須有測試讀它。
-- **同一行為測兩次**：加詞浮層的唯讀與密碼欄在 `add_word_popup` 與 `tsf_compat` 各測一次，前者依賴真實桌面而時好時壞，已刪。一個行為只放在最適合的 harness。
-- **每改一小處就重跑整套驗證**：過去一次對話因此跑了 8 輪完整 `verify.ps1`（約 100 分鐘）。一輪變更全部改完，再跑一次驗證。過程中只跑改到那一處的單元測試或 CTest 單一案例；驗證失敗時修完只重跑失敗的案例，最後整輪結束才跑一次完整驗證。不要在使用者安裝或使用輸入法時跑驗證。
-- **重跑已通過的套件求心安**：已通過的不再跑第二次；偶發失敗重跑一次，通過就查原因或記下，不連跑多次。
-- **替上游寫 Windows 測試**：上游的核心測試已在 Windows 上整套執行（`test-core.ps1`），只為 Windows 擴充寫測試，不改寫上游斷言。
-- **與改動無關的量測與擷取**：沒改到按鍵路徑不量延遲；沒改到介面不做截圖或離屏 render。
-- **只改文件也建置**：純文件 commit 不建置、不跑測試、不重新打包。
+- **驗證紀錄與證據文件**（`VERIFICATION.md`、`docs/releases/VERIFICATION-*.md`、「record … evidence」commit）。結果在回報或 PR 裡說，未驗的開 issue。
+- **常駐的外觀、動畫、效能與像素測試**：截圖、對比度、動畫影格、毫秒門檻、與舊繪製比對，都在改版時失效或因字型、機器不同而誤報。
+- **測試框架的自我測試**：選測規則、CTest 登記、路徑分類的自檢比被測的東西還大。只保留發布交易與工具隔離。
+- **以版本號命名或只為一次改動寫的測試**、沒人讀的 fixture、同一行為在兩個 harness 各測一次。
+- **相同行為的排列組合全跑**：Local／Named Pipe、標準／倚天、x64／x86 只在行為真的不同時各測一次。
+- **每改一小處就重跑整套、重跑已通過的套件求心安、只改文件也建置、替上游寫 Windows 測試。**
 
 ## GitHub 專案
 

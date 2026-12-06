@@ -55,7 +55,6 @@ public sealed partial class QuickSetupView : UserControl
     internal string NextTextForVerification => (string)NextButton.Content;
     internal string TitleForVerification => page?.Title ?? "";
     internal IEnumerable<string> RowKeysForVerification => questions.Select(q => q.Key);
-    internal double OverflowForVerification { get { if (page is null) return 0; page.Root.UpdateLayout(); return page.Scroll?.ScrollableHeight ?? 0; } }
     internal void ChooseForVerification(QuickTemplate template) => Answer(TemplateQuestion(), template switch { QuickTemplate.Shanjie => 0, QuickTemplate.Windows => 1, _ => 2 });
     /// Goes straight to a question, as if the person had walked there.
     internal void ActivateForVerification(string key) => Show(TemplateStep + 1 + questions.FindIndex(q => q.Key == key));
@@ -70,8 +69,6 @@ public sealed partial class QuickSetupView : UserControl
     internal void SkipForVerification() => Skip(this, new RoutedEventArgs());
     internal void KeyForVerification(VirtualKey key) => Handle(key, null);
     /// Freezes the running step change (or finish) at one point of its timeline, for a screenshot.
-    internal int HoldForVerification(float progress) => motion?.FreezeForVerification(progress) ?? 0;
-    internal float ProgressForVerification => Progress.FillForVerification;
 
     void MinimizeWindow(object sender, RoutedEventArgs args) => minimize();
     void CloseWindow(object sender, RoutedEventArgs args) => close();

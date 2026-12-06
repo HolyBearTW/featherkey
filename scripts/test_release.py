@@ -1092,9 +1092,9 @@ class PartitionedReleaseTests(unittest.TestCase):
                 self.row('full.cleanup','full;fixture',FIXTURES_CLEANUP='RuntimePayload'),
                 self.row('full.core-suite','full;core'), self.row('release.package','release;package'),
                 self.row('release.ui.verify','release;ui')]
-        x86 = self.mixed_rows('release', 'x86')
-        x86 += [self.row('release.windows-unit.x86','release;rust'),
-               self.row('release.native.x86','release;tsf'), self.row('release.other.x86','release;tsf')]
+        x86 = [self.row('release.payload.x86','release;fixture',FIXTURES_SETUP='RuntimePayload'),
+               self.row('release.native.x86','release;tsf',FIXTURES_REQUIRED='RuntimePayload'),
+               self.row('release.other.x86','release;tsf',FIXTURES_REQUIRED='RuntimePayload')]
         self.inventories = {'windows-x64':{'tests':x64},'windows-x86':{'tests':x86}}
         self.plan = ci.make_plan(self.inventories,self.identity,self.bundle)
         self.plan['validation_environment']={}
@@ -1123,7 +1123,7 @@ class PartitionedReleaseTests(unittest.TestCase):
                            FIXTURES_REQUIRED='MixedRegressionBinary', TIMEOUT=300) for n in cases)]
 
     def test_partition_keeps_mixed_regression_cases_and_their_deadlines(self):
-        for level, arch in (('full', 'x64'), ('release', 'x86')):
+        for level, arch in (('full', 'x64'),):
             expected=set(ci.mixed_regressions(level, arch))
             owner=next(p for p in self.plan['native'] if expected.intersection(p['tests']))
             self.assertEqual(arch, owner['architecture'])
@@ -1211,7 +1211,7 @@ class PartitionedReleaseTests(unittest.TestCase):
         self.assertEqual([p['tests'] for p in holders],[list(ci.LATENCY_ORDER)])
         part=next(p for p in self.plan['native'] if 'full.native.x64' in p['tests'])
         self.assertTrue({'full.payload','full.cleanup','full.native.x64'}<=set(ci.fixture_closure(self.plan,part)))
-        self.assertEqual(len([p for p in self.plan['matrix'] if p['phase']=='Verify']),6)
+        self.assertEqual(len([p for p in self.plan['matrix'] if p['phase']=='Verify']),4)
         report=self.write_evidence()
         native,core=self.verify(report)
         self.assertEqual(len(core),41)
@@ -1251,7 +1251,7 @@ class PartitionedReleaseTests(unittest.TestCase):
         self.assertLess(len(plans['core']),6)
         plans=ci.make_plan(self.inventories,self.identity,self.bundle,{n:{'evidence_mode':'reused'} for n in names})
         self.assertEqual(plans['core'],[])
-        self.assertEqual(len(plans['matrix']),6)
+        self.assertEqual(len(plans['matrix']),4)
 
     def test_native_static_data_reuse_has_original_receipt_and_no_current_junit(self):
         environment=dict(ImageOS='win2025',ImageVersion='fixture',os='fixture',machine='AMD64',workspace=str(self.root),
@@ -1271,7 +1271,7 @@ class PartitionedReleaseTests(unittest.TestCase):
         self.assertIsNotNone(proof)
         self.assertIsNone(ci.reuse_case(row,dict(bindings,dependency_sha256='0'*64),environment,source))
         self.assertIsNone(ci.reuse_case(row,bindings,dict(environment,ImageVersion='different'),source))
-        version_sensitive=next(r for r in self.plan['rows'] if r['name']=='release.windows-unit.x86')
+        version_sensitive=next(r for r in self.plan['rows'] if r['name']=='release.ui.verify')
         self.assertIsNone(ci.reuse_case(version_sensitive,bindings,environment,source))
         report=self.write_evidence({row['name']:proof},environment)
         bind=lambda r,e:ci.make_bindings(self.root,self.snapshot,self.plan,r,e,ci.declared_invocation(r))
@@ -1312,7 +1312,7 @@ class PartitionedReleaseTests(unittest.TestCase):
         restored=ev.validate_archive(buffer.getvalue())
         self.assertEqual(len(restored[2]),41)
         self.assertTrue(restored[2]['word_boost'][0]['executed'])
-        self.assertIn('Windows Release / CTest x86 3',restored[0]['required_jobs'])
+        self.assertIn('Windows Release / CTest x86 1',restored[0]['required_jobs'])
 
 if __name__ == '__main__':
     unittest.main()

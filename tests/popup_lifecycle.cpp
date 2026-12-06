@@ -7,11 +7,6 @@ void pump() { MSG m; while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){TranslateMess
 HWND panel() { HWND window=nullptr; while((window=FindWindowExW(nullptr,window,L"Shanjie.AddWord.Popup.v1",nullptr))) {
     DWORD pid=0;GetWindowThreadProcessId(window,&pid);if(pid==GetCurrentProcessId())return window;
 } return nullptr; }
-COLORREF background(HWND window) {
-    auto dc=CreateCompatibleDC(nullptr);auto source=GetDC(window);auto bitmap=CreateCompatibleBitmap(source,16,16);ReleaseDC(window,source);
-    auto old=SelectObject(dc,bitmap);SendMessageW(window,WM_PRINT,(WPARAM)dc,PRF_CLIENT|PRF_ERASEBKGND);auto color=GetPixel(dc,8,8);
-    SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);return color;
-}
 // ThreadProxy deliberately substitutes TSF's key-focus sink registration.
 // Forward only our private controls' real focus-loss messages to that sink.
 // This exercises reentrant TSF callbacks without registering or loading a TIP
@@ -121,10 +116,6 @@ int wmain(int argc,wchar_t**argv) {
                     require(false,991);
                 }pump();Sleep(10);}};
             auto text=[&](HWND w){std::wstring value(GetWindowTextLengthW(w)+1,0);auto count=GetWindowTextW(w,value.data(),(int)value.size());value.resize(count);return value;};
-            if(scenario==L"cancel-theme-dark"||scenario==L"cancel-theme-light") {
-                auto expectedColor=scenario==L"cancel-theme-dark"?RGB(0x1c,0x1c,0x20):RGB(0xf8,0xf8,0xfa);
-                require(background(popup)==expectedColor&&background(add)==RGB(0x58,0x74,0xc9),1002);
-            }
             if(scenario==L"cancel-escape")down(VK_ESCAPE);
             else if(scenario==L"cancel-command")SendMessageW(popup,WM_COMMAND,MAKEWPARAM(11,BN_CLICKED),(LPARAM)cancel);
             else if(scenario==L"cancel-reentry") {SetFocus(cancel);require(GetFocus()==cancel,992);}

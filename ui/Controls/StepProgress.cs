@@ -42,7 +42,6 @@ public sealed partial class StepProgress : UserControl
         else timeline.Vector2(fill, "Size", new Vector2(shown, Thickness), new Vector2(to, Thickness), 40, 560, Motion.Glide);
         shown = to;
     }
-    internal float FillForVerification => shown;
 
     void Colors()
     {

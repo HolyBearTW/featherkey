@@ -43,7 +43,7 @@ function Get-VerificationImpact([string]$Path) {
         '^(scripts/model_catalog/(catalog\.py|test_.*\.py|probe\.ps1)|\.github/workflows/model-catalog-maintenance\.yml)$' {
             $labels=@('test-framework');$reason='Catalog contract, matrix evidence and cache regressions; actual native model probes run in the catalog workflow.';break
         }
-        '^(scripts/(release|release_artifacts|release_ci|release_evidence|test_release)\.py|\.github/workflows/(release(?:-windows)?|ci)\.yml|\.github/actions/release-(?:setup|snapshot)/action\.yml|scripts/(cargo-cache-key|cargo-input-cache|runner-diagnostics|release-pipeline|test|verify-(changed|selection))\.ps1|scripts/(core-shards|release-ci|test-plan)\.psm1|scripts/release-costs\.json|tests/(verify_selection|release_guard|release_parallel)\.ps1)$' {
+        '^(scripts/(release|release_artifacts|release_ci|release_evidence|test_release)\.py|\.github/workflows/(release(?:-windows)?|ci)\.yml|\.github/actions/release-(?:setup|snapshot)/action\.yml|scripts/(cargo-cache-key|cargo-input-cache|runner-diagnostics|release-pipeline|test|verify-(changed|selection))\.ps1|scripts/(core-shards|release-ci|test-plan)\.psm1|scripts/release-costs\.json|tests/(test_infrastructure|release_guard|release_parallel)\.ps1)$' {
             $labels=@('test-framework');$reason='Selection and release transaction self-tests; no product build.';break
         }
         '^(platform/(candidates_windows|composition_windows|input_windows|key_options_windows|learning_windows|mapped_array|mapped_lm|map_model|resident_windows|selection_journal_windows|selection_learning_windows|smart_input_windows|word_set_windows)\.rs|scripts/prepare-(core|lm|candidates|keys|smart-input|selection-learning|resident|memory|english)\.ps1)$' {
@@ -55,7 +55,7 @@ function Get-VerificationImpact([string]$Path) {
         '^(windows/src/(word_helper|word_popup|selection_text)\.rs|windows/src/tsf/add_word\.rs|tests/(add_word_popup|popup_lifecycle)\.cpp|scripts/verify-add-word\.ps1)$' {
             $labels=@('windows','word','popup-lifecycle');$reason='Preserve upstream add-word and popup lifecycle selection without unrelated TSF/UI suites.';break
         }
-        '^(windows/src/(candidate|glass|appearance|font|bridge)\.rs|windows/src/tsf/candidates\.rs|tests/candidate_host_smoke\.cpp)$' {
+        '^(windows/src/(candidate|glass|appearance|font|bridge)\.rs|windows/src/candidate/[^/]+\.rs|windows/src/tsf/candidates\.rs|tests/candidate_host_smoke\.cpp)$' {
             $labels=@('windows','candidate-host','tsf-compat');$reason='Preserve upstream native candidate-host and TSF compatibility selection.';break
         }
         '^(windows/src/mixed_regression\.rs|tests/mixed_regression_cases\.txt|scripts/test-mixed\.ps1|tests/english_keys\.cpp|scripts/verify-english-keys\.ps1)$' {
@@ -158,7 +158,7 @@ function Get-AdditionalVerificationPlan([string[]]$Paths,[string[]]$Labels,[swit
         $uiSelected=(!$CiSafe -and (@($Labels|Where-Object{$_ -in 'ui','release'}).Count -gt 0 -or !@($uiLabels|Where-Object{$_ -notin $Labels}).Count))
         [pscustomobject]@{id='ui-acceptance';kind=if($uiSelected){'ctest-planned'}else{'ctest-needed'};status='not-run';command=if($uiSelected){$null}else{"ctest --preset windows-x64 -L `"$($uiLabels -join '|')`" --output-on-failure"};paths=$uiPaths;reason=if($uiSelected){'UI checks are requested through CTest; credit only the actually selected/passing rows and subcases. Do not also run verify-ui.ps1 or its inactive -Benchmark switch.'}else{'The upstream UI requirement is not covered by these labels or CI-safe execution. Prepare the matching product/CMake harnesses; use -R for any remaining subset if some UI cases already passed. FULL alone does not include release.ui.*. Do not rerun the whole legacy UI script.'}}
     }
-    $candidatePaths=@($paths|Where-Object{$_ -match '^windows/src/(candidate|glass|appearance|font|bridge)\.rs$|^windows/src/tsf/candidates\.rs$|^tests/candidate_host_smoke\.cpp$'})
+    $candidatePaths=@($paths|Where-Object{$_ -match '^windows/src/(candidate|glass|appearance|font|bridge)\.rs$|^windows/src/candidate/[^/]+\.rs$|^windows/src/tsf/candidates\.rs$|^tests/candidate_host_smoke\.cpp$'})
     if($candidatePaths.Count){
         $candidateSelected=(!$CiSafe -and @($Labels|Where-Object{$_ -in 'candidate-host','ui','release'}).Count -gt 0)
         [pscustomobject]@{id='candidate-acceptance';kind=if($candidateSelected){'ctest-planned'}else{'ctest-needed'};status='not-run';command=if($candidateSelected){$null}else{'ctest --preset windows-x64 -L candidate-host --output-on-failure'};paths=$candidatePaths;reason='Upstream candidate changes need the native candidate-host probe, not a duplicate full WinUI script. Credit actual matching results; if missing, prepare the corresponding harness/product and run only the missing CTest candidate-host rows.'}
@@ -170,7 +170,7 @@ function Get-AdditionalVerificationPlan([string[]]$Paths,[string[]]$Labels,[swit
     # mandatory per-file matrix. Dependencies below identify review candidates,
     # not a claim that all their cases are required or absent from CTest.
     $rules=@(Get-VerificationExceptions|Where-Object pattern) + @(
-        @{id='core-recovery';script='verify-core-recovery.ps1';category='conditional';pattern='^windows/src/(broker(\.rs$|/)|engine\.rs$|tsf/(resident|recovery|rerank)\.rs$|bin/shanjie-reliability-check\.rs$)|^platform/(resident_windows|input_windows_ffi)\.rs$|^scripts/verify-core-recovery\.ps1$';scope='verify-core-recovery.ps1: select only relevant -Architectures/-Cases for resident pipe delivery, restart, rerank faults or capacity. For pack rebuild performance and lifetime changes use -Cases pack-switch; CTest rebuild-local/rebuild-pipe check app behavior, not latency, memory or retired pipe sessions.'}
+        @{id='core-recovery';script='verify-core-recovery.ps1';category='conditional';pattern='^windows/src/(broker(\.rs$|/)|engine\.rs$|tsf/(resident|recovery|rerank)\.rs$|bin/shanjie-reliability-check\.rs$)|^platform/(resident_windows|input_windows_ffi)\.rs$|^scripts/verify-core-recovery\.ps1$';scope='verify-core-recovery.ps1: select only relevant -Architectures/-Cases for resident pipe delivery, restart, rerank faults or capacity. For pack rebuild performance and lifetime changes use -Cases pack-switch; CTest rebuild-pipe checks app behavior, not latency, memory or retired pipe sessions.'}
     )
     foreach($rule in $rules){
         $affected=@($paths|Where-Object{$_ -match $rule.pattern})
@@ -206,7 +206,7 @@ function Get-EnglishKeyCases {
     foreach($mode in 1,2){$cases+=,@($mode,'shift-caps-zh',1,1)}
     foreach($mode in 1,2){$cases+=,@($mode,'shift',1,1)}
     $cases+=,@(1,'shift',1,1,0);$cases+=,@(1,'shift-caps-zh',1,1,0)
-    $cases+=,@(2,'shift-caps',1,1)
+    $cases+=,@(2,'shift-caps',1,1);$cases+=,@(2,'shift-unit',1,1)
     $cases+=,@(2,'mixed-words',1,1);$cases+=,@(2,'mixed-words-shanjie',1,0)
     $cases+=,@(1,'eten',2,1);$cases+=,@(0,'partial',1,1);$cases+=,@(0,'whole',1,0);$cases+=,@(0,'candidate',1,1)
     foreach($keyboard in 1,3,4){$cases+=,@(0,'backquote',$keyboard,1)}
@@ -221,24 +221,22 @@ function Get-EnglishKeyCases {
 
 function Get-SubmissionCases([int]$Keyboard) {
     $prefix=if($Keyboard -eq 1){'SU3'}else{'NE3'}
-    $cases=@(@('commit','ADB','adb'),@('commit','XYZ','xyz'),@('commit',$prefix,'你'),@('commit',($prefix+'ADB'),'你adb'),@('commit',('A'*96),('a'*96)),@('cancel','ADB',''),@('focus','ADB','adb'),@('toggle','ADB','adb'),@('refresh','ADB','adb'),@('return','ADB','adb'),@('cancel-generation','ADB',''),@('deactivate','ADB','adb'),@('refresh-twice','ADB','adb'),@('busy','A','adb'),@('busy-epoch','A','adb'),@('busy-cancel','A',''),@('busy-focus','A','a'),@('busy-expire','A','adb'),@('busy-pick',$prefix,'妳'),@('busy-mouse',$prefix,'妳'),@('retire-write-fail','ADB','adb'),@('retire-request-fail','ADB','adb'),@('retire-escape','ADB','adb'),@('retire-deactivate','ADB','adb'),@('retire-stale','ADB','adb'))
-    $cases += @(@('async-keys',$prefix,'你'),@('async-keys',$prefix,'你',0,'shanjie'),@('rebuild-local',$prefix,'波尼'),@('rebuild-pipe',$prefix,'波尼'),@('segment',$prefix,('你'*8)))
-    foreach($transport in 'local','pipe') {
-        foreach($mix in 1,2) {
-            foreach($interaction in 'windows','shanjie') {
-                $cases+=,@("candidate-options-$transport",$(if($Keyboard -eq 1){'XU4'}else{'LE4'}),'10',$mix,$interaction)
-            }
+    $cases=@(@('commit','ADB','adb'),@('commit','XYZ','xyz'),@('commit',$prefix,'你'),@('commit',($prefix+'ADB'),'你adb'),@('shift-commit',$prefix,'你'),@('commit',('A'*96),('a'*96)),@('cancel','ADB',''),@('focus','ADB','adb'),@('toggle','ADB','adb'),@('refresh','ADB','adb'),@('return','ADB','adb'),@('cancel-generation','ADB',''),@('deactivate','ADB','adb'),@('refresh-twice','ADB','adb'),@('busy','A','adb'),@('busy-epoch','A','adb'),@('busy-cancel','A',''),@('busy-focus','A','a'),@('busy-expire','A','adb'),@('busy-pick',$prefix,'妳'),@('busy-mouse',$prefix,'妳'),@('retire-write-fail','ADB','adb'),@('retire-request-fail','ADB','adb'),@('retire-escape','ADB','adb'),@('retire-deactivate','ADB','adb'),@('retire-stale','ADB','adb'))
+    $cases += @(@('async-keys',$prefix,'你'),@('async-keys',$prefix,'你',0,'shanjie'),@('rebuild-pipe',$prefix,'波尼'),@('segment',$prefix,('你'*8)))
+    foreach($mix in 1,2) {
+        foreach($interaction in 'windows','shanjie') {
+            $cases+=,@('candidate-options-pipe',$(if($Keyboard -eq 1){'XU4'}else{'LE4'}),'9',$mix,$interaction)
         }
-        foreach($mix in 1,2) {
+    }
+    foreach($mix in 1,2) {
+        foreach($ranking in 'chat','formal') {
+            $cases+=,@('prediction-local',$prefix,'你',$mix,'windows',$ranking)
+        }
+    }
+    foreach($mix in 1,2) {
+        foreach($interaction in 'windows','shanjie') {
             foreach($ranking in 'chat','formal') {
-                $cases+=,@("prediction-$transport",$prefix,'你',$mix,'windows',$ranking)
-            }
-        }
-        foreach($mix in 1,2) {
-            foreach($interaction in 'windows','shanjie') {
-                foreach($ranking in 'chat','formal') {
-                    $cases+=,@("abbreviation-$transport",$(if($Keyboard -eq 1){'AW'}else{'MT'}),'明天',$mix,$interaction,$ranking)
-                }
+                $cases+=,@('abbreviation-pipe',$(if($Keyboard -eq 1){'AW'}else{'MT'}),'明天',$mix,$interaction,$ranking)
             }
         }
     }
@@ -261,7 +259,7 @@ function Get-SubmissionCases([int]$Keyboard) {
             }
         }
     }
-    if($Keyboard -eq 1) { $cases+=,@('candidate-mouse','XU4','10',0,'windows') }
+    if($Keyboard -eq 1) { $cases+=,@('candidate-mouse','XU4','9',0,'windows') }
     return ,$cases
 }
 

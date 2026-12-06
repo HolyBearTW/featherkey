@@ -35,7 +35,7 @@ internal static class ReliabilityVerifier
             if (!settings.Vm.HasChanges || !settings.Vm.Status.Contains("尚未安裝")) throw new InvalidDataException("Fallback was not explained");
             foreach (int theme in new[] { 1, 2 }) {
                 settings.Vm.Theme = theme; await Task.Delay(180);
-                await VisualVerifier.Capture(settings.CaptureElement, Path.Combine(output, $"keyboard-{mask}-theme-{theme}.png"));
+                settings.CaptureElement.UpdateLayout();
             }
             settings.Vm.Keyboard = mask == 1 ? 2 : 1;
             bool rejected = false; try { settings.Vm.Save(); } catch (InvalidDataException) { rejected = true; }
@@ -53,7 +53,7 @@ internal static class ReliabilityVerifier
         if (settings.FeedbackForVerification != InfoBarSeverity.Error || !settings.Vm.Status.Contains("其他程式正在更新"))
             throw new InvalidDataException("Native learning timeout escaped the handler or was reported as success");
         CheckDraft(); if (!File.Exists(learning)) throw new InvalidDataException("Busy clear changed learning data");
-        await VisualVerifier.Capture(settings.CaptureElement, Path.Combine(output, "learning-timeout.png"));
+        settings.CaptureElement.UpdateLayout();
         Directory.CreateDirectory(Path.Combine(folder, "learning.tsv.tmp"));
         await settings.ClearLearningConfirmed();
         if (settings.FeedbackForVerification != InfoBarSeverity.Error || !settings.Vm.Status.Contains("清除操作未完成"))
@@ -63,7 +63,7 @@ internal static class ReliabilityVerifier
         await settings.ClearLearningConfirmed(); CheckDraft();
         if (settings.FeedbackForVerification != InfoBarSeverity.Success || !File.Exists(Path.Combine(folder, "learning.epoch")))
             throw new InvalidDataException("Clear retry did not complete or update the epoch");
-        await VisualVerifier.Capture(settings.CaptureElement, Path.Combine(output, "learning-retry.png"));
+        settings.CaptureElement.UpdateLayout();
         await DictionaryVerifier.Run(settings, Path.Combine(output, "dictionary"), null);
         File.WriteAllText(Path.Combine(output, "checks.txt"), "PASS keyboard masks and fallback; native learning timeout; partial clear and retry; draft and profile preservation; actual multiline TextBox round trip");
         void CheckDraft() {

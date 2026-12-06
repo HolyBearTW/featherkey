@@ -92,7 +92,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
      $testContent=$testContent -replace '(?m)^mixed_input=.*','mixed_input=0' -replace '(?m)^prediction=.*','prediction=0'
      if($keyboard -eq 2){$testContent=$testContent -replace '(?m)^anchor=.*','anchor=left'}
     }
-    $pipe=$case[0] -in 'rebuild-pipe','abbreviation-pipe','prediction-pipe','candidate-options-pipe' -or ($case[0] -eq 'candidate-mouse' -and $arch -eq 'x86')
+    $pipe=$case[0] -in 'rebuild-pipe','abbreviation-pipe','candidate-options-pipe' -or ($case[0] -eq 'candidate-mouse' -and $arch -eq 'x86')
     $env:SHANJIE_CORE_LOCAL=if($pipe){$null}else{'1'}
     $name="keyboard$keyboard-$($case[0])-$($case[1].Length)-$($results.Count)"
     $taskProfileRoot=Join-Path $out "$name/profile"

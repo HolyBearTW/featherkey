@@ -13,7 +13,7 @@ Windows 版是原生 Rust TSF 輸入法，使用由上游產生的核心。Linux
 | `shared/` | 平台無關的共用程式：按鍵決策、設定檔解析與遷移、詞庫合併、模型驗證、核心通訊協定 |
 | `windows/src/tsf/` | COM factory、組字與 edit session、sink、按鍵、候選 UI element、工作列模式按鈕 |
 | `windows/src/engine.rs`、`input.rs` | 核心 handle、學習 mutex／epoch、拼音、符號／字碼、聯想與按鍵政策 |
-| `windows/src/candidate.rs`、`native.rs` | Direct2D／DirectWrite 候選窗、DPI 與工作區定位、中英模式提示、設定通知 |
+| `windows/src/candidate.rs`（含 `candidate/raster.rs`）、`native.rs` | DirectWrite 量測與軟體繪製的候選窗、DPI 與工作區定位、中英模式提示、設定通知 |
 | `windows/src/profile.rs`、`bridge.rs` | 設定範本、原子保存、個人詞庫、給 WinUI 的窄 C ABI |
 | `windows/src/registration.rs`、`installer.rs` | 註冊、校驗、更新與回復、舊版清理、解除安裝 |
 | `ui/` | WinUI 3 設定程式（C#／XAML）、快速設定、模型下載與更新／安裝畫面；資料保存與安裝變更透過原生介面執行 |
@@ -46,9 +46,9 @@ Alt 在按鍵翻譯中使用與核心抽象 Option 相同的 bit 4，但 TSF 在
 
 核心的 learning status bit 0 經 Snapshot／Named Pipe 傳到候選窗、語言列 tooltip 與設定頁儲存狀態查詢。僅表示上次完整重寫失敗，輸入和提交仍可完成；核心下一次成功儲存才清除，暫停或關閉 learning 時不顯示。沒有常駐核心時，設定頁明列無法讀取狀態，local 核心仍可透過候選窗提示。
 
-單一 Win32 layered popup，由 Rust 以 Direct2D software DC render target／DirectWrite 繪製，在 TSF 同程序內，不啟動子程序或載入 WinUI。視窗 `WS_EX_NOACTIVATE`，不搶焦點；以 premultiplied alpha 合成接近不透明的底面、細邊線、上緣亮邊與柔和陰影，不使用系統背景模糊。開啟時淡入並微幅縮放，選取高亮滑動，顯示中大小或位置改變時滑到新位置；隱藏立即完成，動畫政策關閉或跨螢幕 DPI 改變時直接定位。高對比改用不透明系統色並移除陰影。外觀來源與細節見 [DESIGN.md](DESIGN.md)。
+單一 Win32 layered popup，由 Rust 以 DirectWrite 量測與字形覆蓋率、整數軟體繪製寫入 premultiplied DIB，在 TSF 同程序內，不啟動子程序或載入 WinUI。視窗 `WS_EX_NOACTIVATE`，不搶焦點；以 premultiplied alpha 合成接近不透明的底面、細邊線、上緣亮邊與柔和陰影，不使用系統背景模糊。開啟時淡入並微幅縮放，選取高亮滑動，顯示中大小或位置改變時滑到新位置；隱藏立即完成，動畫政策關閉或跨螢幕 DPI 改變時直接定位。高對比改用不透明系統色並移除陰影。外觀來源與細節見 [DESIGN.md](DESIGN.md)。
 
-- **排列**由 `[candidates] layout` 決定。直向每欄十項，橫向每列五項，收合清單最多顯示十項。展開後保留相同方向與候選順序。格狀欄寬依內容取最大值，超過工作區時縮欄並省略。編號跨頁接續，數字鍵 1～9、0 選取反白所在十項群組內的對應候選。
+- **排列**由 `[candidates] layout` 決定。每頁九項：直向一欄、橫向一列，收合清單最多顯示九項；打出的注音本身在 `reading_item` 開啟時排在最後一項。展開後保留相同方向與候選順序。格狀欄寬依內容取最大值，超過工作區時縮欄並省略。每頁與每個展開欄都從 1 編號，數字鍵 1～9 選取反白所在頁的對應候選。
 - **尺寸與字型**：字詞預設 16 DIP、序號 9 DIP，依個人字級（14–32）等比縮放；候選列至少 24 DIP，上下各留 5 DIP，與 caret 間距 6 DIP。已安裝時優先用 Noto Sans 家族；否則候選字用 Microsoft JhengHei UI，序號用 Segoe UI（`windows/src/font.rs`）。
 - **配色**：一般主題預設霧藍 `#5874C9`，可跟隨 Windows 強調色或選自訂 HEX；預設藍的選取文字為白色，其他強調色依對比選黑或白。淺色底為 `#F8F8FA`、深色底為 `#1C1C20`，底面 alpha 均為 0.97，字、邊線與標記另有透明度。深色可選不透明純黑，其他底面維持原色。共用政策在 `shared/src/appearance.rs`，Windows 系統色在 `windows/src/appearance.rs`，色值由 `candidate.rs::Palette` 管理；主題偏好與設定程式共用，跟隨 Windows 時讀 `AppsUseLightTheme`，高對比優先使用系統色。
 - **組字面板**（`[candidates] reading_panel`，預設關閉）：關閉時與上游相同，組字只在 App 內，沒有候選也沒有提示就不顯示面板，有候選時也不畫整句列（`shanjie_shell::input::panel_view`）。開啟後在候選窗位置顯示整句組字，游標移進句子時標出游標所在的字，使用者可依需要開啟（游標在句尾時不標；原鍵混打標的是正在打的注音）。原鍵混打需要它，`Document::reading_panel()` 在這個模式下讀出為開，不改寫設定值；舊 `[candidates] reading` 仍由遷移刪除，與它無關。
@@ -88,7 +88,7 @@ WinUI 3 self-contained unpackaged 程式（x64，.NET 10／Windows App SDK），
 
 示範（`TypingDemo`）是原生 XAML 元素加計時器，格與格之間的動作是 composition 動畫，沒有影片也沒有新相依。每一格的內容來自真實核心與 `tests/windows_interaction.cpp` 的結果（`QuickSetupDemos`）；Windows 關閉動畫時停在該腳本的關鍵畫面，不跑計時器。換頁、選擇、進度與完成（`Choreography`、`ChoiceCards`、`StepProgress`、`FinishMark`）都在 composition 執行緒上跑，不改版面。
 
-`verify-ui.ps1` 的 `--verify-quick-setup <資料夾> flow` 階段在獨立 profile 上檢查上述保存與按鍵、每個示範影格與最小視窗的溢出，並把每一步、換頁中途與完成動畫的影格存成 PNG（`build/ui-review-quick-setup/quick-setup`）。RenderTargetBitmap 看不到執行中的 composition 動畫，所以中途影格是把動畫停下，依同一組關鍵影格與曲線算出該時間點的值後直接設上去再擷取。
+`verify-ui.ps1` 的 `--verify-quick-setup <資料夾> flow` 階段在獨立 profile 上檢查上述保存與按鍵。
 
 ## 安裝與版本目錄
 
@@ -111,9 +111,7 @@ cmake --preset windows-x86                                     # Visual Studio 2
 ctest --preset windows-x64 --show-only
 ```
 
-分級規則、CTest 分類與舊流程覆蓋對照見 [Windows 驗收流程](TESTING.md)。TSF harness 用真正的 Windows context 與 edit session，鍵盤 sink 註冊以 ThreadProxy 代替；測試只用隔離 profile，不安裝或註冊輸入法。舊的 `verify.ps1`、`test-core.ps1` 與個別 `verify-*.ps1` 仍可供除錯與 benchmark 對照，日常驗收以 CTest 分級入口為準。
-
-這些舊入口不是 CTest 成功後的第二輪驗收。相同來源／產物、架構、參數、fixture 與環境的案例已實際通過就直接認列；必要缺項以 CTest 補跑。故障注入、舊 DLL 共存、前景操作等不同目的不能混算，專用入口依 [條件與實際差集](TESTING.md#專用驗收與實際差集) 選最小範圍。修改按鍵路徑或核心請求仍須 `measure-engine.ps1`，功能回歸不能取代其延遲量測。僅編譯或做開發候選包不自動啟動 FULL／RELEASE。
+分級規則與手動工具見 [Windows 驗收流程](TESTING.md)。TSF harness 用真正的 Windows context 與 edit session，鍵盤 sink 註冊以 ThreadProxy 代替；測試只用隔離 profile，不安裝或註冊輸入法。舊的 `verify.ps1`、`test-core.ps1` 與個別 `verify-*.ps1` 留作除錯用，日常驗收以 CTest 分級入口為準。
 
 出貨的詞庫／詞包與測試的 `data`、`eval` 透過 `export-upstream.ps1` 從固定 Git commit 匯出，停用該次匯出的換行轉換；不依 Windows 工作副本的 CRLF。`engine_lm`、`engine_replay` 與 `engine_newword` 含延遲斷言，與其他核心測試分開，逐套、逐案例執行。回收的建置輸出保留在 `.deleted_files`，打包時排除這些目錄。
 

@@ -1,7 +1,7 @@
 #Requires -Version 7
 param([switch]$Benchmark,[Alias('Architectures')][ValidateSet('x64','x86')][string[]]$Architecture=@('x64','x86'),
     [Alias('NativeOnly')][switch]$CandidateHostOnly,[Alias('SkipNative')][switch]$SkipCandidateHost,[string]$HarnessPath,[Alias('ResultRoot')][string]$OutputRoot,
-    [ValidateSet('all','general','startup','disabled','punctuation','contributors','setup')][string]$Scenario='all',[string[]]$Phases,[ValidateSet(1,2,3)][int[]]$Keyboards=@(1,3,2),[string[]]$ModelFixtures=@(),[switch]$Visual,[string]$RuntimeRoot)
+    [ValidateSet('all','general','startup','disabled','punctuation','contributors','setup')][string]$Scenario='all',[string[]]$Phases,[ValidateSet(1,2,3)][int[]]$Keyboards=@(2),[string[]]$ModelFixtures=@(),[string]$RuntimeRoot)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 if(!$RuntimeRoot){$RuntimeRoot=Join-Path $root 'dist'}
@@ -13,9 +13,6 @@ $uiRoot=if($OutputRoot){[IO.Path]::GetFullPath($OutputRoot)}else{Join-Path $buil
 if(!$uiRoot.StartsWith($buildRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw "Refusing a UI fixture outside build/: $uiRoot"}
 $null=New-Item -ItemType Directory -Path $uiRoot -Force
 if($SkipCandidateHost -and $CandidateHostOnly){throw 'SkipNative and NativeOnly cannot be combined.'}
-$previousVisual=$env:SHANJIE_VERIFY_VISUAL
-$env:SHANJIE_VERIFY_VISUAL=if($Visual){'1'}else{$null}
-try {
 if (!$SkipCandidateHost) { foreach ($architecture in $Architecture) {
     $candidateHarness = if ($HarnessPath) { [IO.Path]::GetFullPath($HarnessPath) } else { "${root}/build/candidate-host-$architecture.exe" }
     if ($HarnessPath -and $Architecture.Count -ne 1) { throw 'A prebuilt candidate-host harness can only be used for one architecture per invocation.' }
@@ -35,7 +32,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
     }
     }
         Invoke-Timed -Name "Native candidate-host harness ($architecture)" -Category 'ui.candidate-host' -Details @{architecture=$architecture} -Action {
-        & $candidateHarness "$RuntimeRoot/$architecture/Featherkey.dll" "$uiRoot/native/$architecture"
+        & $candidateHarness "$RuntimeRoot/$architecture/Featherkey.dll"
         if ($LASTEXITCODE) { throw "$architecture WinUI IPC failed." }
     }
 } }
@@ -72,7 +69,7 @@ if($Scenario -eq 'setup'){
     return
 }
 if($Scenario -in 'punctuation','contributors'){
-    Invoke-UiFixture @('--verify-ui',$uiRoot,$Scenario) -GlassFailure:$Visual
+    Invoke-UiFixture @('--verify-ui',$uiRoot,$Scenario)
     $result=Get-Content -LiteralPath "$uiRoot/result.txt" -Raw
     if($result -ne 'PASS'){throw "WinUI $Scenario page: $result"}
     Write-Host "WinUI $Scenario page passed: $uiRoot"
@@ -178,11 +175,11 @@ Invoke-Timed -Name 'WinUI Quick Setup flow' -Category 'ui.quick-setup-flow' -Det
 }
 Write-Host "Quick Setup flow checks passed: $quickReview/quick-setup"
 $output = Join-Path $uiRoot 'final-review'
-Invoke-Timed -Name 'WinUI profile and visual verification' -Category 'ui.verify' -Details @{profile="$output/profile"} -Action {
+Invoke-Timed -Name 'WinUI profile verification' -Category 'ui.verify' -Details @{profile="$output/profile"} -Action {
     Invoke-UiFixture @('--verify-ui',$output)
-    if ((Get-Content "$output/result.txt" -Raw) -ne 'PASS') { throw 'WinUI loading, profile persistence or visual capture failed.' }
+    if ((Get-Content "$output/result.txt" -Raw) -ne 'PASS') { throw 'WinUI loading or profile persistence failed.' }
 }
-Write-Host "WinUI profile/capture checks passed: $output"
+Write-Host "WinUI profile checks passed: $output"
 # Setup and uninstall pages, rendered offscreen with sample progress; nothing is installed.
 # CTest runs them as their own row (-Scenario setup), so general leaves them out.
 if($Scenario -eq 'all'){
@@ -193,4 +190,3 @@ Invoke-Timed -Name 'WinUI setup pages' -Category 'ui.setup-pages' -Details @{out
 }
 Write-Host "WinUI setup page checks passed: $setupOutput"
 }
-} finally {$env:SHANJIE_VERIFY_VISUAL=$previousVisual}

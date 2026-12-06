@@ -98,7 +98,7 @@ components:
 
 候選字級可調 14–32 DIP；序號為字級 × 9／16，最小 8 DIP，其他內距與幾何按字級／16 縮放。
 
-**The Measured Text Rule.** 寬度、列高與垂直置中都取自 DirectWrite 的實際 layout metrics，量測與繪製用同一字體。字詞以 `D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT` 繪製，系統字型支援的 emoji 可彩色顯示。
+**The Measured Text Rule.** 寬度、列高與垂直置中都取自 DirectWrite 的實際 layout metrics，量測與繪製用同一字體。字形以 Direct2D 灰階文字的對比與 gamma 混色；彩色字型經 `TranslateColorGlyphRun` 繪製，系統字型支援的 emoji 可彩色顯示。
 
 ## Layout
 
@@ -112,7 +112,7 @@ components:
 
 ## Elevation & Depth
 
-設定與安裝視窗是毛玻璃風格（內容視窗＋Rust 玻璃視窗）。候選窗是單一 Win32 layered popup，以 Direct2D software DC render target 繪製，`UpdateLayeredWindow` 用 premultiplied alpha 合成；陰影與上緣亮邊畫在 bitmap 裡，沒有 blur 或背景視窗。
+設定與安裝視窗是毛玻璃風格（內容視窗＋Rust 玻璃視窗）。候選窗是單一 Win32 layered popup，以軟體繪製寫入 DIB，`UpdateLayeredWindow` 用 premultiplied alpha 合成；陰影與上緣亮邊畫在 bitmap 裡，沒有 blur 或背景視窗。
 
 候選窗不用 DWM 轉場，保留 `WS_EX_NOACTIVATE`；陰影以向下偏移的圓角層繪製，高對比不畫陰影。啟用動畫時，面板開啟會短暫淡入、從游標側輕微放大，顯示中尺寸及位置平滑移動，選取高亮在項目間滑動。外觀設定可跟隨 Windows 或指定開關；關閉動畫時直接放到目標位置。隱藏時收到主題變更只更新色盤。
 

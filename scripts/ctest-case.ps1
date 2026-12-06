@@ -128,7 +128,7 @@ try {
             }
             'mode-smoke' {
                 if (!$HarnessPath) { throw 'Mode smoke CTest row requires its CMake-built executable.' }
-                & "$PSScriptRoot/verify-mode.ps1" -RuntimeRoot $runtimeRoot -Architectures $Architecture -HarnessPath $HarnessPath -CaptureRoot (Join-Path $resultRoot 'capture')
+                & "$PSScriptRoot/verify-mode.ps1" -RuntimeRoot $runtimeRoot -Architectures $Architecture -HarnessPath $HarnessPath
             }
             'interaction' {
                 if (!$HarnessPath) { throw 'Interaction CTest row requires its CMake-built executable.' }

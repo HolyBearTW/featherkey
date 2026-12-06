@@ -243,9 +243,10 @@ mod windows_composition_tests {
         let mut e = engine(false,false);
         type_keys(&mut e,"su3cl3");
         let out = e.key(Key::new(KeyKind::Down)).unwrap();
-        assert_eq!(out.candidates[0],"ㄋㄧˇㄏㄠˇ");
-        assert_eq!(out.selected,Some(1));
-        let out = e.pick(0).unwrap().unwrap();
+        let last = out.candidates.len()-1;
+        assert_eq!(out.candidates[last],"ㄋㄧˇㄏㄠˇ");
+        assert_eq!(out.selected,Some(0));
+        let out = e.pick(last).unwrap().unwrap();
         assert_eq!(out.preedit,"ㄋㄧˇㄏㄠˇ");
         assert!(out.commit.is_empty() && !e.windows_phonetic_pending());
         assert!(e.fixed.iter().all(|f| f.pre.is_none()));
@@ -265,17 +266,45 @@ mod windows_composition_tests {
         e.set_windows_input_options(1 << 20);
         type_keys(&mut e,"ru6");
         let out = e.key(Key::new(KeyKind::Down)).unwrap();
-        assert_eq!(out.candidates,vec!["ㄐㄧˊ","𠮷"]);
-        assert_eq!(out.selected,Some(1));
-        assert_eq!(e.pick(0).unwrap().unwrap().preedit,"ㄐㄧˊ");
+        assert_eq!(out.candidates,vec!["𠮷","ㄐㄧˊ"],"the typed reading is the last item");
+        assert_eq!(out.selected,Some(0));
+        assert_eq!(e.pick(1).unwrap().unwrap().preedit,"ㄐㄧˊ");
+        let mut e = Engine::with_lexicon(Arc::new(Lexicon::parse("ㄐㄧˊ 𠮷 -0.1\nㄐㄧˊ 吉 -0.2\n").unwrap()),Layout::Standard);
+        e.set_windows_input_options(1 << 29);
+        type_keys(&mut e,"ru6");
+        let out = e.key(Key::new(KeyKind::Down)).unwrap();
+        assert_eq!(out.candidates.last().map(String::as_str),Some("ㄐㄧˊ"),"the reading item without the Space option");
+        assert_eq!(out.selected,Some(0));
+        let mut e = Engine::with_lexicon(Arc::new(Lexicon::parse("ㄐㄧˊ 𠮷 -0.1\n").unwrap()),Layout::Standard);
+        e.set_windows_input_options(0);
+        type_keys(&mut e,"ru6");
+        assert_eq!(e.key(Key::new(KeyKind::Down)).unwrap().candidates,vec!["𠮷"],"no reading item when off");
     }
     #[test]
     fn reordered_syllable_at_composition_limit_keeps_the_commit() {
         let mut e = engine(true,true);
+        e.set_windows_input_options(1 << 30);
         for _ in 0..MAX_SYLLABLES-1 { type_keys(&mut e,"su3"); }
         let out = type_keys(&mut e,"ij3");
-        assert!(out.commit.ends_with('我'));
-        assert!(out.preedit.is_empty() && e.typed_literals.is_empty());
+        assert_eq!(out.commit,"你","the limit sends only the leading word");
+        assert_eq!(out.preedit,"你".repeat(MAX_SYLLABLES-2)+"我");
+    }
+    #[test]
+    fn composition_limit_sends_leading_words_and_keeps_the_cursor_on_its_text() {
+        let mut e = engine(false,true);
+        e.set_windows_input_options(1 << 30);
+        type_keys(&mut e,"su3cl3");
+        e.key(Key::new(KeyKind::Down)).unwrap();
+        e.pick(0).unwrap().unwrap(); // 你好 fixed at the front
+        for _ in 2..MAX_SYLLABLES-1 { type_keys(&mut e,"ji3"); }
+        e.key(Key::new(KeyKind::Left)).unwrap();
+        let out = type_keys(&mut e,"j3");
+        assert_eq!(out.commit,"你好","a fixed word goes whole");
+        assert_eq!(e.syls.len(),MAX_SYLLABLES-2);
+        assert_eq!(e.cursor,MAX_SYLLABLES-3,"the cursor stays after the inserted syllable");
+        assert!(out.preedit.starts_with("我") && out.preedit.ends_with("五我"));
+        let out = e.key(Key::new(KeyKind::Enter)).unwrap();
+        assert_eq!(out.commit.chars().count(),MAX_SYLLABLES-2);
     }
     #[test]
     fn enter_commits_only_through_the_cursor_when_enabled() {
@@ -298,8 +327,8 @@ mod windows_composition_tests {
     fn reading_candidate_near_composition_limit_keeps_surrounding_text() {
         let mut e = engine(false,false);
         for _ in 0..MAX_SYLLABLES-1 { type_keys(&mut e,"su3"); }
-        e.key(Key::new(KeyKind::Down)).unwrap();
-        let out = e.pick(0).unwrap().unwrap();
+        let last = e.key(Key::new(KeyKind::Down)).unwrap().candidates.len()-1;
+        let out = e.pick(last).unwrap().unwrap();
         assert_eq!(out.preedit,"你".repeat(MAX_SYLLABLES-2)+"ㄋㄧˇ");
         assert!(out.commit.is_empty());
         assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit,out.preedit);
@@ -320,6 +349,14 @@ impl Engine {
         // A fixed word is never split: the cut moves to its end.
         if let Some(f) = self.fixed.iter().find(|f| f.start < n && n < f.end) { n = f.end; }
         if n >= total { return Ok(None); }
+        let commit = self.commit_front(n)?;
+        Ok(Some(self.view(true, commit)))
+    }
+
+    /// Sends the first `n` units (never inside a fixed word) and keeps the rest composing, the cursor
+    /// moving with its text. The whole composition is still learned as one when it is finally sent.
+    fn commit_front(&mut self, n: usize) -> Result<String, EngineError> {
+        let cursor = self.cursor.saturating_sub(n);
         let left = self.left.clone();
         let rest_syls = self.syls.split_off(n);
         let (head, tail): (Vec<_>, Vec<_>) = std::mem::take(&mut self.fixed).into_iter().partition(|f| f.end <= n);
@@ -335,9 +372,29 @@ impl Engine {
         self.syls = rest_syls;
         self.fixed = rest_fixed;
         self.typed_literals = rest_literals;
-        self.cursor = 0;
+        self.cursor = cursor;
         self.refresh()?;
-        Ok(Some(self.view(true, commit)))
+        Ok(commit)
+    }
+
+    /// A unit that brings the composition to `MAX_SYLLABLES` sends its leading words, one at a time,
+    /// until it is below the limit again (as Microsoft Bopomofo does at its own limit). While an
+    /// English run or an unfinished reading is open, or the option is off, the whole composition goes.
+    fn commit_leading_windows(&mut self) -> Result<String, EngineError> {
+        let mut commit = String::new();
+        if !self.windows_leading_commit { return Ok(self.take_commit()); }
+        while self.syls.len() >= MAX_SYLLABLES {
+            let open = !self.run.is_empty() || self.windows_phonetic_pending() || !self.pending_literal.is_empty()
+                || self.mixed_latin || !self.mixed_raw.is_empty();
+            let mut n = self.path.first().map_or(1, |w| w.syllables).max(1);
+            if let Some(f) = self.fixed.iter().find(|f| f.start < n && n < f.end) { n = f.end; }
+            if open || n >= self.syls.len() {
+                commit += &self.take_commit();
+                break;
+            }
+            commit += &self.commit_front(n)?;
+        }
+        Ok(commit)
     }
 
     pub fn windows_phonetic_pending(&self) -> bool {

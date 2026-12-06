@@ -5,18 +5,21 @@ impl Engine {
     /// bit 23: a lone digit shows as the digit; bit 24: standalone tones win over upstream digit runs.
     /// bit 25: output Zhuyin symbols without conversion; bit 26: McBopomofo punctuation layout.
     /// bit 27: candidates advance down each column before moving right.
-    /// bit 28: Windows ten-item pages and five-item horizontal rows.
+    /// bit 28: horizontal rows a whole page wide; pages stay nine items, as Microsoft Bopomofo.
+    /// bit 29: the typed reading is the last candidate; bit 30: the composition limit sends the leading words.
     pub fn set_windows_input_options(&mut self, flags: u32) {
         self.windows_shifted_boundaries = true;
         self.windows_punctuation_candidates = true;
         self.windows_digit_zhuyin = true;
-        self.candidate_grid_columns = if flags & (1 << 27) != 0 { 1 } else if flags & (1 << 28) != 0 { 5 } else { 3 };
-        self.candidate_page_size = if flags & ((1 << 27) | (1 << 28)) != 0 { 10 } else { PAGE_SIZE };
+        self.candidate_grid_columns = if flags & (1 << 27) != 0 { 1 } else if flags & (1 << 28) != 0 { PAGE_SIZE } else { 3 };
+        self.candidate_page_size = PAGE_SIZE;
         self.windows_selection_learning = true;
         self.standalone_tones = flags & 1 != 0;
         self.shift_punctuation = (flags >> 1) & 0x1fff;
         self.plain_punctuation = (flags >> 14) & 0x3f;
         self.space_inputs_zhuyin = flags & (1 << 20) == 0;
+        self.windows_reading_item = flags & (1 << 29) != 0;
+        self.windows_leading_commit = flags & (1 << 30) != 0;
         self.enter_to_cursor = flags & (1 << 21) != 0;
         self.punctuation_keeps_reading = flags & (1 << 22) != 0;
         self.lone_digit_literal = flags & (1 << 23) != 0;

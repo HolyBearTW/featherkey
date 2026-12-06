@@ -5,19 +5,29 @@ body:
   - type: textarea
     id: need
     attributes:
-      label: 想解決什麼問題
-      description: 先說情境，再說想要的功能。
+      label: 為什麼需要
+      description: 遇到什麼情境或問題。
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: 現在怎麼做
+      description: 目前的行為，或你現在怎麼繞過。
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: 期望的做法
+      label: 希望改成怎麼做
+      description: 期望的行為或做法。
+    validations:
+      required: true
   - type: textarea
-    id: alternatives
+    id: value
     attributes:
-      label: 目前的替代做法
-      description: 現在怎麼繞過這個問題，或考慮過哪些其他做法。
+      label: 價值
+      description: 改了之後誰受益、省下什麼；想得到的代價也可以寫。
   - type: markdown
     attributes:
       value: |

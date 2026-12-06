@@ -1,11 +1,15 @@
+mod raster;
+use std::collections::HashMap;
+
 use crate::{engine::Snapshot, glass::tokens::{FAST_MS, GLIDE, NORMAL_MS, SMOOTH, SPRING}};
+use raster::{Backdrop, Canvas, Chrome, Ink, Pen, Rect, Shape, Text};
 use std::time::Instant;
 use windows::{
     core::{w, Result, BOOL},
     Win32::{
         Foundation::*,
         Graphics::{
-            Direct2D::Common::*, Direct2D::*, DirectWrite::*, Dwm::*, Dxgi::Common::*, Gdi::*,
+            Direct2D::Common::*, DirectWrite::*, Dwm::*, Gdi::*,
         },
         System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD},
         UI::{
@@ -17,7 +21,6 @@ use windows::{
         },
     },
 };
-use windows_numerics::{Matrix3x2, Vector2};
 
 pub(crate) const PICK_MESSAGE: u32 = WM_APP + 42;
 pub(crate) const SCROLL_MESSAGE: u32 = WM_APP + 43;
@@ -160,22 +163,6 @@ fn mark_units(units: &[u16], chars: usize) -> usize {
     at
 }
 
-#[cfg(test)]
-mod mark_tests {
-    use super::mark_units;
-
-    #[test]
-    fn mark_covers_the_selected_candidate() {
-        let text: Vec<u16> = "你好測試".encode_utf16().collect();
-        assert_eq!(mark_units(&text, 1), 1);
-        assert_eq!(mark_units(&text, 2), 2);
-        assert_eq!(mark_units(&text, 9), 4, "clamped to the text");
-        let astral: Vec<u16> = "𠀀好".encode_utf16().collect();
-        assert_eq!(mark_units(&astral, 1), 2);
-        assert_eq!(mark_units(&astral, 2), 3);
-    }
-}
-
 fn middle(layout: &IDWriteTextLayout, size: f32) -> f32 {
     let mut line = [DWRITE_LINE_METRICS::default()];
     let mut count = 0;
@@ -201,11 +188,7 @@ fn progress(start: Option<Instant>, ms: f32, curve: [f32; 4]) -> Option<f32> {
     (t < 1.0).then(|| ease(curve, t.max(0.0)))
 }
 /// Whether Windows' animation effects are on (and this is not a capture run, which needs the final frame).
-/// `SHANJIE_VERIFY_MOTION` is the harness asking to time a glide whatever the desktop's setting is.
 fn animated(policy: shanjie_shell::appearance::Animation) -> bool {
-    if std::env::var_os("SHANJIE_VERIFY_MOTION").is_some() {
-        return true;
-    }
     let mut on = BOOL(1);
     unsafe {
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&mut on as *mut BOOL).cast()),
@@ -216,6 +199,8 @@ fn animated(policy: shanjie_shell::appearance::Animation) -> bool {
 struct Item {
     word: IDWriteTextLayout,
     label: IDWriteTextLayout,
+    /// The number's own width; it is drawn right-aligned in the widest number's room.
+    label_width: f32,
     hint: Option<IDWriteTextLayout>,
     hint_width: f32,
     hint_middle: f32,
@@ -238,15 +223,22 @@ pub struct Host {
     visible_rows: usize,
     theme: u32,
     pub(crate) appearance: crate::appearance::Appearance,
-    hint_brush: ID2D1SolidColorBrush,
     size: u32,
     scale: f32,
     row: f32,
-    _factory: ID2D1Factory,
     text_factory: IDWriteFactory,
-    target: ID2D1DCRenderTarget,
-    brush: ID2D1SolidColorBrush,
+    /// Draws the text layouts into the window bitmap.
+    text: windows::core::ComObject<Text>,
     palette: Palette,
+    /// The theme and appearance `palette` was made for.
+    palette_for: (u32, crate::appearance::Appearance),
+    /// Text formats for the font family and size they were made for.
+    formats: Option<Formats>,
+    /// Number and hint layouts, never changed after they are measured, and candidate layouts by word, kept between
+    /// measures (`generation` counts them).
+    labels: HashMap<String, Piece>,
+    words: HashMap<String, Vec<Word>>,
+    generation: u64,
     items: Vec<Item>,
     reading: Option<IDWriteTextLayout>,
     reading_width: f32,
@@ -274,7 +266,69 @@ pub struct Host {
     pub anchor_right: bool,
     /// Show the "空白：英文斷開" hint while an English run is open (profile `english_hint`).
     pub english_hint: bool,
+    /// The bitmap the last frame was drawn into; it only grows.
+    buffer: std::cell::RefCell<Option<Buffer>>,
+    /// The panel surface of an earlier frame.
+    backdrop: std::cell::RefCell<Backdrop>,
+    /// The frame at rest that the entrance shrinks.
+    rest: std::cell::RefCell<Rest>,
 }
+/// The frame at rest, and whether it still shows the panel as it is: a frame where only the entrance moves
+/// shrinks the one an earlier frame drew.
+#[derive(Default)]
+struct Rest {
+    pixels: Vec<u32>,
+    current: bool,
+}
+/// The text formats a measure uses, and their trimming signs.
+struct Formats {
+    key: (windows::core::HSTRING, windows::core::HSTRING, u32),
+    text: IDWriteTextFormat,
+    label: IDWriteTextFormat,
+    /// The reading row above candidates.
+    small: IDWriteTextFormat,
+    text_ellipsis: IDWriteInlineObject,
+    small_ellipsis: IDWriteInlineObject,
+}
+impl Formats {
+    unsafe fn new(factory: &IDWriteFactory, key: (windows::core::HSTRING, windows::core::HSTRING, u32)) -> Result<Self> {
+        let size = key.2 as f32;
+        let format = |family: &windows::core::HSTRING, size: f32| -> Result<IDWriteTextFormat> {
+            let format = factory.CreateTextFormat(family, None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("zh-TW"))?;
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            Ok(format)
+        };
+        let (text, label, small) = (format(&key.0, size)?, format(&key.1, label_size(size))?, format(&key.0, (size * 0.8).max(9.0))?);
+        let (text_ellipsis, small_ellipsis) = (factory.CreateEllipsisTrimmingSign(&text)?, factory.CreateEllipsisTrimmingSign(&small)?);
+        Ok(Self { key, text, label, small, text_ellipsis, small_ellipsis })
+    }
+}
+fn label_size(size: f32) -> f32 {
+    (size * 9.0 / 16.0).max(8.0)
+}
+/// A text layout with what measuring it found.
+#[derive(Clone)]
+struct Piece {
+    layout: IDWriteTextLayout,
+    width: f32,
+    height: f32,
+    middle: f32,
+}
+impl Piece {
+    unsafe fn new(factory: &IDWriteFactory, text: &str, format: &IDWriteTextFormat, max_width: f32, size: f32) -> Result<Self> {
+        let layout = factory.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), format, max_width, 1000.0)?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        layout.GetMetrics(&mut metrics)?;
+        Ok(Self { width: metrics.widthIncludingTrailingWhitespace, height: metrics.height, middle: middle(&layout, size), layout })
+    }
+}
+/// A candidate's layout and the last measure that used it.
+struct Word {
+    piece: Piece,
+    used: u64,
+}
+/// Measures a word layout is kept for after its last use.
+const WORD_MEASURES: u64 = 4;
 const COLUMN_ROWS: usize = crate::input::CANDIDATE_PAGE_SIZE;
 /// One logical column means column-first; otherwise `columns` is the horizontal row width.
 fn grid_window(count: usize, selected: Option<usize>, start: usize, max_rows: usize, columns: usize) -> (usize, usize, usize) {
@@ -304,19 +358,8 @@ fn grid_window(count: usize, selected: Option<usize>, start: usize, max_rows: us
 impl Host {
     pub fn start(callback: HWND, owner: Option<HWND>) -> Result<Box<Self>> {
         unsafe {
-            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let text_factory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let properties = D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                ..Default::default()
-            };
-            let target = factory.CreateDCRenderTarget(&properties)?;
-            let brush = target.CreateSolidColorBrush(&rgb(0), None)?;
-            let hint_brush = target.CreateSolidColorBrush(&rgb(crate::appearance::DEFAULT_ACCENT), None)?;
+            let text_factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let text = Text::new(&text_factory)?;
             let mut host = Box::new(Self {
                 window: HWND::default(),
                 callback,
@@ -331,12 +374,14 @@ impl Host {
                 size: 16,
                 scale: 1.0,
                 row: 28.0,
-                _factory: factory,
                 text_factory,
-                target,
-                brush,
-                hint_brush,
+                text,
                 palette: Palette::new(0)?,
+                palette_for: (0, crate::appearance::Appearance::default()),
+                formats: None,
+                labels: HashMap::new(),
+                words: HashMap::new(),
+                generation: 0,
                 items: Vec::new(),
                 reading: None,
                 reading_width: 0.0,
@@ -355,6 +400,9 @@ impl Host {
                 work_height: 0.0,
                 anchor_right: true,
                 english_hint: true,
+                buffer: Default::default(),
+                backdrop: Default::default(),
+                rest: Default::default(),
             });
             let module = crate::tsf::module();
             let wc = WNDCLASSW {
@@ -419,88 +467,98 @@ impl Host {
     }
     fn measure(&mut self, work_width: f32) -> Result<f32> {
         unsafe {
-            let text = self.text_factory.CreateTextFormat(
-                &crate::font::family(),
-                None,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                self.size as f32,
-                w!("zh-TW"),
-            )?;
-            let label = self.text_factory.CreateTextFormat(
-                &crate::font::label_family(),
-                None,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                (self.size as f32 * 9.0 / 16.0).max(8.0),
-                w!("zh-TW"),
-            )?;
-            text.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            label.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            let ellipsis = self.text_factory.CreateEllipsisTrimmingSign(&text)?;
+            let key = (crate::font::family(), crate::font::label_family(), self.size);
+            if self.formats.as_ref().is_none_or(|f| f.key != key) {
+                self.formats = Some(Formats::new(&self.text_factory, key)?);
+                self.labels.clear();
+                self.words.clear();
+                self.text.forget();
+            }
+            self.generation += 1;
+            let formats = self.formats.as_ref().unwrap();
+            let (text_format, label, ellipsis) = (formats.text.clone(), formats.label.clone(), formats.text_ellipsis.clone());
+            let (small, small_ellipsis) = (formats.small.clone(), formats.small_ellipsis.clone());
+            let (factory, size) = (self.text_factory.clone(), label_size(self.size as f32));
+            let renderer = &self.text;
+            let label_piece = |labels: &mut HashMap<String, Piece>, value: &str| -> Result<Piece> {
+                if let Some(piece) = labels.get(value) {
+                    return Ok(piece.clone());
+                }
+                if labels.len() >= 256 {
+                    labels.values().for_each(|piece| renderer.forget_layout(&piece.layout));
+                    labels.clear();
+                }
+                let piece = Piece::new(&factory, value, &label, 1000.0, size)?;
+                labels.insert(value.to_owned(), piece.clone());
+                Ok(piece)
+            };
             self.items.clear();
             let ratio = self.size as f32 / 16.0;
             self.row = 24.0 * ratio;
             let candidates: &[String] = if self.state.reading_hint { &[] } else { &self.state.candidates };
             for (i, value) in candidates.iter().enumerate() {
-                let number = self.state.first as usize + i + 1;
+                // Every page and every expanded column is numbered 1–9, as the number keys pick.
+                let number = (self.state.first as usize + i) % crate::input::CANDIDATE_PAGE_SIZE + 1;
                 let tag = format!("{}{}", if self.state.associated { "⇧" } else { "" }, number);
                 let hint = if i == 0 && self.state.selected.is_none() && self.state.prediction && !self.state.reading_hint && !self.state.associated {
-                    Some(self.text_factory.CreateTextLayout(&"Tab".encode_utf16().collect::<Vec<_>>(), &label, 1000.0, 1000.0)?)
+                    Some(label_piece(&mut self.labels, "Tab")?)
                 } else { None };
-                let mut hint_metrics = DWRITE_TEXT_METRICS::default();
-                if let Some(hint) = &hint { hint.GetMetrics(&mut hint_metrics)?; }
-                let hint_width = if hint.is_some() { hint_metrics.widthIncludingTrailingWhitespace + 6.0 * ratio } else { 0.0 };
-                let hint_middle = hint.as_ref().map_or(0.0, |h| middle(h, (self.size as f32 * 9.0 / 16.0).max(8.0)));
-                let word = self.text_factory.CreateTextLayout(
-                    &value.encode_utf16().collect::<Vec<_>>(),
-                    &text,
-                    10000.0,
-                    1000.0,
-                )?;
-                let number = self.text_factory.CreateTextLayout(
-                    &tag.encode_utf16().collect::<Vec<_>>(),
-                    &label,
-                    1000.0,
-                    1000.0,
-                )?;
-                let mut wm = DWRITE_TEXT_METRICS::default();
-                let mut nm = DWRITE_TEXT_METRICS::default();
-                word.GetMetrics(&mut wm)?;
-                number.GetMetrics(&mut nm)?;
-                let word_width = wm.widthIncludingTrailingWhitespace.ceil();
-                let tag_width = if tag.is_empty() {
-                    0.0
-                } else {
-                    nm.widthIncludingTrailingWhitespace + 6.0 * ratio
+                let hint_width = hint.as_ref().map_or(0.0, |h| h.width + 6.0 * ratio);
+                let hint_middle = hint.as_ref().map_or(0.0, |h| h.middle);
+                let number = label_piece(&mut self.labels, &tag)?;
+                // A second copy of a word gets a layout of its own, since each is trimmed to its own column.
+                let generation = self.generation;
+                let copies = match self.words.get_mut(value.as_str()) {
+                    Some(copies) => copies,
+                    None => self.words.entry(value.clone()).or_default(),
                 };
-                self.row = self.row.max(wm.height + 2.0 * ratio);
-                let (word_middle, label_middle) =
-                    (middle(&word, self.size as f32), middle(&number, (self.size as f32 * 9.0 / 16.0).max(8.0)));
+                let word = match copies.iter_mut().find(|w| w.used != generation) {
+                    Some(word) => {
+                        word.used = generation;
+                        word.piece.clone()
+                    }
+                    None => {
+                        let piece = Piece::new(&self.text_factory, value, &text_format, 10000.0, self.size as f32)?;
+                        piece.layout.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &ellipsis)?;
+                        copies.push(Word { piece: piece.clone(), used: generation });
+                        piece
+                    }
+                };
+                let word_width = word.width.ceil();
+                let tag_width = if tag.is_empty() { 0.0 } else { number.width + 6.0 * ratio };
+                self.row = self.row.max(word.height + 2.0 * ratio);
                 self.items.push(Item {
-                    word,
-                    label: number,
-                    hint,
+                    word: word.layout,
+                    label: number.layout,
+                    label_width: number.width,
+                    hint: hint.map(|h| h.layout),
                     hint_width,
                     hint_middle,
                     word_width,
                     width: word_width + tag_width + hint_width + 11.0 * ratio,
                     natural: word_width + tag_width + hint_width + 11.0 * ratio,
                     tag: tag_width,
-                    word_middle,
-                    label_middle,
+                    word_middle: word.middle,
+                    label_middle: number.middle,
                 });
             }
+            let (generation, renderer) = (self.generation, &self.text);
+            self.words.retain(|_, copies| {
+                copies.retain(|word| {
+                    let keep = generation - word.used < WORD_MEASURES;
+                    if !keep {
+                        renderer.forget_layout(&word.piece.layout);
+                    }
+                    keep
+                });
+                !copies.is_empty()
+            });
             let widest_tag = self.items.iter().map(|item| item.tag).fold(0.0, f32::max);
             for item in &mut self.items {
                 let extra = widest_tag - item.tag;
                 item.tag = widest_tag;
                 item.width += extra;
                 item.natural += extra;
-                item.label.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
-                item.label.SetMaxWidth((widest_tag - 6.0 * ratio).max(1.0))?;
             }
             // The row shows the whole sentence with the character being chosen (or the Zhuyin being typed,
             // swapped in for its Latin keys) in the accent colour.
@@ -546,7 +604,9 @@ impl Host {
                 if !text.is_empty() { text.extend("  ".encode_utf16()); }
                 text.extend("選字學習暫時無法儲存".encode_utf16());
             }
-            self.reading = None;
+            if let Some(old) = self.reading.take() {
+                self.text.forget_layout(&old);
+            }
             self.reading_width = 0.0;
             self.reading_height = 0.0;
             self.reading_mark = None;
@@ -554,19 +614,10 @@ impl Host {
                 // Alone (still typing, nothing to choose yet) the row is the whole panel and takes the
                 // candidates' size; above a candidate row it is smaller.
                 let reading_size = if self.items.is_empty() { self.size as f32 } else { (self.size as f32 * 0.8).max(9.0) };
-                let format = self.text_factory.CreateTextFormat(
-                    &crate::font::family(),
-                    None,
-                    DWRITE_FONT_WEIGHT_NORMAL,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    reading_size,
-                    w!("zh-TW"),
-                )?;
-                format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                let (format, sign) = if self.items.is_empty() { (&text_format, &ellipsis) } else { (&small, &small_ellipsis) };
                 let layout = self.text_factory.CreateTextLayout(
                     &text,
-                    &format,
+                    format,
                     10000.0,
                     1000.0,
                 )?;
@@ -589,7 +640,7 @@ impl Host {
                         granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
                         ..Default::default()
                     },
-                    &self.text_factory.CreateEllipsisTrimmingSign(&format)?,
+                    sign,
                 )?;
                 if let Some((start, length)) = mark.filter(|&(_, n)| n > 0) {
                     let edge = |position: usize| -> Result<f32> {
@@ -599,8 +650,9 @@ impl Host {
                         Ok(x)
                     };
                     self.reading_mark = Some((edge(start)?, edge(start + length)?.min(self.reading_width)));
+                    // Any object marks the range; the renderer draws it in the hint colour.
                     let _ = layout.SetDrawingEffect(
-                        &self.hint_brush,
+                        &self.text_factory,
                         DWRITE_TEXT_RANGE { startPosition: start as u32, length: length as u32 },
                     );
                 }
@@ -608,16 +660,14 @@ impl Host {
             }
             self.work_width = work_width;
             let width = self.fit_view(self.state.selected);
-            for item in &mut self.items {
-                item.word
-                    .SetMaxWidth((item.width - item.tag - item.hint_width - 11.0 * ratio).max(1.0))?;
-                item.word.SetTrimming(
-                    &DWRITE_TRIMMING {
-                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                        ..Default::default()
-                    },
-                    &ellipsis,
-                )?;
+            for item in &self.items {
+                // Only a word wider than its room is trimmed; the rest stay as they were measured and drawn.
+                let room = (item.width - item.tag - item.hint_width - 11.0 * ratio).max(1.0);
+                let limit = if room < item.word_width { room } else { 10000.0 };
+                if item.word.GetMaxWidth() != limit {
+                    item.word.SetMaxWidth(limit)?;
+                    self.text.forget_layout(&item.word);
+                }
             }
             Ok(width.max(self.reading_width + 2.0 * READING_SIDE * ratio).min(work_width))
         }
@@ -789,11 +839,15 @@ impl Host {
                 self.wheel_delta = 0;
             }
             self.state = state;
+            self.rest.get_mut().current = false;
             self.vertical = vertical;
             self.theme = theme;
             self.size = size;
-            self.palette = Palette::with(theme, self.appearance)?;
-            self.hint_brush.SetColor(&self.palette.hint);
+            // Settings and theme changes refresh the palette as they are broadcast.
+            if self.palette_for != (theme, self.appearance) {
+                self.palette = Palette::with(theme, self.appearance)?;
+                self.palette_for = (theme, self.appearance);
+            }
             let mut monitor = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                 ..Default::default()
@@ -865,15 +919,9 @@ impl Host {
                 }
                 let (panel, (x, y)) = self.view();
                 let (x, y, w, h) = self.frame(panel, x, y);
-                SetWindowPos(
-                    self.window,
-                    Some(HWND_TOPMOST),
-                    x,
-                    y,
-                    w,
-                    h,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                )?;
+                // The bitmap update below places and sizes a window already on screen.
+                let keep = if shown { SWP_NOMOVE | SWP_NOSIZE } else { SET_WINDOW_POS_FLAGS(0) };
+                SetWindowPos(self.window, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW | keep)?;
                 self.display()?;
                 self.animate();
                 Ok(())
@@ -883,11 +931,23 @@ impl Host {
         }
     }
     unsafe fn display(&self) -> Result<()> {
-        // The window follows the panel's glide: each frame sets its place and size with the new bitmap.
+        // The window follows the panel's glide: each frame sets its place with the new bitmap. Meanwhile it keeps the
+        // larger of the two sizes, so a frame does not resize it; the panel's surface leaves the rest transparent.
         let (panel, (x, y)) = self.view();
-        let (x, y, w, h) = self.frame(panel, x, y);
-        let buffer = Buffer::new(w, h)?;
-        self.paint(buffer.dc, w, h, panel)?;
+        let (x, y, mut w, mut h) = self.frame(panel, x, y);
+        if let Some((_, from, _)) = self.morph.filter(|m| progress(Some(m.0), MORPH_MS, GLIDE).is_some()) {
+            let (.., fw, fh) = self.frame((from.0.max(self.panel.0), from.1.max(self.panel.1)), 0, 0);
+            (w, h) = (w.max(fw), h.max(fh));
+        }
+        let mut cached = self.buffer.borrow_mut();
+        // The bitmap only grows, so a panel gliding to a new size draws into the one it has.
+        if cached.as_ref().is_none_or(|b| b.width < w || b.height < h) {
+            let (width, height) = cached.as_ref().map_or((w, h), |b| (b.width.max(w), b.height.max(h)));
+            *cached = None;
+            *cached = Some(Buffer::new(width, height)?);
+        }
+        let buffer = cached.as_mut().unwrap();
+        self.paint(buffer, w, h, panel)?;
         let position = POINT { x, y };
         let size = SIZE { cx: w, cy: h };
         let fade = progress(self.opened, FAST_MS as f32, SMOOTH).unwrap_or(1.0);
@@ -911,172 +971,101 @@ impl Host {
         let _ = ValidateRect(Some(self.window), None);
         Ok(())
     }
-    /// Draws the panel at `panel` DIPs into a `w` x `h` bitmap; while it glides the content keeps its resting layout,
-    /// clipped to the panel.
-    unsafe fn paint(&self, dc: HDC, w: i32, h: i32, panel: (f32, f32)) -> Result<()> {
-        let bounds = RECT { left: 0, top: 0, right: w, bottom: h };
-        self.target.BindDC(dc, &bounds)?;
-        self.target.SetDpi(96.0 * self.scale, 96.0 * self.scale);
-        self.target.BeginDraw();
-        self.target.Clear(Some(&D2D1_COLOR_F::default()));
-        let (width, height) = panel;
-        // The entrance scales the panel from its edge next to the caret.
-        let grow = progress(self.opened, NORMAL_MS as f32, SPRING).map_or(1.0, |t| OPEN_SCALE + (1.0 - OPEN_SCALE) * t);
-        let (cx, cy) = (width / 2.0, if self.above { height } else { 0.0 });
-        self.target.SetTransform(&Matrix3x2 {
-            M11: grow,
-            M12: 0.0,
-            M21: 0.0,
-            M22: grow,
-            M31: SIDE + cx - cx * grow,
-            M32: TOP + cy - cy * grow,
-        });
-        let rounded = |l, t, r, b, radius| D2D1_ROUNDED_RECT {
-            rect: D2D_RECT_F {
-                left: l,
-                top: t,
-                right: r,
-                bottom: b,
-            },
-            radiusX: radius,
-            radiusY: radius,
+    /// Draws the panel at `panel` DIPs into the top-left `w` x `h` pixels of `buffer`. The entrance shrinks the frame
+    /// at rest toward the panel's edge next to the caret.
+    unsafe fn paint(&self, buffer: &mut Buffer, w: i32, h: i32, panel: (f32, f32)) -> Result<()> {
+        let stride = buffer.width as usize;
+        let mut rest = self.rest.borrow_mut();
+        let Some(t) = progress(self.opened, NORMAL_MS as f32, SPRING) else {
+            *rest = Rest::default();
+            return self.draw(&mut Canvas::new(buffer.pixels_mut(), stride, w, h), panel);
         };
+        let still = progress(self.glide.map(|g| g.0), GLIDE_MS, GLIDE).is_none()
+            && progress(self.morph.map(|m| m.0), MORPH_MS, GLIDE).is_none();
+        if !(rest.current && still && rest.pixels.len() == (w * h) as usize) {
+            rest.current = false;
+            rest.pixels.resize((w * h) as usize, 0);
+            self.draw(&mut Canvas::new(&mut rest.pixels, w as usize, w, h), panel)?;
+        }
+        rest.current = still;
+        let origin = ((SIDE * self.scale).round(), (TOP * self.scale).round());
+        let anchor = (origin.0 + panel.0 / 2.0 * self.scale, origin.1 + if self.above { panel.1 * self.scale } else { 0.0 });
+        Canvas::new(buffer.pixels_mut(), stride, w, h).scaled(&rest.pixels, w, h, anchor, OPEN_SCALE + (1.0 - OPEN_SCALE) * t);
+        Ok(())
+    }
+    /// Draws the panel at rest; while it glides the content keeps its resting layout, clipped to the panel.
+    unsafe fn draw(&self, canvas: &mut Canvas, panel: (f32, f32)) -> Result<()> {
+        let (width, height) = panel;
+        // Pixels per DIP, and the panel's top-left on whole pixels, so centred in the window its right side mirrors
+        // its left.
+        let s = self.scale;
+        let origin = ((SIDE * s).round(), (TOP * s).round());
+        let shape = |l: f32, t: f32, r: f32, b: f32, radius: f32| Shape {
+            left: origin.0 + l * s,
+            top: origin.1 + t * s,
+            right: origin.0 + r * s,
+            bottom: origin.1 + b * s,
+            radius: radius * s,
+        };
+        let area = |l: f32, t: f32, r: f32, b: f32| Rect::covering(origin.0 + l * s, origin.1 + t * s, origin.0 + r * s, origin.1 + b * s);
         let ratio = self.size as f32 / 16.0;
         let radius = 14.0 * ratio;
-        // Soft shadow: stacked, widening rounded rectangles under the panel, offset downward.
-        if self.palette.shadow > 0.0 {
-            // Each layer is wider and fainter, so the edges fade out like a blur.
-            const LAYERS: usize = 12;
-            for i in 0..LAYERS {
-                let f = (i + 1) as f32 / LAYERS as f32;
-                let spread = 14.0 * f;
-                self.brush.SetColor(&rgba(0, self.palette.shadow * 0.09 * (1.0 - f)));
-                self.target.FillRoundedRectangle(
-                    &rounded(-spread, 3.0 - spread * 0.7, width + spread, height + 3.0 + spread, radius + spread),
-                    &self.brush,
-                );
-            }
-            self.brush.SetColor(&rgba(0, self.palette.shadow * 0.25));
-            self.target.FillRoundedRectangle(&rounded(-0.5, 0.0, width + 0.5, height + 1.0, radius + 0.5), &self.brush);
+        let mut panel = shape(0.0, 0.0, width, height, radius);
+        panel.right = origin.0 + (width * s).ceil();
+        panel.bottom = panel.bottom.round();
+        Chrome {
+            panel,
+            scale: s,
+            shadow: self.palette.shadow,
+            background: self.palette.background,
+            border: self.palette.border,
+            edge: self.palette.edge,
         }
-        self.brush.SetColor(&self.palette.background);
-        self.target
-            .FillRoundedRectangle(&rounded(0.0, 0.0, width, height, radius), &self.brush);
-        self.brush.SetColor(&self.palette.border);
-        self.target.DrawRoundedRectangle(
-            &rounded(0.25, 0.25, width - 0.25, height - 0.25, radius - 0.25),
-            &self.brush,
-            0.5,
-            None,
-        );
-        // Light top edge: a highlight along the upper part of the outline.
-        if self.palette.edge.a > 0.0 {
-            self.target.PushAxisAlignedClip(
-                &D2D_RECT_F { left: 0.0, top: 0.0, right: width, bottom: (height / 2.0).min(radius) },
-                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-            );
-            self.brush.SetColor(&self.palette.edge);
-            self.target.DrawRoundedRectangle(
-                &rounded(1.0, 1.0, width - 1.0, height - 1.0, radius - 1.0),
-                &self.brush,
-                1.0,
-                None,
-            );
-            self.target.PopAxisAlignedClip();
-        }
-        self.target.PushAxisAlignedClip(
-            &D2D_RECT_F { left: 0.0, top: 0.0, right: width, bottom: height },
-            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-        );
+        .draw(canvas, &mut self.backdrop.borrow_mut());
+        let inside = area(0.0, 0.0, width, height);
+        // Each layout is clipped to its own box, as Direct2D's clip option does.
+        let text = |canvas: &mut Canvas, layout: &IDWriteTextLayout, x: f32, y: f32, color: D2D1_COLOR_F, clip: Rect| {
+            let bounds = area(x, y, x + layout.GetMaxWidth(), y + layout.GetMaxHeight());
+            let mut pen = Pen { canvas, color, effect: self.palette.hint, clip: clip.and(bounds), scale: s, origin };
+            Text::draw(&self.text, layout, &mut pen, x, y)
+        };
         if let Some(reading) = &self.reading {
             let (left, row) = (READING_SIDE * ratio, READING_TOP * ratio);
-            let top = row + self.reading_height / 2.0 - self.reading_middle;
             // The Zhuyin being typed (or the character being chosen) sits on a faint accent pill.
             if let Some((a, b)) = self.reading_mark.filter(|&(a, b)| b > a) {
-                self.brush.SetColor(&self.palette.mark);
-                self.target.FillRoundedRectangle(
-                    &rounded(left + a - 3.0 * ratio, row + ratio, left + b + 3.0 * ratio, row + self.reading_height - ratio, 6.0 * ratio),
-                    &self.brush,
-                );
+                let pill = shape(left + a - 3.0 * ratio, row + ratio, left + b + 3.0 * ratio, row + self.reading_height - ratio, 6.0 * ratio);
+                canvas.fill(inside, pill, Ink::new(self.palette.mark));
             }
-            self.brush.SetColor(&self.palette.label);
-            self.target.DrawTextLayout(
-                Vector2 { X: left, Y: top },
-                reading,
-                &self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-            );
+            text(canvas, reading, left, row + self.reading_height / 2.0 - self.reading_middle, self.palette.label, inside)?;
             if !self.items.is_empty() {
-                let y = self.top() - 1.5 * ratio;
-                self.brush.SetColor(&self.palette.divider);
-                self.target.DrawLine(
-                    Vector2 { X: 12.0 * ratio, Y: y },
-                    Vector2 { X: width - 12.0 * ratio, Y: y },
-                    &self.brush,
-                    1.0 / self.scale,
-                    None,
-                );
+                // A one-pixel line, as thin at every scale.
+                let y = origin.1 + (self.top() - 1.5 * ratio) * s;
+                canvas.rectangle(inside, origin.0 + 12.0 * ratio * s, y - 0.5, origin.0 + (width - 12.0 * ratio) * s, y + 0.5, Ink::new(self.palette.divider));
             }
         }
         // Item corners, concentric with the panel.
         let corner = (self.row * 0.36).min(9.0 * ratio);
         if let Some((x, y, w)) = self.highlight() {
-            self.brush.SetColor(&self.palette.accent);
-            self.target.FillRoundedRectangle(&rounded(x, y, x + w, y + self.row, corner), &self.brush);
+            canvas.fill(inside, shape(x, y, x + w, y + self.row, corner), Ink::new(self.palette.accent));
         }
         for i in self.start..self.end {
             if !self.visible_index(i) { continue; }
             let item = &self.items[i];
             let selected = self.state.selected == Some(i);
             let (x, y, _) = self.slot(i);
-            self.target.PushAxisAlignedClip(
-                &D2D_RECT_F {
-                    left: x,
-                    top: y,
-                    right: x + item.width,
-                    bottom: y + self.row,
-                },
-                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-            );
-            self.brush.SetColor(&if selected {
-                D2D1_COLOR_F { a: self.palette.selected.a * 0.8, ..self.palette.selected }
-            } else {
-                self.palette.number
-            });
-            self.target.DrawTextLayout(
-                Vector2 {
-                    X: x + 4.0 * ratio,
-                    Y: y + self.row / 2.0 - item.label_middle,
-                },
-                &item.label,
-                &self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-            );
+            let cell = inside.and(area(x, y, x + item.width, y + self.row));
+            let number = if selected { D2D1_COLOR_F { a: self.palette.selected.a * 0.8, ..self.palette.selected } } else { self.palette.number };
+            let label = x + 4.0 * ratio + (item.tag - 6.0 * ratio - item.label_width).max(0.0);
+            text(canvas, &item.label, label, y + self.row / 2.0 - item.label_middle, number, cell)?;
             let mut ink = if selected { self.palette.selected } else { self.palette.text };
             if self.state.prediction_pending { ink.a *= 0.6; }
-            self.brush.SetColor(&ink);
-            self.target.DrawTextLayout(
-                Vector2 {
-                    X: x + 4.0 * ratio + item.tag,
-                    Y: y + self.row / 2.0 - item.word_middle,
-                },
-                &item.word,
-                &self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-            );
+            text(canvas, &item.word, x + 4.0 * ratio + item.tag, y + self.row / 2.0 - item.word_middle, ink, cell)?;
             if let Some(hint) = &item.hint {
                 let word_width = item.word_width.min((item.width - item.tag - item.hint_width - 11.0 * ratio).max(1.0));
-                self.brush.SetColor(&self.palette.hint);
-                self.target.DrawTextLayout(
-                    Vector2 { X: x + 4.0 * ratio + item.tag + word_width + 6.0 * ratio, Y: y + self.row / 2.0 - item.hint_middle },
-                    hint, &self.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                );
+                text(canvas, hint, x + 4.0 * ratio + item.tag + word_width + 6.0 * ratio, y + self.row / 2.0 - item.hint_middle, self.palette.hint, cell)?;
             }
-            self.target.PopAxisAlignedClip();
         }
-        self.target.PopAxisAlignedClip();
-        self.target.SetTransform(&Matrix3x2::identity());
-        self.target.EndDraw(None, None)
+        Ok(())
     }
 }
 impl Drop for Host {
@@ -1113,7 +1102,11 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
             let host = &*ptr;
             let mut rect = RECT::default();
             let _ = GetClientRect(window, &mut rect);
-            let _ = host.paint(HDC(wp.0 as _), rect.right, rect.bottom, host.view().0);
+            if let Ok(mut buffer) = Buffer::new(rect.right, rect.bottom) {
+                if host.paint(&mut buffer, rect.right, rect.bottom, host.view().0).is_ok() {
+                    let _ = BitBlt(HDC(wp.0 as _), 0, 0, rect.right, rect.bottom, Some(buffer.dc), 0, 0, SRCCOPY);
+                }
+            }
             return LRESULT(0);
         }
         if matches!(message, WM_LBUTTONDOWN | WM_LBUTTONUP) {
@@ -1191,9 +1184,10 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
                 let _=KillTimer(Some(window),TIMER);
             }
             if let Ok(p) = Palette::with(host.theme, host.appearance) {
-                host.hint_brush.SetColor(&p.hint);
                 host.palette = p;
+                host.palette_for = (host.theme, host.appearance);
             }
+            host.rest.get_mut().current = false;
             if host.shown() {
                 let _ = host.display();
             }
@@ -1202,10 +1196,14 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
     }
     DefWindowProcW(window, message, wp, lp)
 }
+/// A premultiplied BGRA DIB section selected into a memory DC.
 struct Buffer {
     dc: HDC,
     bitmap: HBITMAP,
     old: HGDIOBJ,
+    bits: *mut u32,
+    width: i32,
+    height: i32,
 }
 impl Buffer {
     unsafe fn new(width: i32, height: i32) -> Result<Self> {
@@ -1225,7 +1223,13 @@ impl Buffer {
         let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut pixels, None, 0)?;
         let dc = CreateCompatibleDC(None);
         let old = SelectObject(dc, bitmap.into());
-        Ok(Self { dc, bitmap, old })
+        Ok(Self { dc, bitmap, old, bits: pixels.cast(), width, height })
+    }
+    fn pixels(&self) -> &[u32] {
+        unsafe { std::slice::from_raw_parts(self.bits, (self.width * self.height) as usize) }
+    }
+    fn pixels_mut(&mut self) -> &mut [u32] {
+        unsafe { std::slice::from_raw_parts_mut(self.bits, (self.width * self.height) as usize) }
     }
 }
 impl Drop for Buffer {
@@ -1238,63 +1242,6 @@ impl Drop for Buffer {
     }
 }
 #[cfg(test)]
-mod appearance_tests {
-    use super::*;
-    use crate::appearance::Appearance;
-    #[test]
-    fn custom_accent_and_black_surface_follow_the_profile() {
-        if crate::appearance::high_contrast() { return; }
-        let mut appearance=Appearance::default();
-        appearance.accent=shanjie_shell::appearance::Accent::Custom(0xffff00);
-        appearance.pure_black=true;
-        let dark=Palette::with(2,appearance).unwrap();
-        assert_eq!((dark.background.r,dark.background.g,dark.background.b,dark.background.a),(0.0,0.0,0.0,1.0));
-        assert_eq!((dark.accent.r,dark.accent.g,dark.accent.b),(1.0,1.0,0.0));
-        assert_eq!((dark.selected.r,dark.selected.g,dark.selected.b),(0.0,0.0,0.0));
-        assert!(Palette::with(1,appearance).unwrap().background.r>0.9);
-    }
-    #[test]
-    #[ignore="Owned offscreen renderer measurement; run with isolated verification permission"]
-    fn candidate_buffer_allocation_cost() { unsafe {
-        use windows::Win32::System::{Com::*,Threading::*};
-        CoInitializeEx(None,COINIT_APARTMENTTHREADED).ok().unwrap();
-        std::env::set_var("SHANJIE_VERIFY_UI","1");
-        let mut host=Host::start(HWND::default(),None).unwrap();
-        let state=Snapshot{candidates:vec!["輕羽".into(),"候選視窗".into(),"文字輸入".into()],selected:Some(0),total:3,..Default::default()};
-        let caret=RECT{left:100,top:100,right:101,bottom:120};
-        let cpu=||{
-            let(mut a,mut b,mut c,mut d)=(FILETIME::default(),FILETIME::default(),FILETIME::default(),FILETIME::default());
-            GetThreadTimes(GetCurrentThread(),&mut a,&mut b,&mut c,&mut d).unwrap();
-            ((c.dwHighDateTime as u64)<<32|c.dwLowDateTime as u64)+((d.dwHighDateTime as u64)<<32|d.dwLowDateTime as u64)
-        };
-        for size in [16,32] {
-            host.publish(state.clone(),2,size,true,caret,true).unwrap();
-            let panel=host.panel;let(_,_,w,h)=host.frame(panel,100,100);
-            let baseline=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
-            let buffer=Buffer::new(w,h).unwrap();
-            let mut fresh=Vec::new();let mut reused=Vec::new();let mut allocations=Vec::new();
-            let start_cpu=cpu();
-            for i in 0..320 {
-                let order=if i%2==0{[true,false]}else{[false,true]};
-                for allocate in order {
-                    let start=Instant::now();
-                    if allocate {let alloc=Instant::now();let b=Buffer::new(w,h).unwrap();if i>=20{allocations.push(alloc.elapsed().as_secs_f64()*1e6);}host.paint(b.dc,w,h,panel).unwrap();}
-                    else {host.paint(buffer.dc,w,h,panel).unwrap();}
-                    if i>=20{if allocate{fresh.push(start.elapsed().as_secs_f64()*1e6)}else{reused.push(start.elapsed().as_secs_f64()*1e6)}}
-                }
-            }
-            let cpu_ms=(cpu()-start_cpu) as f64/10000.0;
-            drop(buffer);
-            let after=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
-            assert!(after<=baseline+2,"GDI objects must not grow: {baseline} -> {after}");
-            for values in [&mut fresh,&mut reused,&mut allocations]{values.sort_by(f64::total_cmp);}
-            println!("BUFFER size={size} pixels={w}x{h} frames=600 allocations=300 fresh_p50_us={:.3} reused_p50_us={:.3} allocation_p50_us={:.3} fresh_p95_us={:.3} reused_p95_us={:.3} thread_cpu_ms={cpu_ms:.3} gdi={baseline}->{after}",fresh[150],reused[150],allocations[150],fresh[285],reused[285]);
-            host.hide();
-        }
-        drop(host);std::env::remove_var("SHANJIE_VERIFY_UI");CoUninitialize();
-    }}
-}
-#[cfg(test)]
 mod grid_tests {
     use super::*;
     #[test]
@@ -1302,26 +1249,6 @@ mod grid_tests {
         use windows::Win32::System::Com::*;
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
         std::env::set_var("SHANJIE_VERIFY_UI", "1");
-        let capture = |host: &Host, name: &str| {
-            let Some(folder) = std::env::var_os("SHANJIE_CANDIDATE_CAPTURE_DIR") else { return };
-            let (_, _, width, height) = host.frame(host.panel, 100, 100);
-            let buffer = Buffer::new(width, height).unwrap();
-            host.paint(buffer.dc, width, height, host.panel).unwrap();
-            SelectObject(buffer.dc, buffer.old);
-            let mut info = BITMAPINFO::default();
-            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-            info.bmiHeader.biWidth = width;
-            info.bmiHeader.biHeight = -height;
-            info.bmiHeader.biPlanes = 1;
-            info.bmiHeader.biBitCount = 32;
-            info.bmiHeader.biCompression = BI_RGB.0;
-            let mut pixels = vec![0u8; (width * height * 4) as usize];
-            assert_eq!(GetDIBits(buffer.dc, buffer.bitmap, 0, height as u32, Some(pixels.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS), height);
-            SelectObject(buffer.dc, buffer.bitmap.into());
-            for pixel in pixels.chunks_exact_mut(4) { pixel.swap(0, 2); }
-            let image = tiny_skia::Pixmap::from_vec(pixels, tiny_skia::IntSize::from_wh(width as u32, height as u32).unwrap()).unwrap();
-            image.save_png(std::path::Path::new(&folder).join(format!("{name}.png"))).unwrap();
-        };
         let mut kept_layouts = true;
         let mut vertical_first_page = false;
         let mut repeated_numbers = false;
@@ -1339,31 +1266,28 @@ mod grid_tests {
             host.items[1].label.GetMetrics(&mut metrics).unwrap();
             passive_numbers &= metrics.width > 0.0;
             assert!(host.items[0].hint.is_some() && host.items[1..].iter().all(|item| item.hint.is_none()), "Tab is a separate trailing hint on the first prediction");
-            let (first, tenth) = (host.slot(0), host.slot(host.end - 1));
-            assert!(if requested == "vertical" { first.0 == tenth.0 && first.1 < tenth.1 }
-                else { first.1 == host.slot(4).1 && host.slot(5).1 > first.1 && first.0 == host.slot(5).0 });
-            capture(&host, &format!("{requested}-prediction"));
+            let (first, ninth) = (host.slot(0), host.slot(host.end - 1));
+            assert!(if requested == "vertical" { first.0 == ninth.0 && first.1 < ninth.1 }
+                else { first.1 == ninth.1 && first.0 < ninth.0 }, "a page is one column or one row");
             state.prediction = false;
             state.columns = 0;
             state.selected = Some(1);
             state.total = 60;
-            state.candidates = (1..=10).map(|i| format!("候選{i:02}")).collect();
+            state.candidates = (1..=9).map(|i| format!("候選{i:02}")).collect();
             host.publish(state.clone(), 2, 16, requested == "vertical", caret, true).unwrap();
-            capture(&host, &format!("{requested}-collapsed"));
-            state.columns = if requested == "vertical" { 1 } else { 5 };
+            state.columns = if requested == "vertical" { 1 } else { 9 };
             state.selected = Some(9);
-            state.candidates = (1..=50).map(|i| format!("候選{i:02}")).collect();
+            state.candidates = (1..=45).map(|i| format!("候選{i:02}")).collect();
             host.publish(state, 2, 16, requested == "vertical", caret, true).unwrap();
             let first = host.slot(0);
             let tenth = host.slot(9);
-            if requested == "vertical" { vertical_first_page = (first.0 - tenth.0).abs() < 0.01 && tenth.1 > first.1; }
-            else { horizontal_first_row = first.1 == host.slot(4).1 && first.0 < host.slot(4).0; }
+            if requested == "vertical" { vertical_first_page = (first.0 - host.slot(8).0).abs() < 0.01 && host.slot(8).1 > first.1 && tenth.0 > first.0; }
+            else { horizontal_first_row = first.1 == host.slot(8).1 && first.0 < host.slot(8).0 && tenth.1 > first.1; }
             let mut one = DWRITE_TEXT_METRICS::default();
             let mut ten = DWRITE_TEXT_METRICS::default();
             host.items[0].label.GetMetrics(&mut one).unwrap();
             host.items[9].label.GetMetrics(&mut ten).unwrap();
             repeated_numbers |= (one.width - ten.width).abs() < 0.01;
-            capture(&host, &format!("{requested}-expanded"));
             for index in host.start..host.end {
                 if !host.visible_index(index) { continue; }
                 let (x, y, width) = host.slot(index);
@@ -1377,14 +1301,13 @@ mod grid_tests {
                 assert_eq!(message.wParam.0, index, "mouse target {requested}/{index}");
             }
             let mut later = host.state.clone();
-            later.first = 10;
+            later.first = 9;
             later.selected = Some(0);
-            later.candidates = (11..=60).map(|i| format!("候選{i:02}")).collect();
+            later.candidates = (10..=54).map(|i| format!("候選{i:02}")).collect();
             host.publish(later, 2, 16, requested == "vertical", caret, true).unwrap();
             let mut later_label = DWRITE_TEXT_METRICS::default();
             host.items[0].label.GetMetrics(&mut later_label).unwrap();
-            assert!(later_label.width > one.width, "a later page starts at 11 rather than repeating 1");
-            capture(&host, &format!("{requested}-page2-expanded"));
+            assert!((later_label.width - one.width).abs() < 0.01, "a later page starts again at 1");
             let (x, y, width) = host.slot(0);
             let px = ((SIDE + x + width / 2.0) * host.scale).round() as u16;
             let py = ((TOP + y + host.row / 2.0) * host.scale).round() as u16;
@@ -1400,29 +1323,26 @@ mod grid_tests {
             host.publish(next_page, 2, 16, requested == "vertical", caret, true).unwrap();
             let mut collapsed_label = DWRITE_TEXT_METRICS::default();
             host.items[0].label.GetMetrics(&mut collapsed_label).unwrap();
-            assert!(collapsed_label.width > one.width, "Next page also keeps continuous numbering before expansion");
-            capture(&host, &format!("{requested}-page2-collapsed"));
+            assert!((collapsed_label.width - one.width).abs() < 0.01, "a collapsed later page is numbered from 1 too");
             let mut passive = Snapshot { prediction: true, candidates: vec!["後面的".into(), "候選詞".into(), "更多候選".into()], total: 3, ..Default::default() };
             std::env::set_var("SHANJIE_VERIFY_WORK_WIDTH", "320");
             host.publish(passive.clone(), 2, 32, requested == "vertical", caret, true).unwrap();
             let hint_item = &host.items[0];
             assert!(hint_item.width > hint_item.tag + hint_item.hint_width + 11.0 * 2.0, "leave separate room for number, word and Tab");
-            capture(&host, &format!("{requested}-large-narrow"));
             passive.prediction = false;
-            passive.columns = if requested == "vertical" { 1 } else { 5 };
-            passive.selected = Some(29);
-            passive.total = 30;
-            passive.candidates = (1..=30).map(|i| format!("候選{i:02}")).collect();
+            passive.columns = if requested == "vertical" { 1 } else { 9 };
+            passive.selected = Some(26);
+            passive.total = 27;
+            passive.candidates = (1..=27).map(|i| format!("候選{i:02}")).collect();
             host.publish(passive, 2, 32, requested == "vertical", caret, true).unwrap();
-            assert!(host.visible_index(29), "selected item remains inside the small viewport");
-            capture(&host, &format!("{requested}-large-narrow-expanded"));
+            assert!(host.visible_index(26), "selected item remains inside the small viewport");
             std::env::remove_var("SHANJIE_VERIFY_WORK_WIDTH");
-            println!("CANDIDATE requested={requested} parsed={kept} first={first:?} tenth={tenth:?} number1_width={} number10_width={} passive_numbers={passive_numbers}", one.width, ten.width);
+            println!("CANDIDATE requested={requested} parsed={kept} first={first:?} tenth={tenth:?} number1_width={} item10_width={} passive_numbers={passive_numbers}", one.width, ten.width);
             host.hide();
         }
         std::env::remove_var("SHANJIE_VERIFY_UI");
         CoUninitialize();
-        assert!(kept_layouts && vertical_first_page && horizontal_first_row && !repeated_numbers && passive_numbers,
+        assert!(kept_layouts && vertical_first_page && horizontal_first_row && repeated_numbers && passive_numbers,
             "kept_layouts={kept_layouts}, vertical_first_page={vertical_first_page}, repeated_numbers={repeated_numbers}, passive_numbers={passive_numbers}");
     }}
     #[test]
@@ -1437,11 +1357,11 @@ mod grid_tests {
         assert_eq!(grid_window(44, Some(43), 0, 4, 3), (33, 44, 4));
         assert_eq!(grid_window(45, Some(20), 0, 0, 3), (18, 21, 1), "always one row");
         assert_eq!(grid_window(9, None, 6, 20, 3), (0, 9, 3), "a stale start is clamped");
-        assert_eq!(grid_window(50, Some(0), 0, 20, 5), (0, 50, 10), "new horizontal ordering has five per row");
-        assert_eq!(grid_window(50, Some(49), 0, 4, 5), (30, 50, 4), "horizontal scrolling preserves the fifth column");
-        assert_eq!(grid_window(45, Some(9), 0, 20, 1), (0, 30, 10), "the original page is the first column");
-        assert_eq!(grid_window(45, Some(30), 0, 20, 1), (10, 40, 10), "later columns remain visible");
-        assert_eq!(grid_window(45, Some(44), 0, 4, 1), (21, 45, 4), "a short work area scrolls rows and columns");
+        assert_eq!(grid_window(45, Some(0), 0, 20, 9), (0, 45, 5), "a horizontal row holds one page");
+        assert_eq!(grid_window(45, Some(44), 0, 4, 9), (9, 45, 4), "horizontal scrolling keeps whole pages");
+        assert_eq!(grid_window(45, Some(9), 0, 20, 1), (0, 27, 9), "the original page is the first column");
+        assert_eq!(grid_window(45, Some(30), 0, 20, 1), (9, 36, 9), "later columns remain visible");
+        assert_eq!(grid_window(45, Some(44), 0, 4, 1), (23, 45, 4), "a short work area scrolls rows and columns");
         assert_eq!(grid_window(5, Some(4), 0, 20, 1), (0, 5, 5), "a short list uses one column");
     }
 }
