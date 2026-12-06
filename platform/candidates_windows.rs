@@ -181,6 +181,7 @@ impl Engine {
             return (list, HashMap::new(), rows);
         }
         let today = if self.learner.has_new_words() { self.today() } else { 0 };
+        let mut preferred = None;
         for length in (1..=self.lex.max_len.max(NEWWORD_MAX).min(available)).rev() {
             let key = &self.syls[start..start + length];
             let lexicon = self.lex.entries_with(key, self.colloq_on());
@@ -195,10 +196,15 @@ impl Engine {
                 if seen.insert(word.to_string()) { list.push((word.to_string(), length)); }
             }
             for word in self.learner.confirmed_candidates(key) {
-                if seen.insert(word.to_string()) { list.push((word.to_string(), length)); }
+                if seen.insert(word.to_string()) {
+                    let item = (word.to_string(), length);
+                    if preferred.is_none() { preferred = Some(item); }
+                    else { list.push(item); }
+                }
             }
         }
         self.variant_move(&mut list, &mut rows, true);
+        if let Some(item) = preferred { list.insert(rows.len(), item); }
         let mut alt = HashMap::new();
         let t3 = self.t3();
         for length in (1..=self.lex.max_len.min(available)).rev() {

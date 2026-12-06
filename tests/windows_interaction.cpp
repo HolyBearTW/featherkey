@@ -8,6 +8,9 @@
 #include <fstream>
 #include <iostream>
 #include <algorithm>
+
+extern "C" bool sj_clear_learning();
+
 int wmain(int argc,wchar_t** argv) {
     assert(argc == 2);
     Preferences preferences;
@@ -175,13 +178,17 @@ int wmain(int argc,wchar_t** argv) {
         assert(sj_engine_options(engine.native(), (1u << 21) | (1u << 27) | (1u << 28) | (1u << 29) | (1u << 30)));
         assert(engine.smartInput(1, candidate));
         const auto press = [&](unsigned kind, unsigned ch = 0) { assert(engine.key({kind, ch, 0}, candidate)); };
-        const auto openReading = [&] {
+        const auto openReading = [&](bool confirmed = false) {
             engine.context(L"");
             for (unsigned char ch : std::string("m06ru04")) { press(1, ch); }
             assert(candidate.preedit == L"元件");
             press(11);
             press(10);
-            assert(!candidate.candidates.empty() && candidate.candidates.front() == L"元件");
+            if (confirmed) {
+                assert(candidate.candidates.size() >= 2 && candidate.candidates[0] == L"原鍵" && candidate.candidates[1] == L"元件");
+            } else {
+                assert(!candidate.candidates.empty() && candidate.candidates.front() == L"元件");
+            }
         };
         const auto highlight = [&](const wchar_t* word) {
             const auto found = std::find(candidate.candidates.begin(), candidate.candidates.end(), word);
@@ -210,12 +217,84 @@ int wmain(int argc,wchar_t** argv) {
             press(3);
             assert(candidate.commit.empty());
         }
-        openReading();
+        openReading(true);
         highlight(L"原鍵");
         assert(engine.key({4, 0, 8}, candidate));
         assert(std::find(candidate.candidates.begin(), candidate.candidates.end(), L"原鍵") == candidate.candidates.end());
         std::cout << "PASS: three Enter submissions add a candidate, duplicate Enter, cancel and forget\n";
     }
+    // Exercise both untouched first-character learning and the Windows auto-submit after each pick.
+    assert(GetEnvironmentVariableW(L"SHANJIE_TEST_PROFILE", nullptr, 0));
+    assert(GetEnvironmentVariableW(L"SHANJIE_CORE_LOCAL", nullptr, 0));
+    for (bool seedExisting : {false, true}) {
+        assert(sj_clear_learning());
+        shanjie::Engine engine;
+        shanjie::Snapshot candidate;
+        assert(engine.open(argv[1], 0, 0, true, true));
+        assert(sj_engine_options(engine.native(), (1u << 21) | (1u << 27)));
+        assert(engine.smartInput(1, candidate));
+        const auto press = [&](unsigned kind, unsigned ch = 0) { assert(engine.key({kind, ch, 0}, candidate)); };
+        const auto typePhrase = [&] {
+            assert(engine.reset(true, candidate));
+            engine.context(L"");
+            for (unsigned char ch : std::string("m06ru04cjp4283")) { press(1, ch); }
+        };
+        const auto openAt = [&](unsigned offset) {
+            press(11);
+            for (unsigned i = 0; i < offset; ++i) { press(8); }
+            press(10);
+            assert(!candidate.candidates.empty());
+        };
+        const auto offers = [&](const wchar_t* word) {
+            return std::find(candidate.candidates.begin(), candidate.candidates.end(), word) != candidate.candidates.end();
+        };
+        const auto pick = [&](unsigned offset, const wchar_t* word) {
+            openAt(offset);
+            assert(offers(word));
+            const auto index = std::find(candidate.candidates.begin(), candidate.candidates.end(), word) - candidate.candidates.begin();
+            for (auto i = index; i > 0; --i) { press(8); }
+            press(3);
+        };
+        if (seedExisting) {
+            typePhrase();
+            pick(0, L"原件");
+            press(12);
+            press(3);
+            assert(candidate.commit == L"原件混打");
+        }
+        std::wstring first;
+        for (unsigned i = 0; i < 3; ++i) {
+            typePhrase();
+            if (i == 0) { assert(candidate.preedit == (seedExisting ? L"原件混打" : L"元件混打")); }
+            const bool correctFirst = candidate.preedit.starts_with(L"元");
+            openAt(0);
+            first = candidate.candidates.front();
+            assert(!offers(L"原鍵") && !offers(L"原鍵混打"));
+            press(6);
+            std::wstring sent;
+            if (correctFirst) {
+                pick(0, L"原");
+                press(3);
+                sent = candidate.commit;
+            }
+            pick(correctFirst ? 0 : 1, L"鍵");
+            press(3);
+            sent += candidate.commit;
+            assert(!candidate.preedit.empty());
+            press(12);
+            press(3);
+            assert(sent + candidate.commit == L"原鍵混打" && candidate.preedit.empty());
+        }
+        typePhrase();
+        assert(candidate.preedit == L"原件混打" || candidate.preedit == L"元件混打");
+        openAt(0);
+        assert(candidate.candidates.size() >= 2 && candidate.candidates[0] == L"原鍵混打" && candidate.candidates[1] == first && offers(L"原鍵"));
+        press(3);
+        assert(candidate.preedit == L"原鍵混打");
+        press(3);
+        assert(candidate.commit == L"原鍵混打" && candidate.preedit.empty());
+    }
+    std::cout << "PASS: three corrected phrases add both the word and the phrase despite auto-submit\n";
     std::cout << "PASS: latest model, required class pairing, passive/entered prediction, live off, key options and composed punctuation\n";
     std::cout << "PASS: candidate policy, Unicode/symbols, interleaved learning, personal dictionary, associations, pinyin\n";
 }

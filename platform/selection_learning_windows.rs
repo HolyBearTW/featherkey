@@ -81,35 +81,71 @@ impl Engine {
     }
 
     fn confirm_enter_words(&mut self, display: &str, touched: &mut Vec<Record>, today: i64) {
-        if !self.fixed.iter().any(|f| f.entered && f.pre.as_ref().is_some_and(|pre| !pre.is_empty() && pre != &f.word)) {
+        let selections = self.fixed.iter().filter(|f| f.entered && f.end == f.start + 1);
+        if !selections.clone().any(|f| f.pre.as_ref().is_some_and(|pre| !pre.is_empty() && pre != &f.word)) {
             return;
         }
         let unknown = self.bit5_unknown();
-        let mut selected = self.fixed.iter().filter(|f| {
-            f.entered && f.end == f.start + 1 && !unknown.get(f.start).copied().unwrap_or(false)
-                && is_single(&f.word) && f.word.chars().all(|c| is_han(c) && !NEWWORD_BREAK.contains(c))
-        }).peekable();
-        while let Some(first) = selected.next() {
-            let start = first.start;
-            let mut end = first.end;
-            let mut word = first.word.clone();
-            let changed = |f: &Fixed| f.pre.as_ref().is_some_and(|pre| !pre.is_empty() && pre != &f.word);
-            let mut corrected = changed(first);
-            while let Some(f) = selected.next_if(|f| f.start == end) {
-                end = f.end;
-                word.push_str(&f.word);
-                corrected |= changed(f);
+        let mut display = display.chars();
+        let written: Vec<_> = (0..self.syls.len()).map(|i| {
+            if self.is_punct(i) {
+                let _ = display.by_ref().take(self.token_width(i)).last();
+                return None;
             }
-            let length = end - start;
-            if !corrected || !(NEWWORD_MIN..=NEWWORD_MAX).contains(&length) || word.chars().all(|c| NEWWORD_DIGITS.contains(c)) {
-                continue;
+            display.next().filter(|&c| !unknown[i] && is_han(c) && !NEWWORD_BREAK.contains(c))
+        }).collect();
+        let mut original = written.clone();
+        let mut entered = vec![false; written.len()];
+        for f in selections {
+            if written[f.start].is_some() && is_single(&f.word) && f.word.chars().next() == written[f.start] {
+                entered[f.start] = true;
+                if let Some(pre) = f.pre.as_deref().filter(|pre| is_single(pre)) {
+                    original[f.start] = pre.chars().next();
+                }
             }
-            let reading = &self.syls[start..end];
-            let offset: usize = (0..start).map(|i| self.token_width(i)).sum();
-            if !self.in_lexicon(reading, &word) && !self.room_for_new_word(reading)
-                && display.chars().skip(offset).take(length).eq(word.chars())
-            {
-                touched.extend(self.learner.confirm_candidate(reading, &word, today));
+        }
+
+        let mut words = Vec::new();
+        for length in NEWWORD_MIN..=NEWWORD_MAX {
+            for (start, span) in written.windows(length).enumerate() {
+                let end = start + length;
+                if &original[start..end] == span {
+                    continue;
+                }
+                let Some(word) = span.iter().copied().collect::<Option<String>>() else { continue };
+                if word.chars().all(|c| NEWWORD_DIGITS.contains(c)) {
+                    continue;
+                }
+                let lexicon = self.lex.entries_with(&self.syls[start..end], self.colloq_on());
+                if lexicon.iter().any(|&(w, _)| w == word)
+                    || lexicon.iter().all(|&(_, score)| score <= NEWWORD_SHADOW)
+                {
+                    continue;
+                }
+                // A single re-pick can correct a dictionary word such as 原件 → 原鍵.
+                // A run whose characters were all picked with Enter still counts.
+                let previous = original[start..end].iter().copied().collect::<Option<String>>();
+                let explicit = entered[start..end].iter().all(|&picked| picked)
+                    && (start == 0 || !entered[start - 1])
+                    && (end == entered.len() || !entered[end]);
+                if explicit || lexicon.iter().any(|&(w, _)| Some(w) == previous.as_deref()) {
+                    words.push((start, word));
+                }
+            }
+        }
+        // An entirely submitted short Han phrase can also be offered as one candidate.
+        if !words.is_empty() && (NEWWORD_MIN..=NEWWORD_MAX).contains(&written.len()) {
+            if let Some(phrase) = written.iter().copied().collect::<Option<String>>() {
+                if !self.in_lexicon(&self.syls, &phrase) {
+                    words.push((0, phrase));
+                }
+            }
+        }
+        let mut seen = HashSet::new();
+        for (start, word) in &words {
+            let reading = &self.syls[*start..*start + word.chars().count()];
+            if seen.insert((reading, word.as_str())) {
+                touched.extend(self.learner.confirm_candidate(reading, word, today));
             }
         }
     }
