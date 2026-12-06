@@ -37,7 +37,8 @@ pub const REBUILD: [(&str, &str); 31] = [
     ("engine", "tone3_sandhi"),
     ("engine", "abbreviation"),
     ("input", "english_key_order"),
-    ("candidates", "anchor"),
+    // The key scheme is set when the engine opens.
+    ("profile", "interaction"),
     ("input", "learning"),
     ("input", "dictionary"),
     ("input", "context"),
@@ -861,6 +862,7 @@ mod tests {
     #[test]
     fn zhuyin_only_defaults_and_preset_round_trip() {
         assert!(REBUILD.contains(&("input", "zhuyin_only")));
+        assert!(REBUILD.contains(&("profile", "interaction")));
         for preset in [include_str!("../../profiles/windows.ini"), include_str!("../../profiles/upstream.ini")] {
             let mut doc = Document::parse(preset).unwrap();
             assert!(!doc.zhuyin_only());
