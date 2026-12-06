@@ -440,6 +440,27 @@ impl Data {
         }
         let state = self.state.borrow().snapshot.clone();
         let closed = state.candidates.is_empty() || (state.prediction && state.selected.is_none());
+        // Microsoft Bopomofo: Shift+Enter sends the composition as shown, and the App gets no line break.
+        if key.kind == 3
+            && key.modifiers == 1
+            && p.get("profile", "interaction", "windows") == "windows"
+            && closed
+            && !state.preedit.is_empty()
+            && !input::pending(&state)
+            && !self.state.borrow().engine.mixed_pending()
+            && self.state.borrow().special.mode == 0
+            && self.state.borrow().pinyin.pending.is_empty()
+            && !self.state.borrow().associated.active()
+        {
+            let mut out = {
+                let mut s = self.state.borrow_mut();
+                s.raw_reading.clear();
+                output(s.engine.reset(false))?
+            };
+            out.handled = true;
+            self.apply(context, cookie, out, false)?;
+            return Ok(true);
+        }
         if key.kind == 6
             && closed
             && !self.state.borrow().associated.active()

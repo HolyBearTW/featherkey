@@ -997,7 +997,9 @@ int wmain(int argc,wchar_t** argv) {
    require(first->delayedLocks.empty(),35);
  } else {
    require(store->ends==0&&store->composing,36);
-   press(VK_RETURN);require(store->text==expected,37);require(store->endedText==expected,38);require(!store->composing,39);
+   // Shift+Enter sends the composition and is eaten, so the App gets no line break (Microsoft Bopomofo).
+   if(mode==L"shift-commit") require(press(VK_RETURN,true),43); else press(VK_RETURN);
+   require(store->text==expected,37);require(store->endedText==expected,38);require(!store->composing,39);
  }
  std::printf("PASS mode=%s text=%s submitted=%s\n",utf8(mode).c_str(),utf8(first->text).c_str(),utf8(first->endedText).c_str());
  if(!deactivated) require(SUCCEEDED(service->Deactivate()),40);thread->SetFocus(nullptr);document->Pop(TF_POPF_ALL);thread->Deactivate();if(nativeCandidates&&first->window)DestroyWindow(first->window);std::fflush(stdout);return 0;
