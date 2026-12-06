@@ -168,6 +168,54 @@ int wmain(int argc,wchar_t** argv) {
     shanjie::Engine invalidCached; assert(!invalidCached.open(wrongData,0,0,true));
     std::filesystem::copy_file(modelRoot / L"builtin/classes.sjc",wrongModel / L"classes.sjc",std::filesystem::copy_options::overwrite_existing);
     assert(invalidCached.open(wrongData,0,0,true));
+    {
+        shanjie::Engine engine;
+        shanjie::Snapshot candidate;
+        assert(engine.open(argv[1], 0, 0, true, true));
+        assert(sj_engine_options(engine.native(), (1u << 21) | (1u << 27) | (1u << 28) | (1u << 29) | (1u << 30)));
+        assert(engine.smartInput(1, candidate));
+        const auto press = [&](unsigned kind, unsigned ch = 0) { assert(engine.key({kind, ch, 0}, candidate)); };
+        const auto openReading = [&] {
+            engine.context(L"");
+            for (unsigned char ch : std::string("m06ru04")) { press(1, ch); }
+            assert(candidate.preedit == L"元件");
+            press(11);
+            press(10);
+            assert(!candidate.candidates.empty() && candidate.candidates.front() == L"元件");
+        };
+        const auto highlight = [&](const wchar_t* word) {
+            const auto found = std::find(candidate.candidates.begin(), candidate.candidates.end(), word);
+            assert(found != candidate.candidates.end());
+            for (auto index = found - candidate.candidates.begin(); index > 0; --index) { press(8); }
+            assert(candidate.selected >= 0 && candidate.candidates[candidate.selected - candidate.first] == word);
+        };
+        const auto correct = [&] {
+            highlight(L"原");
+            press(3);
+            press(10);
+            highlight(L"鍵");
+            press(3);
+            assert(candidate.preedit == L"原鍵" && candidate.commit.empty());
+        };
+        openReading();
+        correct();
+        assert(engine.reset(true, candidate));
+        for (int count = 0; count < 3; ++count) {
+            openReading();
+            assert(std::find(candidate.candidates.begin(), candidate.candidates.end(), L"原鍵") == candidate.candidates.end());
+            correct();
+            press(12);
+            press(3);
+            assert(candidate.commit == L"原鍵" && candidate.preedit.empty());
+            press(3);
+            assert(candidate.commit.empty());
+        }
+        openReading();
+        highlight(L"原鍵");
+        assert(engine.key({4, 0, 8}, candidate));
+        assert(std::find(candidate.candidates.begin(), candidate.candidates.end(), L"原鍵") == candidate.candidates.end());
+        std::cout << "PASS: three Enter submissions add a candidate, duplicate Enter, cancel and forget\n";
+    }
     std::cout << "PASS: latest model, required class pairing, passive/entered prediction, live off, key options and composed punctuation\n";
     std::cout << "PASS: candidate policy, Unicode/symbols, interleaved learning, personal dictionary, associations, pinyin\n";
 }

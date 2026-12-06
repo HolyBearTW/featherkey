@@ -194,6 +194,9 @@ impl Engine {
             for (word, _) in lexicon {
                 if seen.insert(word.to_string()) { list.push((word.to_string(), length)); }
             }
+            for word in self.learner.confirmed_candidates(key) {
+                if seen.insert(word.to_string()) { list.push((word.to_string(), length)); }
+            }
         }
         self.variant_move(&mut list, &mut rows, true);
         let mut alt = HashMap::new();
