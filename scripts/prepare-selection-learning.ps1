@@ -17,7 +17,7 @@ $content = $content.Replace($fixedValue, 'Fixed { entered: false, start')
 Replace-LearningContract 'struct PathWord {' "#[derive(Clone)]`nstruct PathWord {"
 Replace-LearningContract '    fn choose(&mut self, idx: usize) -> Result<(), EngineError> {' '    fn choose_without_selection_learning(&mut self, idx: usize) -> Result<(), EngineError> {'
 Replace-LearningContract '    fn apply_pred(&mut self, mut p: Pred) -> Result<Output, EngineError> {' '    fn apply_pred_without_selection_learning(&mut self, mut p: Pred) -> Result<Output, EngineError> {'
-Replace-LearningContract '        all.truncate(PREDICT_MAX);' "        self.prefer_confirmed_prediction(&r.plan, &mut all);`n        all.truncate(PREDICT_MAX);"
+Replace-LearningContract '        all.truncate(PREDICT_MAX);' "        self.prefer_learned_prediction(&r.plan, &mut all, today);`n        all.truncate(PREDICT_MAX);"
 Replace-LearningContract '        let pre = self.learning.then(String::new);' @'
         let confirmed_only = self.learner.has_confirmed_candidate(&reading, &word)
             && !self.in_lexicon(&reading, &word);

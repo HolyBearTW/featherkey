@@ -186,21 +186,23 @@ impl Engine {
         preferred
     }
 
-    fn prefer_confirmed_prediction(&self, plan: &PredPlan, row: &mut Vec<Pred>) {
+    fn prefer_learned_prediction(&self, plan: &PredPlan, row: &mut Vec<Pred>, today: i64) {
         if !self.windows_selection_learning || !self.learning || self.paused || self.learner.is_empty() {
             return;
         }
-        let queries = plan.qs.iter()
-            .filter(|q| matches!(q.call, PCall::General(_)) && q.units.len() <= NEWWORD_MAX);
-        let exact = queries.clone()
-            .filter(|q| q.units.len() >= NEWWORD_MIN && q.units.iter().all(|unit| unit.done))
+        let general = plan.qs.iter().filter(|q| matches!(q.call, PCall::General(_)));
+        let complete = general.clone()
+            .filter(|q| q.units.len() >= NEWWORD_MIN && q.units.iter().all(|unit| unit.done));
+        let exact = complete.clone()
+            .filter(|q| q.units.len() <= NEWWORD_MAX)
             .filter_map(|q| {
                 let reading = &self.syls[q.start..];
                 self.learner.confirmed_candidates(reading).next()
                     .map(|word| (q, reading, word))
             })
             .min_by_key(|(q, _, _)| q.start);
-        let preferred = exact.or_else(|| {
+        let confirmed = exact.or_else(|| {
+            let queries = general.filter(|q| q.units.len() <= NEWWORD_MAX);
             queries.clone().next()?;
             // Confirmed new words are outside the model index. Use its reading compatibility for completions too.
             self.learner.records().iter()
@@ -212,11 +214,22 @@ impl Engine {
                     .map(move |q| (q, r.reading.as_slice(), r.word.as_str())))
                 .min_by_key(|(q, reading, _)| (q.start, reading.len()))
         });
-        if let Some((query, reading, word)) = preferred {
+        let preferred = confirmed.map(|(q, reading, word)| (q, reading, word, 0.0)).or_else(|| {
+            // The regular row omits the text already on screen. Keep it selectable if this reading and context
+            // match an ordinary learned choice, even when it did not make the model's candidate slice.
+            complete.filter(|q| q.gate)
+                .filter_map(|q| {
+                    let reading = &self.syls[q.start..];
+                    let weight = self.learned_weight(&q.key, None, reading, &q.shown, today);
+                    (weight > 0.0).then_some((q, reading, q.shown.as_str(), weight))
+                })
+                .min_by_key(|(q, _, _, _)| q.start)
+        });
+        if let Some((query, reading, word, weight)) = preferred {
             row.retain(|item| item.word != word);
             row.insert(0, Pred {
                 word: word.to_string(), reading: reading.to_vec(), start: query.start,
-                key: query.key.clone(), weight: 0.0,
+                key: query.key.clone(), weight,
             });
         }
     }

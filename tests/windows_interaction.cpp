@@ -329,6 +329,42 @@ int wmain(int argc,wchar_t** argv) {
         typeForPrediction("m06ru03"); // A different completed tone.
         assert(!offers(L"原鍵") && !offers(L"原鍵混打"));
     }
+    // An ordinary learned word remains a prediction when it is already the displayed composition.
+    assert(sj_clear_learning());
+    {
+        shanjie::Engine engine;
+        shanjie::Snapshot row;
+        assert(engine.open(argv[1], 0, 0, true, true, L"dictionary.tsv", true));
+        assert(sj_engine_options(engine.native(), (1u << 21) | (1u << 27)));
+        assert(engine.smartInput(1, row));
+        const auto typeMaple = [&] {
+            engine.context(L"");
+            for (unsigned char key : std::string("z/ 5 ej3")) {
+                assert(engine.key({key == ' ' ? 2u : 1u, key == ' ' ? 0u : key, 0}, row));
+            }
+            assert(row.prediction && !row.readingHint);
+        };
+        const auto pickFirst = [&] {
+            assert(engine.key({13, 0, 0}, row));
+            assert(row.selected == 0 && row.candidates.front() == L"楓之谷");
+            assert(engine.key({3, 0, 0}, row));
+            assert(row.preedit == L"楓之谷" && row.commit.empty());
+            assert(engine.key({3, 0, 0}, row));
+            assert(row.commit == L"楓之谷");
+        };
+        typeMaple();
+        assert(row.preedit == L"風之谷" && !row.candidates.empty() && row.candidates.front() == L"楓之谷");
+        assert(std::find(row.candidates.begin(), row.candidates.end(), L"風之谷") == row.candidates.end());
+        pickFirst();
+        typeMaple();
+        assert(row.preedit == L"楓之谷" && row.candidates.size() >= 2);
+        if (row.candidates.front() != L"楓之谷") {
+            std::cerr << "Prediction discarded learned composition 楓之谷, first is " << shanjie::utf8(row.candidates.front()) << '\n';
+        }
+        assert(row.candidates[0] == L"楓之谷" && row.candidates[1] == L"風之谷");
+        pickFirst();
+    }
+    std::cout << "PASS: ordinary learned composition is first and keeps its homophone selectable\n";
     std::cout << "PASS: three corrected phrases add both the word and the phrase despite auto-submit\n";
     std::cout << "PASS: latest model, required class pairing, passive/entered prediction, live off, key options and composed punctuation\n";
     std::cout << "PASS: candidate policy, Unicode/symbols, interleaved learning, personal dictionary, associations, pinyin\n";
