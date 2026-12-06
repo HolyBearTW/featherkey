@@ -346,6 +346,8 @@ impl Document {
         flags |= (self.vertical_candidates() as u32) << 27;
         flags |= (u32::from(cfg!(windows))) << 28;
         flags |= (self.flag("candidates", "reading_item", false) as u32) << 29;
+        // The Windows interaction sends the leading words at the composition limit, as Microsoft Bopomofo.
+        flags |= (windows as u32) << 30;
         flags
     }
     pub fn vertical_candidates(&self) -> bool {
@@ -858,7 +860,7 @@ mod tests {
         assert!(!doc.0["input"].contains_key("plain_punctuation"));
         assert!(SHIFT_KEYS.iter().all(|(c, _)| doc.shift_punctuation(*c)));
         // Existing profiles retain whole-line Enter and the kept unfinished reading, and show the typed reading again.
-        assert_eq!(doc.input_options(), 1 | 0x1fff << 1 | 1 << 22 | (u32::from(cfg!(windows)) << 27) | (u32::from(cfg!(windows)) << 28) | 1 << 29);
+        assert_eq!(doc.input_options(), 1 | 0x1fff << 1 | 1 << 22 | (u32::from(cfg!(windows)) << 27) | (u32::from(cfg!(windows)) << 28) | 1 << 29 | 1 << 30);
         // Each mark is now independent: 「 on, 、 (backslash) still off.
         doc.set("punctuation", "plain_lbracket", 1);
         assert_eq!(doc.input_options() >> 14 & 0x3f, 1);

@@ -6,7 +6,7 @@ impl Engine {
     /// bit 25: output Zhuyin symbols without conversion; bit 26: McBopomofo punctuation layout.
     /// bit 27: candidates advance down each column before moving right.
     /// bit 28: horizontal rows a whole page wide; pages stay nine items, as Microsoft Bopomofo.
-    /// bit 29: the typed reading is the last candidate.
+    /// bit 29: the typed reading is the last candidate; bit 30: the composition limit sends the leading words.
     pub fn set_windows_input_options(&mut self, flags: u32) {
         self.windows_shifted_boundaries = true;
         self.windows_punctuation_candidates = true;
@@ -19,6 +19,7 @@ impl Engine {
         self.plain_punctuation = (flags >> 14) & 0x3f;
         self.space_inputs_zhuyin = flags & (1 << 20) == 0;
         self.windows_reading_item = flags & (1 << 29) != 0;
+        self.windows_leading_commit = flags & (1 << 30) != 0;
         self.enter_to_cursor = flags & (1 << 21) != 0;
         self.punctuation_keeps_reading = flags & (1 << 22) != 0;
         self.lone_digit_literal = flags & (1 << 23) != 0;
