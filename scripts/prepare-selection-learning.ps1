@@ -27,6 +27,8 @@ $scanGate = 'r.context != NEWWORD && !r.context.starts_with(EN_PREFIX)'
 if ([regex]::Matches($content, [regex]::Escape($scanGate)).Count -ne 2) { throw 'Upstream prediction scan gate changed.' }
 $content = $content.Replace($scanGate,'r.context != NEWWORD && r.context != crate::learn::ENTER_WORD && !r.context.starts_with(EN_PREFIX)')
 Replace-LearningContract '    fn learn_commit(&mut self, display: &str) {' '    fn learn_commit_original(&mut self, display: &str, confirm_words: bool) {'
+$earlyReturn = '        if !(new_on && self.learner.has_new_words()) && self.fixed.iter().all(|f| f.pre.is_none() && f.displaced_new.is_empty() && f.mixed.picked == 0) {'
+Replace-LearningContract $earlyReturn $earlyReturn.Replace('new_on && self.learner.has_new_words()', 'new_on && (self.learner.has_new_words() || (confirm_words && self.fixed.iter().any(|f| f.entered)))')
 Replace-LearningContract '    fn persist(&mut self, touched: &[Record]) {' "    fn persist(&mut self, touched: &[Record]) {`n        if self.learner.windows_preview_active() { return; }"
 Replace-LearningContract '    pub fn key(&mut self, key: Key) -> Result<Output, EngineError> {' "    fn key_with_selection_learning(&mut self, key: Key) -> Result<Output, EngineError> {`n        if self.restore_windows_selection() { self.refresh()?; }"
 Replace-LearningContract '    pub fn insert_windows_literal(&mut self, text: &str) -> Result<Output, EngineError> {' "    pub fn insert_windows_literal(&mut self, text: &str) -> Result<Output, EngineError> {`n        if self.restore_windows_selection() { self.refresh()?; }"
@@ -39,9 +41,15 @@ Replace-LearningContract "        self.refresh()?;`n        let commit = self.ta
 Replace-LearningContract "        self.cursor = cursor;`n        self.refresh()?;`n        Ok(commit)" "        self.cursor = cursor;`n        self.paused = paused;`n        self.windows_learning_prefix = prefix;`n        self.refresh()?;`n        self.preview_windows_selection();`n        Ok(commit)"
 Replace-LearningContract '        self.fixed.push(Fixed { entered: false, start, end, word, pre, key, pick_keys, zh,' @'
         let entered = self.windows_enter == WindowsEnter::Pick && self.learning
-            && idx >= c.rows.len() && !c.alt.contains_key(&idx);
+            && (idx >= c.rows.len() || end - start >= NEWWORD_MIN) && !c.alt.contains_key(&idx);
         self.fixed.push(Fixed { entered, start, end, word, pre, key, pick_keys, zh,
 '@.TrimEnd()
+Replace-LearningContract '        let (m, end) = (reading.len(), self.cursor);' @'
+        let (m, end) = (reading.len(), self.cursor);
+        let entered = self.windows_enter == WindowsEnter::Pick && self.learning
+            && m >= NEWWORD_MIN && reading == self.syls[start..end];
+'@.TrimEnd()
+Replace-LearningContract '        self.fixed.push(Fixed { entered: false, start, end: start + m, word, pre, key,' '        self.fixed.push(Fixed { entered, start, end: start + m, word, pre, key,'
 Replace-LearningContract '                    || learner.new_word_day(r, &f.word).is_some()' "                    || learner.new_word_day(r, &f.word).is_some()`n                    || learner.has_confirmed_candidate(r, &f.word)"
 $scoreFixed = @'
         let mut lp_fixed = Vec::with_capacity(self.fixed.len());
@@ -79,15 +87,20 @@ $windowTail = "        }`n        self.variant_move(&mut list, &mut rows, false)
 Replace-LearningContract '        for l in (1..=self.lex.max_len.max(NEWWORD_MAX).min(self.avail())).rev() {' "        let special_items = list.len() - rows.len();`n        let mut preferred = None;`n        for l in (1..=self.lex.max_len.max(NEWWORD_MAX).min(self.avail())).rev() {"
 Replace-LearningContract $windowTail (@'
             for word in self.learner.confirmed_candidates(key) {
+                if preferred.is_none() { preferred = Some(word.to_string()); }
                 if seen.insert(word.to_string()) {
-                    let item = (word.to_string(), l);
-                    if preferred.is_none() { preferred = Some(item); }
-                    else { list.push(item); }
+                    list.push((word.to_string(), l));
                 }
             }
         }
         self.variant_move(&mut list, &mut rows, false);
-        if let Some(item) = preferred { list.insert(rows.len() + special_items, item); }
+        let first = rows.len() + special_items;
+        if let Some(word) = preferred {
+            if let Some(index) = list[first..].iter().position(|item| item.0 == word) {
+                list[first..=first + index].rotate_right(1);
+            }
+        }
+        self.promote_learned_characters(a.saturating_sub(1), first, &mut list);
         // Fuzzy input
 '@.TrimEnd())
 $forget = "                f.pre = None;`n            }`n        }`n        self.learner.forget(reading, word);"

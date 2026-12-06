@@ -81,18 +81,29 @@ impl Engine {
     }
 
     fn confirm_enter_words(&mut self, display: &str, touched: &mut Vec<Record>, today: i64) {
+        let unknown = self.bit5_unknown();
+        let mut switched = false;
+        for f in self.fixed.iter().filter(|f| f.entered && (NEWWORD_MIN..=NEWWORD_MAX).contains(&(f.end - f.start))) {
+            let reading = &self.syls[f.start..f.end];
+            if !unknown[f.start..f.end].iter().any(|&unknown| unknown)
+                && f.word.chars().count() == reading.len() && f.word.chars().all(is_han)
+                && self.learner.confirmed_candidates(reading).next().is_some()
+                && (self.in_lexicon(reading, &f.word) || self.learner.has_confirmed_candidate(reading, &f.word))
+            {
+                switched |= self.learner.prefer_confirmed_candidate(reading, &f.word, today, touched);
+            }
+        }
         let selections = self.fixed.iter().filter(|f| f.entered && f.end == f.start + 1);
-        if !selections.clone().any(|f| f.pre.as_ref().is_some_and(|pre| !pre.is_empty() && pre != &f.word)) {
+        if !switched && !selections.clone().any(|f| f.pre.as_ref().is_some_and(|pre| !pre.is_empty() && pre != &f.word)) {
             return;
         }
-        let unknown = self.bit5_unknown();
-        let mut display = display.chars();
+        let mut chars = display.chars();
         let written: Vec<_> = (0..self.syls.len()).map(|i| {
             if self.is_punct(i) {
-                let _ = display.by_ref().take(self.token_width(i)).last();
+                let _ = chars.by_ref().take(self.token_width(i)).last();
                 return None;
             }
-            display.next().filter(|&c| !unknown[i] && is_han(c) && !NEWWORD_BREAK.contains(c))
+            chars.next().filter(|&c| !unknown[i] && is_han(c) && !NEWWORD_BREAK.contains(c))
         }).collect();
         let mut original = written.clone();
         let mut entered = vec![false; written.len()];
@@ -116,10 +127,9 @@ impl Engine {
                 if word.chars().all(|c| NEWWORD_DIGITS.contains(c)) {
                     continue;
                 }
-                let lexicon = self.lex.entries_with(&self.syls[start..end], self.colloq_on());
-                if lexicon.iter().any(|&(w, _)| w == word)
-                    || lexicon.iter().all(|&(_, score)| score <= NEWWORD_SHADOW)
-                {
+                let reading = &self.syls[start..end];
+                let lexicon = self.lex.entries_with(reading, self.colloq_on());
+                if lexicon.iter().all(|&(_, score)| score <= NEWWORD_SHADOW) {
                     continue;
                 }
                 // A single re-pick can correct a dictionary word such as 原件 → 原鍵.
@@ -128,24 +138,46 @@ impl Engine {
                 let explicit = entered[start..end].iter().all(|&picked| picked)
                     && (start == 0 || !entered[start - 1])
                     && (end == entered.len() || !entered[end]);
-                if explicit || lexicon.iter().any(|&(w, _)| Some(w) == previous.as_deref()) {
+                if !explicit && !lexicon.iter().any(|&(w, _)| Some(w) == previous.as_deref())
+                    && !previous.as_deref().is_some_and(|w| self.learner.has_confirmed_candidate(reading, w))
+                {
+                    continue;
+                }
+                if lexicon.iter().any(|&(w, _)| w == word) || self.learner.has_confirmed_candidate(reading, &word) {
+                    if self.learner.confirmed_candidates(reading).next().is_some() {
+                        switched |= self.learner.prefer_confirmed_candidate(reading, &word, today, touched);
+                    }
+                } else {
                     words.push((start, word));
                 }
             }
         }
-        // An entirely submitted short Han phrase can also be offered as one candidate.
-        if !words.is_empty() && (NEWWORD_MIN..=NEWWORD_MAX).contains(&written.len()) {
-            if let Some(phrase) = written.iter().copied().collect::<Option<String>>() {
-                if !self.in_lexicon(&self.syls, &phrase) {
-                    words.push((0, phrase));
-                }
+        if (switched || !words.is_empty()) && (NEWWORD_MIN..=NEWWORD_MAX).contains(&written.len())
+            && display.chars().count() == written.len()
+        {
+            // Break characters still divide new spans. A whole phrase can also contain a complete
+            // dictionary word such as 阿給, whose last character would break a raw character run.
+            let offsets: Vec<_> = display.char_indices().map(|(i, _)| i).chain(std::iter::once(display.len())).collect();
+            let whole = !unknown.iter().any(|&unknown| unknown)
+                && display.chars().enumerate().all(|(i, ch)| !self.is_punct(i) && is_han(ch))
+                && written.iter().enumerate().all(|(i, ch)| {
+                    ch.is_some() || (0..=i).any(|start| {
+                        ((i + 1).max(start + NEWWORD_MIN)..=written.len()).any(|end| {
+                            self.in_lexicon(&self.syls[start..end], &display[offsets[start]..offsets[end]])
+                        })
+                    })
+                });
+            if whole && switched && self.learner.confirmed_candidates(&self.syls).next().is_some() {
+                self.learner.prefer_confirmed_candidate(&self.syls, display, today, touched);
+            } else if whole && !words.is_empty() && !self.in_lexicon(&self.syls, display) {
+                words.push((0, display.to_owned()));
             }
         }
         let mut seen = HashSet::new();
         for (start, word) in &words {
             let reading = &self.syls[*start..*start + word.chars().count()];
             if seen.insert((reading, word.as_str())) {
-                touched.extend(self.learner.confirm_candidate(reading, word, today));
+                self.learner.confirm_candidate(reading, word, today, touched);
             }
         }
     }
@@ -211,8 +243,9 @@ impl Engine {
                 .flat_map(|r| queries.clone()
                     .filter(move |q| q.max_chars.is_none_or(|limit| r.reading.len() <= limit)
                         && reading_matches_in(&q.units, &r.reading, q.mode))
-                    .map(move |q| (q, r.reading.as_slice(), r.word.as_str())))
-                .min_by_key(|(q, reading, _)| (q.start, reading.len()))
+                    .map(move |q| (q, r)))
+                .min_by_key(|(q, r)| (q.start, r.reading.len(), r.weight != crate::learn::ENTER_WORD_PREFERRED))
+                .map(|(q, r)| (q, r.reading.as_slice(), r.word.as_str()))
         });
         let preferred = confirmed.map(|(q, reading, word)| (q, reading, word, 0.0)).or_else(|| {
             // The regular row omits the text already on screen. Keep it selectable if this reading and context
@@ -231,6 +264,37 @@ impl Engine {
                 word: word.to_string(), reading: reading.to_vec(), start: query.start,
                 key: query.key.clone(), weight,
             });
+            for (i, alternate) in self.learner.confirmed_candidates(reading).filter(|&w| w != word).take(PREDICT_MAX - 1).enumerate() {
+                row.retain(|item| item.word != alternate);
+                row.insert(i + 1, Pred {
+                    word: alternate.to_string(), reading: reading.to_vec(), start: query.start,
+                    key: query.key.clone(), weight: 0.0,
+                });
+            }
+        }
+    }
+
+    fn promote_learned_characters(&self, start: usize, first: usize, items: &mut [(String, usize)]) {
+        if !self.windows_selection_learning || !self.learning || self.paused || self.learner.is_empty() {
+            return;
+        }
+        let Some(head) = items.get(first) else { return };
+        let protected = first + usize::from(head.1 > 1);
+        // Raw-key mixing can insert its literal before the promoted character.
+        let page_end = self.candidate_page_size.saturating_sub(1 + usize::from(self.mixed_input));
+        let context = context_key(&format!("{}{}", self.left, self.span_text(0, start)));
+        let key = record_key(context, self.syls.get(start + 1).map(String::as_str));
+        let (level, hits) = self.learner.lookup(&key, &self.syls[start..start + 1], self.today());
+        if level == Level::Global { return; }
+        for (word, count) in hits {
+            let count = count as usize;
+            if count == 0 { continue; }
+            if let Some(index) = items.iter().enumerate().skip(protected)
+                .find_map(|(i, (candidate, length))| (*length == 1 && candidate == word).then_some(i))
+            {
+                let target = index.saturating_sub(1).min(page_end).saturating_sub(count - 1).max(protected);
+                items[target..=index].rotate_right(1);
+            }
         }
     }
 
