@@ -12,9 +12,26 @@ function Replace-Contract([string]$old, [string]$replacement, [int]$count = 1) {
     }
     $script:content = $script:content.Replace($old,$replacement)
 }
-# Windows adds items to the list upstream opened (platform/input_windows.rs `decorate_windows_candidates`), and a
-# Windows mark keeps its alternatives under key scheme 1 (`windows_mark_alternatives`).
-Replace-Contract '    fn open_candidates_with_anchor(&mut self, rows: Vec<Pred>, anchor_start: Option<usize>, max_l_cap: Option<usize>) {' "    fn open_candidates_with_anchor(&mut self, rows: Vec<Pred>, anchor_start: Option<usize>, max_l_cap: Option<usize>) {`n        let scheme = self.key_scheme;`n        if self.windows_mark_alternatives(anchor_start) { self.key_scheme = 0; }`n        self.open_candidates_upstream(rows, anchor_start, max_l_cap);`n        if self.key_scheme != scheme {`n            self.key_scheme = scheme;`n            if let Some(c) = self.cands.as_mut() { c.ms = true; }`n        }`n        self.decorate_windows_candidates();`n    }`n`n    fn open_candidates_upstream(&mut self, rows: Vec<Pred>, anchor_start: Option<usize>, max_l_cap: Option<usize>) {"
+# Add the Windows default table only when the caller enables Windows input options.
+Replace-Contract '    punct: HashMap<char, Vec<String>>,' "    punct: HashMap<char, Vec<String>>,`n    windows_punct_enabled: bool,`n    windows_punct_custom: bool,"
+Replace-Contract '            punct: default_punct(),' "            punct: default_punct(),`n            windows_punct_enabled: false,`n            windows_punct_custom: false,"
+Replace-Contract '        self.punct = map;' "        self.punct = map;`n        self.windows_punct_custom = true;"
+Replace-Contract @'
+            let typed = self.syls[touching][PUNCT_PREFIX.len()..].to_string();
+            if self.key_scheme == 1 {
+                // Key scheme 1 (Win11 Microsoft Bopomofo): no punctuation candidate table (`……`, `⋯⋯`, `——`, etc.)
+                // and no half-to-full expansion; list only the typed mark.
+'@ @'
+            let typed = self.syls[touching][PUNCT_PREFIX.len()..].to_string();
+            if self.key_scheme == 1 && !self.windows_mark_alternatives(&typed) {
+                // Keep the original mark alone on paths without punctuation alternatives.
+'@
+Replace-Contract '            let from_half_punct = self.fixed.iter().any(|f| f.start == touching && f.end == touching + 1 && f.from_half_punct);' @'
+            let from_half_punct = self.key_scheme == 0
+                && self.fixed.iter().any(|f| f.start == touching && f.end == touching + 1 && f.from_half_punct);
+'@
+# Add reading and original-key items to the lexicon window opened by upstream.
+Replace-Contract '    fn open_candidates_with_anchor(&mut self, rows: Vec<Pred>, anchor_start: Option<usize>, max_l_cap: Option<usize>) {' "    fn open_candidates_with_anchor(&mut self, rows: Vec<Pred>, anchor_start: Option<usize>, max_l_cap: Option<usize>) {`n        self.open_candidates_upstream(rows, anchor_start, max_l_cap);`n        self.decorate_windows_candidates();`n    }`n`n    fn open_candidates_upstream(&mut self, rows: Vec<Pred>, anchor_start: Option<usize>, max_l_cap: Option<usize>) {"
 $content += "`n" + (Get-Content "$root/platform/input_windows.rs" -Raw)
 Set-Content $engine $content -Encoding utf8NoBOM
 Add-Content (Join-Path $CorePath 'src/ffi.rs') ("`n" + (Get-Content "$root/platform/input_windows_ffi.rs" -Raw))

@@ -1,4 +1,81 @@
 // Appended to the pinned engine.rs in the Windows build; no changes to its scorer.
+// Keep the pinned core's defaults and add the Windows symbol families on top.
+fn windows_default_punct() -> HashMap<char, Vec<String>> {
+    let upstream = default_punct();
+    let mut table = upstream.clone();
+    for (marks, alternatives) in [
+        ("-－", &["→", "←", "…", "⋯", "－－", "——", "──"][..]),
+        ("/／", &["↗", "↙"]),
+        ("\\＼", &["↖", "↘"]),
+        ("*＊", &["※", "★", "☆"]),
+        ("。", &["……", "⋯⋯", "·", "‧", "﹒", "…", "・", "•"]),
+        ("、", &["——", "‘", "’", "‚", "↖", "↘", "—", "＇", "'"]),
+        ("～", &["——", "—"]),
+    ] {
+        for mark in marks.chars() {
+            table.entry(mark).or_default().extend(alternatives.iter().map(|&s| s.to_owned()));
+        }
+    }
+    // Keep the earlier Windows families in order. Add related symbols from the user's
+    // symbol keyboard and the pinned McBopomofo _punctuation_list (MIT).
+    for (family, additional) in [
+        ("［「『【《〈〔〖（｛[({", "︵︻︷︹﹁﹃﹙﹛﹝｢⟨⟦⌈⌊"),
+        ("］」』】》〉〕〗）｝])}", "︶︼︸︺﹂﹄﹚﹜﹞｣⟩⟧⌉⌋"),
+        ("，,、", "､﹐﹑︐︑"),
+        ("。．.⋯…", "‥｡﹒︒"),
+        ("；：;:", "︰﹔﹕︓︔"),
+        ("／＼/\\、÷", "∕⁄∖﹨╱╲⊘"),
+        ("‘’＇'", "‚‛′"),
+        ("“”＂\"", "„‟″"),
+        ("！!", "﹗¡‼"),
+        ("？?", "﹖¿⁇⁈⁉"),
+        ("％%‰", "‱°℃℉′″㎜㎝㎞㎡㎥㎎㎏㏄㏕㏎ℓ㎖㎗㎘"),
+        ("＋+±", "﹢∓⊕"),
+        ("－-—–―─→←", "−‐‑‒﹣⁻━═"),
+        ("＊*×", "∗✱✳✴⊗✦✧○●◎◉◇◆□■△▲▽▼♀♂"),
+        ("＝=≠≈≒", "≡≦≧≢≃≅≐≔≕∼∝"),
+        ("＄$€£¥￥", "￡￠￦¢₩₹₽฿₫₱₪₴₿"),
+        ("＠@", "⊕⊙㊣©®™℠℡℅"),
+        ("＃#", "§¶№〒†‡〃㊣①②③④⑤⑥⑦⑧⑨⑩〡〢〣〤〥〦〧〨〩十卄卅ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ"),
+        ("＆&", "§¶"),
+        ("＿_﹏￣", "︴︳﹉﹊﹋﹌▔▁▂▃▄▅▆▇█▏▎▍▌▋▊▉　"),
+        ("～~〜", "∼∽˜"),
+        ("＾^︿︽↑", "《〈＜⇧⇑√∛∜∠⊥∟⊿∧∨∩∪∅∴∵∫∑∏∂∇∞ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψω"),
+        ("｜|︱↑↓↕←→↔↖↗↘↙‖¦", "∥│┃┌┬┐├┼┤└┴┘═╞╪╡╱╲╳╭╮╰╯⇐⇒⇑⇓⇔⇕⟵⟶⟷"),
+        ("＜<〈《‹«←≤", "≦≮≪≲"),
+        ("＞>〉》›»→≥", "≧≯≫≳"),
+        ("｀`ˋˊ´", "¨¯˘˚¸"),
+        ("·‧・•", "◦‣⁃○●◎◉"),
+    ] {
+        for mark in family.chars() {
+            let alternatives = table.entry(mark).or_default();
+            for related in family.chars().chain(additional.chars()).filter(|&c| c != mark) {
+                alternatives.push(related.to_string());
+                if let Some(items) = upstream.get(&related) {
+                    alternatives.extend(items.iter().cloned());
+                }
+            }
+        }
+    }
+    // Some suggestions are emoji. Keep each sequence as one item and append it
+    // after the existing symbols so the earlier choices keep their positions.
+    for (marks, alternatives) in [
+        ("＊*", &["⭐", "🌟", "✨"][..]),
+        ("！!", &["❗", "❕", "⚠️", "‼️"]),
+        ("？?", &["❓", "❔", "🤔"]),
+        ("｜|", &["⬆️", "⬇️", "⬅️", "➡️", "↔️", "↕️"]),
+        ("＄$", &["💰", "💵", "💴", "💶", "💷"]),
+        ("％%", &["🌡️"]),
+        ("＃#", &["🔢", "#️⃣"]),
+        ("·‧・•", &["🔹", "🔸", "🔺", "🔻"]),
+    ] {
+        for mark in marks.chars() {
+            table.entry(mark).or_default().extend(alternatives.iter().map(|&s| s.to_owned()));
+        }
+    }
+    table
+}
+
 impl Engine {
     pub fn windows_pause_learning(&mut self) {
         self.set_learning(false);
@@ -104,19 +181,13 @@ impl Engine {
         let commit = self.display.chars().take(before).collect::<String>() + &reading + &self.display.chars().skip(after).collect::<String>();
         self.clear_all(); self.view(true,commit)
     }
-    /// Key scheme 1 lists a punctuation mark by itself (Microsoft Bopomofo). A full-width mark no scheme 1 key types
-    /// (the backquote table, Windows literals) keeps the alternatives it has under scheme 0, so its list stays reachable.
-    /// Rule 1m's six Ctrl marks and the tone marks keep upstream's single item.
-    fn windows_mark_alternatives(&self, anchor_start: Option<usize>) -> bool {
-        if self.key_scheme != 1 || self.avail_for(anchor_start) != 0 {
-            return false;
-        }
-        let touching = anchor_start.unwrap_or_else(|| self.cursor.saturating_sub(1));
-        if touching >= self.syls.len() || !self.is_punct(touching) {
-            return false;
-        }
-        let mut mark = self.syls[touching][PUNCT_PREFIX.len()..].chars();
-        matches!((mark.next(), mark.next()), (Some(c), None) if !c.is_ascii() && !"，。；、【】ˇˋˊ˙".contains(c))
+    /// Let editable full-width punctuation use the upstream table in scheme 1.
+    /// The six Ctrl marks gain alternatives once Windows input options are enabled.
+    fn windows_mark_alternatives(&self, typed: &str) -> bool {
+        let mut mark = typed.chars();
+        matches!((mark.next(), mark.next()), (Some(c), None)
+            if !c.is_ascii() && !"ˇˋˊ˙".contains(c)
+            && (self.windows_punct_enabled || !"，。；、【】".contains(c)))
     }
     /// Windows items on a lexicon window upstream just opened: the typed reading as the last item (a lexicon row
     /// that is only the reading is then left out) and, with raw-key mixing, the original letters after the

@@ -29,7 +29,7 @@ v1.0.0 已提供的功能一律改用上游版本，移除 Windows 自己的實�
 | `core/src/learn.rs` | 選字預覽以異動日誌撤回更新、新增與淘汰的紀錄；計分與衰減不變 | `platform/selection_journal_windows.rs`、`prepare-selection-learning.ps1` |
 | `core/src/engine.rs` 選字學習 | 數字鍵、Enter、滑鼠及預測選字先建立可回復的學習，提交時保存一次。分段 Enter 保留前綴的讀音與選字標記，取消或刪改時撤回暫存學習 | `prepare-selection-learning.ps1`、`platform/selection_learning_windows.rs` |
 | `core/src/engine.rs` 確認詞 | 選字標記 `picked`；確認詞參與組字解碼、候選窗與預測列排序；改選過的單字依選字記錄往第一頁移；學習開啟、清除與忘記時一併處理確認詞檔 | `prepare-selection-learning.ps1`、`platform/selection_learning_windows.rs`、`platform/confirmed_words_windows.rs` |
-| `core/src/engine.rs` 候選 | 上游開好的詞庫候選窗後面補 Windows 項目：讀音項（`reading_item`）放最後；原鍵混打時，原始按鍵接在反白項之後。方案 1 下反引號打出的全形符號照方案 0 列替代項 | `prepare-candidates.ps1`、`platform/input_windows.rs` |
+| `core/src/engine.rs` 候選 | 上游開好的詞庫候選窗後面補 Windows 項目：讀音項（`reading_item`）放最後；原鍵混打時，原始按鍵接在反白項之後。Windows 以預設表補充符號家族，可編輯的全形標點沿用上游的候選、去重及選取規則 | `prepare-candidates.ps1`、`platform/input_windows.rs`、`platform/key_options_windows.rs` |
 | `core/src/engine.rs` 按鍵 | `key` 改為 Windows 入口（上游原函式改名 `key_original`），兩種按鍵方案都經過它：字面數字、可關閉的單獨聲調、純注音輸出、「標點保留未完成讀音」（掛在上游 `insert_punct`／`insert_half_punct`）、原鍵混打與容錯、Enter 只提交游標前。原鍵混打用的英文詞表由 Windows 以上游工具產生，核對 v0.6.0 記錄的雜湊後編進核心 | `prepare-keys.ps1`、`prepare-smart-input.ps1`、`platform/key_options_windows.rs`、`platform/smart_input_windows.rs`、`platform/composition_windows.rs` |
 | `core/src/engine.rs` 組字上限 | Windows 選項位元 30 把方案 1 的逐段送出上限從 31 提高到 `MAX_SYLLABLES`（128） | `prepare-smart-input.ps1` |
 | `core/src/engine.rs` 資源 | 常駐快取共用不可變詞庫、詞包、數字表、英文比較表、模型、會意與常談，快取鍵包含所選詞包、各詞表與模型配套。個人詞典按「讀音＋字詞」替換相同的內建列，保留 `manual` 保護與詞包標記 | `prepare-resident.ps1`、`platform/resident_windows.rs`、`platform/input_windows.rs` |
@@ -62,7 +62,9 @@ prepare 腳本以確切錨點核對替換位置，錨點對不上就失敗。不
 ## 與上游行為仍不同之處
 
 - **操作範本**：Windows 範本（微軟注音風格）使用上游按鍵方案 1 加直欄三欄展開，上游範本使用方案 0，兩者的按鍵規則都照上游。v1.0.0 起移除候選錨點、開候選鍵、空白鍵操作、Right／Up／Enter／Backspace／Esc 等開關與逐鍵標點開關；schema 11 一次遷移，上游範本把關掉的標點鍵併入半形遮罩。
-- **標點**：Windows 範本照方案 1 規則 2m，Shift＋符號鍵與 6 個單按符號鍵輸入半形 ASCII，標點排列與部分符號半形不作用，設定頁只在上游範本顯示這兩項。
+- **標點**：Windows 範本照方案 1 規則 2m，Shift＋符號鍵與 6 個單按符號鍵輸入半形 ASCII，標點排列與部分符號半形不作用，設定頁只在上游範本顯示這兩項。可編輯的全形標點可用 ↓ 選替代項。反引號接 Shift＋反斜線可輸入「｜」，再按 ↓ 選箭頭。自訂標點表沿用上游的覆寫規則。
+
+  Windows 預設表保留 #201 前的符號家族和 #164 加入的「……」「⋯⋯」「——」，並補上小麥注音符號表、既有符號鍵盤和可查證的微軟注音候選。星號候選首頁可選「★」「☆」。各組純文字符號列完後再接相關 emoji。小麥注音符號表沿用上游的 MIT 署名。 [微軟注音使用說明](https://support.microsoft.com/zh-tw/windows/hardware/input-devices/microsoft-traditional-chinese-ime) · [公開符號對照表](https://www.tsjh.ntpc.edu.tw/p/404-1000-6387.php?Lang=zh-tw) · [BopoMola 的 Windows 11 實測](https://github.com/Nanako0129/BopoMola/blob/ced0bc6791cc06f1a2dc626fb1876e8ee6afa6df/docs/windows/ms-zhuyin-ref.md)
 - **原鍵混打**（`[input] mixed_input`）是 Windows 專屬：按鍵排不成合法注音就當英文，原始按鍵留在組字區，聲調完成後轉中文，候選保留原始按鍵。選用時組字面板固定開啟。混打方式是單選（關閉、上游判斷、原鍵混打）。
 - **純注音輸出**（`[input] zhuyin_only`）是 Windows 專屬，預設關閉：注音符號與聲調逐鍵以字面輸出，不開候選、預測或聯想。
 - **讀音項**（`[candidates] reading_item`）：打出的注音排在候選最後一項，Windows 範本預設開、上游範本預設關。「空白鍵輸入注音符號」關閉時固定提供。
