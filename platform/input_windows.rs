@@ -206,6 +206,7 @@ impl Engine {
         let length = cands.list.get(usize::from(preferred)).or(cands.list.first()).map_or(0, |item| item.1);
         let (start,end) = self.cand_span(cands.anchor_start, length);
         if !plain || end > self.syls.len() || start >= end {
+            self.add_number_key_outputs(&mut cands);
             self.cands = Some(cands);
             return;
         }
@@ -228,6 +229,7 @@ impl Engine {
                     .collect();
                 cands.list.extend(additional);
             }
+            self.add_number_key_outputs(&mut cands);
             self.cands = Some(cands);
             return;
         }
@@ -251,8 +253,95 @@ impl Engine {
             insert_with_alt(&mut cands, index, (text.clone(),length));
             cands.literals.insert(index,WindowsLiteralCandidate { text,start,end });
         }
+        self.add_number_key_outputs(&mut cands);
         self.cands = (!cands.list.is_empty()).then_some(cands);
     }
+
+    /// A number-row key's digit, Zhuyin or tone, and Shift symbol belong in the same one-unit list.
+    fn add_number_key_outputs(&self, cands: &mut Cands) {
+        if self.ascii || self.key_scheme != 1 || !self.windows_punct_enabled {
+            return;
+        }
+        let Some(shown) = self.candidate_number_key_char(cands) else { return };
+        let Some(key) = self.number_key_of_char(shown) else { return };
+        for word in self.number_key_outputs(key) {
+            if cands.list.iter().any(|(listed, _)| *listed == word) {
+                continue;
+            }
+            let at = cands.list.len();
+            insert_with_alt(cands, at, (word, 1));
+        }
+    }
+
+    /// The one character this candidate list edits, when it is a number-row key's digit, Zhuyin, tone or Shift symbol.
+    fn candidate_number_key_char(&self, cands: &Cands) -> Option<char> {
+        let rest = cands.rows.len().min(cands.list.len());
+        if cands.list[rest..].iter().any(|(_, length)| *length != 1) {
+            return None;
+        }
+        if self.syls.is_empty() {
+            if self.drun.is_some() {
+                return None;
+            }
+            let pending = self.pending();
+            let ch = single_char(&pending)?;
+            return self.number_key_of_char(ch).map(|_| ch);
+        }
+        let index = self.cursor.checked_sub(1)?;
+        let ch = self.one_char_token(index)?;
+        self.number_key_of_char(ch).map(|_| ch)
+    }
+
+    fn one_char_token(&self, index: usize) -> Option<char> {
+        let text = if self.is_punct(index) {
+            self.syls[index].strip_prefix(PUNCT_PREFIX)?
+        } else {
+            self.syls[index].as_str()
+        };
+        single_char(text)
+    }
+
+    fn number_key_of_char(&self, ch: char) -> Option<char> {
+        if ch.is_ascii_digit() {
+            return Some(ch);
+        }
+        if ('０'..='９').contains(&ch) {
+            return char::from_u32(u32::from(b'0') + (u32::from(ch) - u32::from('０')));
+        }
+        for key in ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] {
+            if self.layout.symbol_of(key).is_some_and(|(_, symbol)| symbol == ch) || self.layout.key_tone_mark(key) == Some(ch) {
+                return Some(key);
+            }
+            if let Some(entry) = HALF_PUNCT_SHIFT.iter().find(|entry| entry.keycap == key) {
+                let full = if self.punct_layout == 1 { entry.full1 } else { entry.full0 };
+                if entry.ascii == ch || full == ch {
+                    return Some(key);
+                }
+            }
+        }
+        None
+    }
+
+    fn number_key_outputs(&self, key: char) -> Vec<String> {
+        let mut outputs = vec![key.to_string()];
+        if let Some((_, symbol)) = self.layout.symbol_of(key) {
+            outputs.push(symbol.to_string());
+        }
+        if let Some(mark) = self.layout.key_tone_mark(key) {
+            outputs.push(mark.to_string());
+        }
+        if let Some(entry) = HALF_PUNCT_SHIFT.iter().find(|entry| entry.keycap == key) {
+            outputs.push(entry.ascii.to_string());
+            let full = if self.punct_layout == 1 { entry.full1 } else { entry.full0 };
+            outputs.push(full.to_string());
+        }
+        outputs
+    }
+}
+fn single_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let ch = chars.next()?;
+    chars.next().is_none().then_some(ch)
 }
 fn retain_with_alt(cands: &mut Cands, keep: &[bool]) {
     let mut alt = HashMap::new();

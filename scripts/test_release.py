@@ -1080,8 +1080,9 @@ class PartitionedReleaseTests(unittest.TestCase):
         self.evidence.mkdir(parents=True)
         self.identity = dict(commit='1'*40,version='0.16.1-beta.2',snapshot_id=self.snapshot.name,
                              run_id='123',run_attempt='2',test_input_fingerprint='c'*64)
-        self.bundle = dict(binaries=[dict(name=n, executable=f'test/{n}.exe', cases=['pass']) for n in ci.COSTS['core_seconds']],
-                           files={f'test/{n}.exe': ev.sha256(n.encode()) for n in ci.COSTS['core_seconds']},
+        suite=sorted(ci.core_suite_names())
+        self.bundle = dict(binaries=[dict(name=n, executable=f'test/{n}.exe', cases=['pass']) for n in suite],
+                           files={f'test/{n}.exe': ev.sha256(n.encode()) for n in suite},
                            skip_arguments=['--skip','platform_exception'],commit=self.identity['commit'])
         x64 = [self.row(n, 'ci;fast;full') for n in ci.FAST]
         x64 += self.mixed_rows('full', 'x64')
@@ -1205,8 +1206,9 @@ class PartitionedReleaseTests(unittest.TestCase):
     def test_full_fallback_partitions_exact_coverage_and_keeps_local_fixture_and_latency_order(self):
         self.assertEqual(len(self.plan['core']),6)
         planned = [n for p in self.plan['core'] for n in p['tests']]
-        self.assertEqual(len(planned),41)
-        self.assertEqual(planned.count('word_boost'),1)
+        suite=ci.core_suite_names()
+        self.assertEqual(len(planned),len(suite))
+        self.assertEqual(planned.count('learn_store'),1)
         holders=[p for p in self.plan['core'] if set(ci.LATENCY_ORDER)&set(p['tests'])]
         self.assertEqual([p['tests'] for p in holders],[list(ci.LATENCY_ORDER)])
         part=next(p for p in self.plan['native'] if 'full.native.x64' in p['tests'])
@@ -1214,18 +1216,18 @@ class PartitionedReleaseTests(unittest.TestCase):
         self.assertEqual(len([p for p in self.plan['matrix'] if p['phase']=='Verify']),4)
         report=self.write_evidence()
         native,core=self.verify(report)
-        self.assertEqual(len(core),41)
-        self.assertTrue(core['word_boost']['executed'])
+        self.assertEqual(len(core),len(suite))
+        self.assertTrue(core['learn_store']['executed'])
         self.assertEqual(len(report['subcases']),1)
         self.assertIn('windows-x64::fast.infrastructure',native)
         self.assertNotIn('windows-x64::release.ui.verify',native)
         self.assertEqual(report['evidence_mode'],'executed')
 
-    def test_core_plan_requires_word_boost_even_if_the_count_is_complete(self):
+    def test_core_plan_rejects_a_bundle_that_is_not_the_pinned_suite(self):
         bundle=copy.deepcopy(self.bundle)
-        word_boost=next(b for b in bundle['binaries'] if b['name']=='word_boost')
-        word_boost['name']='unexpected_suite'
-        with self.assertRaisesRegex(ValueError,'including word_boost'):
+        renamed=next(b for b in bundle['binaries'] if b['name']=='learn_store')
+        renamed['name']='unexpected_suite'
+        with self.assertRaisesRegex(ValueError,'pinned upstream suite'):
             ci.make_plan(self.inventories,self.identity,bundle)
 
     def test_aggregate_refuses_missing_duplicate_wrong_snapshot_attempt_and_changed_log(self):
@@ -1310,8 +1312,8 @@ class PartitionedReleaseTests(unittest.TestCase):
             for path,data in files.items():archive.writestr(path,data)
             archive.writestr('attestation.json',json.dumps(att))
         restored=ev.validate_archive(buffer.getvalue())
-        self.assertEqual(len(restored[2]),41)
-        self.assertTrue(restored[2]['word_boost'][0]['executed'])
+        self.assertEqual(len(restored[2]),len(ci.core_suite_names()))
+        self.assertTrue(restored[2]['learn_store'][0]['executed'])
         self.assertIn('Windows Release / CTest x86 1',restored[0]['required_jobs'])
 
 if __name__ == '__main__':
