@@ -36,6 +36,8 @@ public:
     bool commitReading(Snapshot&);
     bool prediction(bool enabled, Snapshot&);
     bool demote(bool enabled, Snapshot&);
+    // The first two arguments used to enable per-key punctuation. Those bits are gone;
+    // bit 0 is standalone tones, and scheme 1 punctuation stays in the composition.
     bool inputOptions(bool shift, bool plain, bool tones);
     bool punctuation(const std::wstring&, Snapshot&);
     bool smartInput(unsigned flags, Snapshot& out) { return action(9,out,{},flags); }
