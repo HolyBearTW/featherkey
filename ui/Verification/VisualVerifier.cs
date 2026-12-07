@@ -291,8 +291,24 @@ internal static class VisualVerifier
         var options = (Expander)settings.FindName("HalfPunctuationOptions");
         var keys = (ItemsControl)settings.FindName("HalfPunctuationKeys");
         var vm = settings.Vm;
-        var original = (vm.Keyboard, vm.HalfPunct, vm.Theme, vm.HasChanges, settings.AppWindow.Size);
+        var original = (vm.Keyboard, vm.HalfPunct, vm.Theme, vm.Interaction, vm.HasChanges, settings.AppWindow.Size);
+        var stock = (Controls.Segmented)settings.FindName("StockPunctuationLayout");
+        var layoutRow = (Controls.SettingRow)settings.FindName("PunctuationLayoutRow");
 
+        // Microsoft keys use the stock marks: the page still shows the settings, fixed and explained, never empty.
+        vm.Keyboard = 0;
+        vm.Interaction = 0;
+        vm.HalfPunct = true;
+        settings.ShowSection(MainWindow.Pages.Punctuation);
+        await Task.Delay(120);
+        settings.CaptureElement.UpdateLayout();
+        if (heading.ActualHeight <= 0 || card.ActualHeight <= 0 || stock.Visibility != Visibility.Visible || stock.IsEnabled
+            || string.IsNullOrEmpty(layoutRow.Description) || toggle.IsEnabled || options.Visibility != Visibility.Collapsed || !vm.HalfPunct)
+            throw new InvalidDataException("Microsoft keys must show the stock punctuation, disable half-width marks and keep the setting");
+        vm.Interaction = 1;
+        await Task.Delay(80);
+        if (stock.Visibility != Visibility.Collapsed || !string.IsNullOrEmpty(layoutRow.Description) || !toggle.IsEnabled)
+            throw new InvalidDataException("Space-selection keys must offer the punctuation choices");
         vm.Keyboard = 0;
         vm.HalfPunct = false;
         vm.Theme = 2;
@@ -322,7 +338,7 @@ internal static class VisualVerifier
         if (toggle.IsEnabled || options.Visibility != Visibility.Collapsed || !vm.HalfPunct)
             throw new InvalidDataException("Pinyin must hide the Zhuyin-only options and retain the setting");
         options.IsExpanded = false;
-        (vm.Keyboard, vm.HalfPunct, vm.Theme, vm.HasChanges) = (original.Keyboard, original.HalfPunct, original.Theme, original.HasChanges);
+        (vm.Keyboard, vm.HalfPunct, vm.Theme, vm.Interaction, vm.HasChanges) = (original.Keyboard, original.HalfPunct, original.Theme, original.Interaction, original.HasChanges);
         settings.AppWindow.Resize(original.Size);
         settings.ShowSection(MainWindow.Pages.General);
     }
