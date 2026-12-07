@@ -8,6 +8,10 @@ impl Engine {
     /// bit 29: the typed reading is the last candidate; bit 30: key scheme 1 keeps up to 127 units (128 sends the leading
     /// words) instead of upstream's 31. Other bits are reserved and must be 0.
     pub fn set_windows_input_options(&mut self, flags: u32) {
+        if !self.windows_punct_enabled && !self.windows_punct_custom {
+            self.punct = windows_default_punct();
+        }
+        self.windows_punct_enabled = true;
         self.windows_shifted_boundaries = true;
         self.windows_selection_learning = true;
         self.standalone_tones = flags & 1 != 0;
