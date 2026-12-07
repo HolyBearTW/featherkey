@@ -247,7 +247,7 @@ pub struct Engine {
     mutex: Option<HANDLE>,
     folder: PathBuf,
     epoch: String,
-    learning_stamp: Option<(u64, u64)>,
+    learning_stamp: [Option<(u64, u64)>; 2],
     learning_loaded: bool,
     privacy_allowed: bool,
     replaying: bool,
@@ -272,7 +272,7 @@ impl Default for Engine {
             mutex: None,
             folder: PathBuf::new(),
             epoch: String::new(),
-            learning_stamp: None,
+            learning_stamp: [None, None],
             learning_loaded: false,
             privacy_allowed: true,
             replaying: false,
@@ -636,10 +636,13 @@ impl Engine {
             }
         }
     }
-    fn store_stamp(&self) -> Option<(u64, u64)> {
-        std::fs::metadata(self.folder.join("learning.tsv"))
-            .ok()
-            .map(|m| (m.last_write_time(), m.file_size()))
+    /// The learning file and the confirmed-word file: a peer's write to either reopens the store.
+    fn store_stamp(&self) -> [Option<(u64, u64)>; 2] {
+        [
+            self.folder.join("learning.tsv"),
+            self.folder.join(crate::profile::CONFIRMED_WORDS).join("learning.tsv"),
+        ]
+        .map(|path| std::fs::metadata(path).ok().map(|m| (m.last_write_time(), m.file_size())))
     }
     fn end(&mut self) {
         if !self.privacy_allowed || self.replaying { return; }

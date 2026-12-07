@@ -224,6 +224,9 @@ pub fn clear_learning() -> Result<()> {
     clear_learning_from(&folder())
 }
 
+/// The core keeps confirmed words in this subfolder of the learning folder, in a store of its own.
+pub(crate) const CONFIRMED_WORDS: &str = "confirmed";
+
 fn clear_learning_from(folder: &Path) -> Result<()> {
     use shanjie_core::learn_store::{CORRUPT, FILE, TMP};
     use std::os::windows::fs::MetadataExt;
@@ -246,7 +249,7 @@ fn clear_learning_from(folder: &Path) -> Result<()> {
         let result = (|| -> Result<()> {
             fs::create_dir_all(folder)?;
             // A retained pre-rename file can otherwise be adopted at the next start.
-            for dir in learning_folders(folder) {
+            for dir in learning_folders(folder).into_iter().flat_map(|dir| [dir.join(CONFIRMED_WORDS), dir]) {
                 let metadata = match fs::symlink_metadata(&dir) {
                     Ok(metadata) => metadata,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -401,9 +404,11 @@ mod tests {
         let local = std::env::temp_dir().join(format!("shanjie-clear-legacy-{}", std::process::id()));
         let (old, new) = (local.join("Shanjie"), local.join("Featherkey"));
         for folder in [&old, &new] {
-            fs::create_dir_all(folder).unwrap();
-            for name in ["learning.tsv", "learning.tsv.tmp", "learning.tsv.corrupt"] {
-                fs::write(folder.join(name), folder.file_name().unwrap().to_str().unwrap()).unwrap();
+            for dir in [folder.clone(), folder.join(CONFIRMED_WORDS)] {
+                fs::create_dir_all(&dir).unwrap();
+                for name in ["learning.tsv", "learning.tsv.tmp", "learning.tsv.corrupt"] {
+                    fs::write(dir.join(name), folder.file_name().unwrap().to_str().unwrap()).unwrap();
+                }
             }
         }
         fs::write(old.join("personal.tsv"), "合成個人詞").unwrap();
@@ -412,8 +417,10 @@ mod tests {
         assert!(old.join("learning.tsv").is_file());
         clear_learning_from(&new).unwrap();
         for folder in [&old, &new] {
-            for name in ["learning.tsv", "learning.tsv.tmp", "learning.tsv.corrupt"] {
-                assert!(!folder.join(name).exists());
+            for dir in [folder.clone(), folder.join(CONFIRMED_WORDS)] {
+                for name in ["learning.tsv", "learning.tsv.tmp", "learning.tsv.corrupt"] {
+                    assert!(!dir.join(name).exists());
+                }
             }
         }
         let restart = std::process::Command::new(std::env::current_exe().unwrap())
