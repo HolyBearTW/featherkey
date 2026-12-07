@@ -186,7 +186,7 @@ function Assert-CoreShardEvidence([string]$ProjectRoot,$Snapshot,[string]$Eviden
         }
     }
     if(!$seen.SetEquals([string[]](Get-CoreTestNames $ProjectRoot))){throw 'Upstream core suite coverage is incomplete.'}
-    Write-Host 'PASS all 41 core test binaries: exact shard ownership, executed assertions, logs, source and snapshot hashes verified.'
+    Write-Host 'PASS the pinned core test binaries: exact shard ownership, executed assertions, logs, source and snapshot hashes verified.'
 }
 
 Export-ModuleMember -Function Get-CoreTestNames,Get-CoreSourceFingerprint,Get-CoreShardPlan,Assert-CoreShardPlan,New-CoreTestBundle,Assert-CoreTestBundle,Invoke-CoreTestShard,Assert-CoreShardEvidence
