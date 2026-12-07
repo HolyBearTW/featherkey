@@ -230,6 +230,26 @@ mod windows_composition_tests {
         assert_eq!(out.preedit,"你".repeat(MAX_SYLLABLES-2)+"我");
     }
     #[test]
+    fn composition_limit_sends_a_fixed_word_whole_and_keeps_the_cursor_on_its_text() {
+        let mut e = engine(false,true);
+        e.set_windows_input_options(1 << 30);
+        e.set_key_scheme(1).unwrap();
+        type_keys(&mut e,"su3cl3");
+        // Scheme 1 opens the list from the caret: from the start it offers the whole word.
+        e.key(Key::new(KeyKind::Home)).unwrap();
+        e.key(Key::new(KeyKind::Down)).unwrap();
+        e.pick(0).unwrap().unwrap(); // 你好 fixed at the front
+        for _ in 2..MAX_SYLLABLES-1 { type_keys(&mut e,"ji3"); }
+        e.key(Key::new(KeyKind::Left)).unwrap();
+        let out = type_keys(&mut e,"j3");
+        assert_eq!(out.commit,"你好","a fixed word goes whole");
+        assert_eq!(e.syls.len(),MAX_SYLLABLES-2);
+        assert_eq!(e.cursor,MAX_SYLLABLES-3,"the cursor stays after the inserted syllable");
+        assert!(out.preedit.starts_with("我") && out.preedit.ends_with("五我"));
+        let out = e.key(Key::new(KeyKind::Enter)).unwrap();
+        assert_eq!(out.commit.chars().count(),MAX_SYLLABLES-2);
+    }
+    #[test]
     fn enter_commits_only_through_the_cursor_when_enabled() {
         let mut e = engine(false,true);
         e.set_windows_input_options(1 << 21);
