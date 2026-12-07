@@ -26,7 +26,7 @@
 
 ### 開發版（nightly）
 
-[下載最新開發版](https://nightly.link/tavricccc/featherkey/workflows/nightly/main/Featherkey-Windows-Nightly.zip)：main 每次合入程式變更後自動建置，只做過封裝完整性檢查，沒有經過發布驗收，可能不穩定。壓縮檔內的 `nightly.txt` 記錄來源 commit。開發版顯示的是它所根據的版本號，下一個正式版或測試版發布時會照常提示更新。
+main 每次合入程式變更後自動建置，版本號是 `X.Y.Z-nightly.N`，只做過封裝完整性檢查，沒有經過發布驗收，可能不穩定。可以從 [Releases](https://github.com/tavricccc/featherkey/releases) 最新的開發版，或[這個固定連結](https://nightly.link/tavricccc/featherkey/workflows/nightly/main/Featherkey-Windows-Nightly.zip)下載。裝了開發版後，「關於」的「更新通道」會自動跟隨開發版，之後的開發版、測試版與正式版都會提示更新。0.17.0 之後的版本也可以在「關於」把通道改成「開發版」。
 
 ### 解除安裝
 
