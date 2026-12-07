@@ -13,9 +13,10 @@ int wmain(int argc,wchar_t** argv) {
     Preferences preferences;
     shanjie::Snapshot frame; frame.candidates = {L"你",L"妳"}; frame.selected = 0;
     ShanjieKey down{}; down.kind = 10;
-    assert(shanjie::windowsKey(down,frame,preferences).kind == 8);
+    // Scheme 1 is vertical: Down moves, and Tab stays for the core. Neither is rewritten as Right.
+    assert(shanjie::windowsKey(down,frame,preferences).kind == 10);
     ShanjieKey tab{}; tab.kind = 13;
-    assert(shanjie::windowsKey(tab,frame,preferences).kind == 8);
+    assert(shanjie::windowsKey(tab,frame,preferences).kind == 13);
     frame.prediction = true; frame.selected = -1; assert(shanjie::windowsKey(tab,frame,preferences).kind == 13);
     frame.prediction = false; frame.selected = 0;
     SpecialInput special;
