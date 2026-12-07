@@ -152,6 +152,47 @@ fn restored_symbol_candidates_enter_the_composition_from_an_idle_key() {
 }
 
 #[test]
+fn number_key_candidates_include_the_keys_zhuyin_and_symbol() {
+    let standard = Layout::Standard.symbol_of('8').unwrap().1;
+    let eten = Layout::Eten.symbol_of('8').unwrap().1;
+    let lex = Arc::new(Lexicon::parse(&format!("{standard} 啊 -1\n{eten} 啊 -1\n")).unwrap());
+    for (layout, label) in [(Layout::Standard, "standard"), (Layout::Eten, "eten")] {
+        let zhuyin = layout.symbol_of('8').unwrap().1.to_string();
+        let mut engine = Engine::with_lexicon(Arc::clone(&lex), layout);
+        engine.set_windows_input_options(1);
+        engine.set_key_scheme(1).unwrap();
+
+        let tone = engine.key(Key::ch(layout.key_of_tone('ˇ').unwrap(), 0)).unwrap();
+        assert_eq!(tone.preedit, "ˇ", "{label}");
+        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        for want in ["ˇ", "3", "#"] {
+            assert!(opened.candidates.iter().any(|word| word == want), "{label} ˇ missing {want} in {:?}", opened.candidates);
+        }
+        engine.reset(ResetMode::Discard);
+
+        let digit = engine.insert_windows_punctuation("8").unwrap();
+        assert_eq!(digit.preedit, "8", "{label}");
+        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        for want in ["8", zhuyin.as_str(), "*"] {
+            assert!(opened.candidates.iter().any(|word| word == want), "{label} 8 missing {want} in {:?}", opened.candidates);
+        }
+        engine.reset(ResetMode::Discard);
+
+        let star = engine.key(Key::ch('8', MOD_SHIFT)).unwrap();
+        assert_eq!(star.preedit, "*", "{label}");
+        let mut opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        let mut listed = opened.candidates.clone();
+        while (opened.first as usize + opened.candidates.len()) < opened.total as usize {
+            opened = engine.page(1).unwrap().unwrap();
+            listed.extend(opened.candidates.iter().cloned());
+        }
+        for want in ["*", "8", zhuyin.as_str()] {
+            assert!(listed.iter().any(|word| word == want), "{label} * missing {want} in {listed:?}");
+        }
+    }
+}
+
+#[test]
 #[ignore = "Reads shipping F32 models; the mixed-input CTest delegate runs Windows model regressions"]
 fn school_word_boost_reaches_windows_models_without_changing_general_phrases() {
     let data = test_data_root();
