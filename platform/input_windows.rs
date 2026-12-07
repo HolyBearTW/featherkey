@@ -126,7 +126,12 @@ impl Engine {
         let Some(mut cands) = self.cands.take() else { return };
         let plain = cands.short.is_none() && cands.zh.is_none() && cands.dalt.is_none() && cands.mixed.is_none()
             && cands.rows.is_empty() && !cands.list.is_empty();
-        let length = cands.list.first().map_or(0, |item| item.1);
+        // A confirmed word put first keeps the original letters over the span of the item it displaced.
+        let preferred = cands.list.first().is_some_and(|(word, length)| {
+            let (start, end) = self.cand_span(cands.anchor_start, *length);
+            self.syls.get(start..end).is_some_and(|reading| self.windows_confirmed.has(reading, word))
+        });
+        let length = cands.list.get(usize::from(preferred)).or(cands.list.first()).map_or(0, |item| item.1);
         let (start,end) = self.cand_span(cands.anchor_start, length);
         if !plain || end > self.syls.len() || start >= end || (start..end).any(|index| self.is_punct(index)) {
             self.cands = Some(cands);
@@ -141,7 +146,7 @@ impl Engine {
             let original: Option<Vec<_>> = (start..end).map(|i| self.typed_literals.get(&i).cloned()).collect();
             if let Some(original) = original {
                 let text = original.concat();
-                let index = (cands.sel + 1).min(cands.list.len());
+                let index = (cands.sel + 1 + usize::from(preferred)).min(cands.list.len());
                 insert_with_alt(&mut cands, index, (text.clone(),length));
                 cands.literals.insert(index,WindowsLiteralCandidate { text,start,end });
             }
