@@ -9,8 +9,8 @@
         </Grid.Resources>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Grid x:Name="AppTitleBar" Height="48" Padding="20,0,8,0" Background="Transparent"><TextBlock x:Name="TitleText" Visibility="Collapsed"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"><Button Style="{StaticResource SjIconButton}" Click="MinimizeWindow" ToolTipService.ToolTip="最小化" AutomationProperties.Name="最小化"><controls:Icon Glyph="minus" Width="16" Height="16"/></Button><Button Style="{StaticResource SjIconButton}" Click="CloseWindow" ToolTipService.ToolTip="關閉" AutomationProperties.Name="關閉"><controls:Icon Glyph="close" Width="16" Height="16"/></Button></StackPanel></Grid>
-        <ScrollViewer Grid.Row="1" Padding="40,0,40,16">
-            <Grid>
+        <ScrollViewer Grid.Row="1" Padding="40,0,40,0">
+            <Grid Margin="0,0,0,16">
                 <StackPanel x:Name="WelcomePage" Spacing="10">
                     <Image Source="ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png" Width="72" Height="72" Margin="0,8,0,6"/>
                     <TextBlock x:Name="WelcomeTitle" Text="安裝輕羽注音" Style="{StaticResource SetupTitle}"/>

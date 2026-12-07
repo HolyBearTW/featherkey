@@ -84,8 +84,13 @@ fn restored_symbol_candidates_are_editable_in_both_schemes() {
 }
 
 #[test]
-fn restored_symbol_candidates_expand_composed_ascii_without_claiming_idle_keys() {
+fn restored_symbol_candidates_enter_the_composition_from_an_idle_key() {
     let lex = Arc::new(Lexicon::parse("ㄋㄧˇ 你 -1\n").unwrap());
+    let mut upstream = Engine::with_lexicon(Arc::clone(&lex), Layout::Standard);
+    upstream.set_key_scheme(1).unwrap();
+    let passed = upstream.key(Key::ch('\\', 0)).unwrap();
+    assert!(!passed.handled && passed.preedit.is_empty() && passed.commit.is_empty(), "upstream K8 still passes the key on");
+
     let mut engine = Engine::with_lexicon(lex, Layout::Standard);
     engine.set_windows_input_options(0);
     engine.set_key_scheme(1).unwrap();
@@ -94,12 +99,25 @@ fn restored_symbol_candidates_expand_composed_ascii_without_claiming_idle_keys()
         ('8', MOD_SHIFT, "*", "★"),
         ('\\', MOD_SHIFT, "|", "↕"),
         ('\\', 0, "\\", "↖"),
+        ('=', 0, "=", "≠"),
+        ('[', 0, "[", "「"),
+        (']', 0, "]", "」"),
+        ('=', MOD_SHIFT, "+", "±"),
         ('4', MOD_SHIFT, "$", "€"),
     ] {
         engine.reset(ResetMode::Discard);
         let key = Key::ch(keycap, modifiers);
-        let idle = engine.key(key).unwrap();
-        assert!(!idle.handled && idle.preedit.is_empty() && idle.commit.is_empty());
+        let inserted = engine.key(key).unwrap();
+        assert!(inserted.handled && inserted.commit.is_empty(), "{mark} stays in the composition");
+        assert_eq!(inserted.preedit, mark);
+        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        assert_eq!(opened.candidates[0], mark);
+        let index = opened.candidates.iter().position(|word| word == alternative)
+            .unwrap_or_else(|| panic!("{mark} candidates: {:?}", opened.candidates));
+        assert_eq!(engine.pick(index).unwrap().unwrap().preedit, alternative);
+        assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, alternative);
+
+        engine.reset(ResetMode::Discard);
         engine.insert_windows_punctuation("。").unwrap();
         let inserted = engine.key(key).unwrap();
         assert_eq!(inserted.preedit, format!("。{mark}"));
@@ -116,6 +134,9 @@ fn restored_symbol_candidates_expand_composed_ascii_without_claiming_idle_keys()
         assert_eq!(engine.pick(index).unwrap().unwrap().preedit, format!("。{alternative}"));
         assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, format!("。{alternative}"));
     }
+
+    engine.reset(ResetMode::Discard);
+    assert_eq!(engine.key(Key::ch('-', 0)).unwrap().preedit, "ㄦ", "the main-keyboard minus stays Zhuyin");
 
     for (mark, full, alternative) in [("-", "－", "→"), ("/", "／", "↗")] {
         engine.reset(ResetMode::Discard);

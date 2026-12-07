@@ -36,8 +36,8 @@
                     <Button Style="{StaticResource SjIconButton}" Click="CloseWindow" ToolTipService.ToolTip="關閉" AutomationProperties.Name="關閉"><controls:Icon Glyph="close" Width="16" Height="16"/></Button>
                 </StackPanel>
             </Grid>
-            <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="24,0,24,24" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="0,-12,0,0">
+            <ScrollViewer x:Name="ContentScroll" Grid.Row="1" Padding="24,0,24,0" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="0,-12,0,24">
                     <StackPanel x:Name="General">
                         <TextBlock Text="操作預設" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
