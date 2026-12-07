@@ -1,15 +1,5 @@
-From 82d2820c82bf52823608a7a2dc110445454fb885 Mon Sep 17 00:00:00 2001
-From: Nanako Tsai <nanakotsai@nyanako.com>
-Date: Fri, 4 Dec 2026 13:05:55 +0000
-Subject: [PATCH] feat(lexicon): add six words from the typo reports to manual words
-
-Source: https://github.com/Nanako0129/BopoMola/pull/244
-Merged source: 8d523b579566f3bb04170bee2a912f24cbd8efdf
-
-Backport the source readings and generated overlay rows without changing the original entries.
----
-
 diff --git a/data/lexicon/overlay-add.tsv b/data/lexicon/overlay-add.tsv
+index 4fb79c0..0f45166 100644
 --- a/data/lexicon/overlay-add.tsv
 +++ b/data/lexicon/overlay-add.tsv
 @@ -381630,6 +381630,16 @@
@@ -30,6 +20,7 @@ diff --git a/data/lexicon/overlay-add.tsv b/data/lexicon/overlay-add.tsv
  ㄅㄨˊ-ㄧˋ-ㄨㄞˋ	不意外	-6.79116568	slang
  ㄨㄣˇ-ㄌㄜ˙	穩了	-6.42149945	slang
 diff --git a/data/lexicon/overlay-manual.tsv b/data/lexicon/overlay-manual.tsv
+index cc6f590..0460cb2 100644
 --- a/data/lexicon/overlay-manual.tsv
 +++ b/data/lexicon/overlay-manual.tsv
 @@ -120,3 +120,11 @@
@@ -45,7 +36,7 @@ diff --git a/data/lexicon/overlay-manual.tsv b/data/lexicon/overlay-manual.tsv
 +偽造	ㄨㄟˇ ㄗㄠˋ	錯字回報第 187 列，使用者照這個讀音打（補讀音，基底只有 ㄨㄟˋ ㄗㄠˋ）
 +哇靠	ㄨㄚ˙ ㄎㄠˋ	錯字回報第 25 列，使用者照這個讀音打（補讀音，基底只有 ㄨㄚ ㄎㄠˋ）
 diff --git a/eval/golden/digits-pred.txt b/eval/golden/digits-pred.txt
-index ba98adc0..a24fa93a 100644
+index ba98adc..a24fa93 100644
 --- a/eval/golden/digits-pred.txt
 +++ b/eval/golden/digits-pred.txt
 @@ -1,7 +1,7 @@
@@ -58,7 +49,7 @@ index ba98adc0..a24fa93a 100644
  # generated on Darwin arm64, python 3.15.2
  # format: `## <n>\tleft=\tdigits=\tsyms=\tv=`, then `<rank>\t<word>\t<score repr>` per item; syms are the unfinished symbols (none: the row of a finished digit run)
 diff --git a/eval/golden/digits-reorder.txt b/eval/golden/digits-reorder.txt
-index 3dcf4b53..85e007f6 100644
+index 3dcf4b5..85e007f 100644
 --- a/eval/golden/digits-reorder.txt
 +++ b/eval/golden/digits-reorder.txt
 @@ -1,7 +1,7 @@
@@ -80,7 +71,7 @@ index 3dcf4b53..85e007f6 100644
  ## 5	left=	keys=.2␣⏎	chars=
  0	.	flush=0	ctx=<s>	buf=.	splits=1,0,-2.832168138665657;0,1,-2.9413392044873365	choice=1,0	cls=D
 diff --git a/eval/golden/digits-score.txt b/eval/golden/digits-score.txt
-index 35bfa057..f84dfbe4 100644
+index 35bfa05..f84dfbe 100644
 --- a/eval/golden/digits-score.txt
 +++ b/eval/golden/digits-score.txt
 @@ -1,7 +1,7 @@
@@ -129,6 +120,7 @@ index 35bfa057..f84dfbe4 100644
  3	3	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZZ
  4	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZZS
 diff --git a/eval/golden/s2-lm-dev302-top1.tsv b/eval/golden/s2-lm-dev302-top1.tsv
+index 21fe675..0fc90cc 100644
 --- a/eval/golden/s2-lm-dev302-top1.tsv
 +++ b/eval/golden/s2-lm-dev302-top1.tsv
 @@ -273,7 +273,7 @@
@@ -149,18 +141,22 @@ diff --git a/eval/golden/s2-lm-dev302-top1.tsv b/eval/golden/s2-lm-dev302-top1.t
  我想參考蘋果原生的介面	我想參考蘋果原生的介面
  所以我認為針對高延遲的部分可以在使用者輸入完用一個快速鍵自動校正	所以我認為針對高延遲的部分可以在使用者輸入完用一個快速鍵自動校正
 diff --git a/eval/golden/s2h-lm-context.txt b/eval/golden/s2h-lm-context.txt
+index 5ead832..12879da 100644
 --- a/eval/golden/s2h-lm-context.txt
 +++ b/eval/golden/s2h-lm-context.txt
 @@ -1,6 +1,6 @@
 -## dev302  lm-chat+ctx+kn:880ee87c:θ1:β1+tri:24ee8645  {'n': 302, 'top1': 249, 'oracle@64': 300, 'top1_sha256': '3f8a405ff0de1a327f6bfa1935b10bf24cd54b15305c1cf79b09d406da9de17c'}
 +## dev302  lm-chat+ctx+kn:880ee87c:θ1:β1+tri:24ee8645  {'n': 302, 'top1': 251, 'oracle@64': 302, 'top1_sha256': 'c28146c23c603af6a1d02cba1493ef9e5dde51050f6db101e1c72c1d7c7605be'}
  ## typing76  lm-chat+ctx+kn:880ee87c:θ1:β1+tri:24ee8645  {'n': 76, 'top1': 70, 'oracle@64': 75, 'top1_sha256': '0b9e970b7ed1c0897711257c45ceb0e6dc7c9d8458fc3747a46d96ee752deed9'}
- ## user-reported  lm-chat+ctx+kn:880ee87c:θ1:β1+tri:24ee8645  {'n': 201, 'top1': 111, 'oracle@64': 195, 'top1_sha256': '34e7094839ee6ef79f45de9f85336e6a2869a459049b7ee124cb0fbabb4530fc'}
+-## user-reported  lm-chat+ctx+kn:880ee87c:θ1:β1+tri:24ee8645  {'n': 202, 'top1': 111, 'oracle@64': 196, 'top1_sha256': '7319c1de12011fdea6e7b6ef49ca9e47271c5a8973cb0007ef694bc425f98ef6'}
 -## dev302  lm-formal+ctx+kn:880ee87c:θ1:β0.75+tri:34305a2d  {'n': 302, 'top1': 260, 'oracle@64': 300, 'top1_sha256': '3c6f177cdd786ae2b28c852a065e99318bc22693c1a87bbc8b7f6f1386dee66c'}
++## user-reported  lm-chat+ctx+kn:880ee87c:θ1:β1+tri:24ee8645  {'n': 202, 'top1': 116, 'oracle@64': 201, 'top1_sha256': '3f810e7ea52d8657563998a73cc1db4f50e963dabe2b819c4ad9311b9e2d8393'}
 +## dev302  lm-formal+ctx+kn:880ee87c:θ1:β0.75+tri:34305a2d  {'n': 302, 'top1': 261, 'oracle@64': 302, 'top1_sha256': '6fa7d20e6c865e3a859c8963529c59c9addc977b1c11d70c6a6996631f3303b8'}
  ## typing76  lm-formal+ctx+kn:880ee87c:θ1:β0.75+tri:34305a2d  {'n': 76, 'top1': 69, 'oracle@64': 75, 'top1_sha256': '0d5dbcbb7f2913a8f8a98c6cb30a7ad0d75791f9ac6966fa63c58d7828c306a9'}
- ## user-reported  lm-formal+ctx+kn:880ee87c:θ1:β0.75+tri:34305a2d  {'n': 201, 'top1': 121, 'oracle@64': 195, 'top1_sha256': '72e03eef2bbbcccb30869763a5aa411d4ba5e2d9ffc5b19abdb1f3cb369f95d2'}
+-## user-reported  lm-formal+ctx+kn:880ee87c:θ1:β0.75+tri:34305a2d  {'n': 202, 'top1': 121, 'oracle@64': 196, 'top1_sha256': 'e17f21e4241761f21131ef3abb31c880bc28119757a47946d67757a8a1ec07f1'}
++## user-reported  lm-formal+ctx+kn:880ee87c:θ1:β0.75+tri:34305a2d  {'n': 202, 'top1': 125, 'oracle@64': 201, 'top1_sha256': 'b1dbff7be7bb37adfe22e6614a9b8ae772156f44b9618f0d5ef47fe559037953'}
 diff --git a/eval/golden/s2r-probe-top1.tsv b/eval/golden/s2r-probe-top1.tsv
+index d8a932d..7037b73 100644
 --- a/eval/golden/s2r-probe-top1.tsv
 +++ b/eval/golden/s2r-probe-top1.tsv
 @@ -53,7 +53,7 @@

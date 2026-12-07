@@ -46,10 +46,10 @@ function Get-VerificationImpact([string]$Path) {
         '^(scripts/(release|release_artifacts|release_ci|release_evidence|test_release)\.py|\.github/workflows/(release(?:-windows)?|ci)\.yml|\.github/actions/release-(?:setup|snapshot)/action\.yml|scripts/(cargo-cache-key|cargo-input-cache|runner-diagnostics|release-pipeline|test|verify-(changed|selection))\.ps1|scripts/(core-shards|release-ci|test-plan)\.psm1|scripts/release-costs\.json|tests/(test_infrastructure|release_guard|release_parallel)\.ps1)$' {
             $labels=@('test-framework');$reason='Selection and release transaction self-tests; no product build.';break
         }
-        '^(platform/(candidates_windows|composition_windows|input_windows|key_options_windows|learning_windows|mapped_array|mapped_lm|map_model|resident_windows|selection_journal_windows|selection_learning_windows|smart_input_windows|word_set_windows)\.rs|scripts/prepare-(core|lm|candidates|keys|smart-input|selection-learning|resident|memory|english)\.ps1)$' {
+        '^(platform/(composition_windows|input_windows|key_options_windows|lexicon_windows|resident_windows|selection_journal_windows|selection_learning_windows|smart_input_windows|word_set_windows)\.rs|scripts/prepare-(core|lm|candidates|keys|smart-input|selection-learning|resident|memory|english)\.ps1)$' {
             $labels=@('rust','core','english','submission');$reason='Prepared core implementation retains core regressions; G05 remains a separately requested special test.';break
         }
-        '^platform/(candidates_windows|input_windows|key_options_windows|smart_input_windows)_ffi\.rs$' {
+        '^platform/(input_windows|key_options_windows|smart_input_windows)_ffi\.rs$' {
             $labels=@('rust','core','english','submission');$reason='Preserve upstream platform selection: Rust, core, mixed input, English/submission; latency is additional.';break
         }
         '^(windows/src/(word_helper|word_popup|selection_text)\.rs|windows/src/tsf/add_word\.rs|tests/(add_word_popup|popup_lifecycle)\.cpp|scripts/verify-add-word\.ps1)$' {
@@ -127,7 +127,7 @@ function Get-VerificationExceptions {
         @{id='update-probes';script='verify-update.ps1';category='conditional';pattern='^windows/src/(tsf/(keys|focus_handoff|service)\.rs$|broker(\.rs$|/)|bin/shanjie-core-check\.rs$)|^tests/caps_lock\.cpp$|^scripts/verify-update\.ps1$';scope='verify-update.ps1 tests Caps Lock/field/immediate-input and resident-core probes, not an installer update. Compare its configurations with actual CTest evidence first. It has no scenario/architecture filter: identify the remaining need and duplication explicitly; do not automatically rerun it.'}
         @{id='no-admin-wrapper';script='verify-no-admin.ps1';category='wrapper';pattern='^scripts/verify-no-admin\.ps1$';scope='verify-no-admin.ps1 is a composite wrapper, not an extra assertion suite. Matching successful RELEASE cases in the same non-elevated environment need no wrapper rerun; use CTest for any missing required cases. A different privilege/environment claim still needs separate evidence.'}
         @{id='engine-measurement';script='measure-engine.ps1';category='required-extra';pattern=$null;scope='IPC/key latency is required for key/core-request changes; core-suite and TSF correctness are not equivalent.'}
-        @{id='tinylm-comparison';script='measure-tinylm-compare.ps1';category='conditional';pattern='^(MODEL-SOURCES\.json$|UPSTREAM\.json$|data/model-[^/]+\.json$|scripts/prepare-(lm|models)\.ps1$|upstream/shanjie($|/core/|/cli/)|platform/(candidates_windows|composition_windows|input_windows|key_options_windows|learning_windows|mapped_array|mapped_lm|map_model|resident_windows|selection_journal_windows|selection_learning_windows|smart_input_windows|word_set_windows)\.rs$|scripts/measure-tinylm-compare\.ps1$|windows/src/bin/shanjie-model-check\.rs$)';scope='Review actual old/new model or shipping-bundle comparisons when model, sidefiles, decoding algorithm or comparison tool changes, or explicitly requested. This is conditional, not an automatic RELEASE benchmark. DecodeWarmup is an explicit decision experiment, not a recurring release requirement; IPC latency remains separate.'}
+        @{id='tinylm-comparison';script='measure-tinylm-compare.ps1';category='conditional';pattern='^(MODEL-SOURCES\.json$|UPSTREAM\.json$|data/model-[^/]+\.json$|scripts/prepare-(lm|models)\.ps1$|upstream/shanjie($|/core/|/cli/)|platform/(composition_windows|input_windows|key_options_windows|lexicon_windows|resident_windows|selection_journal_windows|selection_learning_windows|smart_input_windows|word_set_windows)\.rs$|scripts/measure-tinylm-compare\.ps1$|windows/src/bin/shanjie-model-check\.rs$)';scope='Review actual old/new model or shipping-bundle comparisons when model, sidefiles, decoding algorithm or comparison tool changes, or explicitly requested. This is conditional, not an automatic RELEASE benchmark. DecodeWarmup is an explicit decision experiment, not a recurring release requirement; IPC latency remains separate.'}
         @{id='test-entry';script='test.ps1';category='dispatcher';pattern=$null;scope='Canonical CMake/CTest planner and report entry, not another assertion suite.'}
         @{id='changed-entry';script='verify-changed.ps1';category='dispatcher';pattern=$null;scope='Compatibility entry delegates to test.ps1 and the shared impact policy.'}
         @{id='selection-api';script='verify-selection.ps1';category='dispatcher';pattern=$null;scope='Pure compatibility API imports test-plan.psm1; exercised by fast.infrastructure.'}
@@ -206,7 +206,7 @@ function Get-EnglishKeyCases {
     foreach($mode in 1,2){$cases+=,@($mode,'shift-caps-zh',1,1)}
     foreach($mode in 1,2){$cases+=,@($mode,'shift',1,1)}
     $cases+=,@(1,'shift',1,1,0);$cases+=,@(1,'shift-caps-zh',1,1,0)
-    $cases+=,@(2,'shift-caps',1,1)
+    $cases+=,@(2,'shift-caps',1,1);$cases+=,@(2,'shift-unit',1,1)
     $cases+=,@(2,'mixed-words',1,1);$cases+=,@(2,'mixed-words-shanjie',1,0)
     $cases+=,@(1,'eten',2,1);$cases+=,@(0,'partial',1,1);$cases+=,@(0,'whole',1,0);$cases+=,@(0,'candidate',1,1)
     foreach($keyboard in 1,3,4){$cases+=,@(0,'backquote',$keyboard,1)}
@@ -221,11 +221,11 @@ function Get-EnglishKeyCases {
 
 function Get-SubmissionCases([int]$Keyboard) {
     $prefix=if($Keyboard -eq 1){'SU3'}else{'NE3'}
-    $cases=@(@('commit','ADB','adb'),@('commit','XYZ','xyz'),@('commit',$prefix,'你'),@('commit',($prefix+'ADB'),'你adb'),@('commit',('A'*96),('a'*96)),@('cancel','ADB',''),@('focus','ADB','adb'),@('toggle','ADB','adb'),@('refresh','ADB','adb'),@('return','ADB','adb'),@('cancel-generation','ADB',''),@('deactivate','ADB','adb'),@('refresh-twice','ADB','adb'),@('busy','A','adb'),@('busy-epoch','A','adb'),@('busy-cancel','A',''),@('busy-focus','A','a'),@('busy-expire','A','adb'),@('busy-pick',$prefix,'妳'),@('busy-mouse',$prefix,'妳'),@('retire-write-fail','ADB','adb'),@('retire-request-fail','ADB','adb'),@('retire-escape','ADB','adb'),@('retire-deactivate','ADB','adb'),@('retire-stale','ADB','adb'))
+    $cases=@(@('commit','ADB','adb'),@('commit','XYZ','xyz'),@('commit',$prefix,'你'),@('commit',($prefix+'ADB'),'你adb'),@('shift-commit',$prefix,'你'),@('commit',('A'*96),('a'*96)),@('cancel','ADB',''),@('focus','ADB','adb'),@('toggle','ADB','adb'),@('refresh','ADB','adb'),@('return','ADB','adb'),@('cancel-generation','ADB',''),@('deactivate','ADB','adb'),@('refresh-twice','ADB','adb'),@('busy','A','adb'),@('busy-epoch','A','adb'),@('busy-cancel','A',''),@('busy-focus','A','a'),@('busy-expire','A','adb'),@('busy-pick',$prefix,'妳'),@('busy-mouse',$prefix,'妳'),@('retire-write-fail','ADB','adb'),@('retire-request-fail','ADB','adb'),@('retire-escape','ADB','adb'),@('retire-deactivate','ADB','adb'),@('retire-stale','ADB','adb'))
     $cases += @(@('async-keys',$prefix,'你'),@('async-keys',$prefix,'你',0,'shanjie'),@('rebuild-pipe',$prefix,'波尼'),@('segment',$prefix,('你'*8)))
     foreach($mix in 1,2) {
         foreach($interaction in 'windows','shanjie') {
-            $cases+=,@('candidate-options-pipe',$(if($Keyboard -eq 1){'XU4'}else{'LE4'}),'10',$mix,$interaction)
+            $cases+=,@('candidate-options-pipe',$(if($Keyboard -eq 1){'XU4'}else{'LE4'}),'9',$mix,$interaction)
         }
     }
     foreach($mix in 1,2) {
@@ -259,7 +259,7 @@ function Get-SubmissionCases([int]$Keyboard) {
             }
         }
     }
-    if($Keyboard -eq 1) { $cases+=,@('candidate-mouse','XU4','10',0,'windows') }
+    if($Keyboard -eq 1) { $cases+=,@('candidate-mouse','XU4','9',0,'windows') }
     return ,$cases
 }
 
