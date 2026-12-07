@@ -82,6 +82,31 @@ internal static class SetupVerifier
             using (var chosen = new UpdateService("0.15.4-beta.2", data[0], uri)) Check(chosen.Channel == UpdateChannel.Prerelease, "A manual channel choice was lost on upgrade");
             File.WriteAllText(Path.Combine(data[0], "update-channel.txt"), "stable");
             using (var kept = new UpdateService("0.15.4-beta.2", data[0], uri)) Check(kept.Channel == UpdateChannel.Stable, "A beta build overrode the manual stable choice");
+
+            // Nightly builds reach only the nightly channel; it also offers a newer beta and the stable release.
+            body = $"[{Release("0.15.3", false)},{Release("0.15.4-beta.1", true)},{Release("0.15.4-nightly.7", true)}]";
+            File.WriteAllText(Path.Combine(data[0], "update-channel.txt"), "prerelease");
+            using (var tester = new UpdateService("0.15.3", data[0], uri))
+            {
+                await tester.CheckAsync(CancellationToken.None);
+                Check(tester.Choices.Count == 1 && tester.Latest?.Version == "0.15.4-beta.1", "The beta channel offered a nightly build");
+                Check(tester.SetChannel(UpdateChannel.Nightly), "Channel could not be switched to nightly");
+                await tester.CheckAsync(CancellationToken.None);
+                Check(tester.Latest is { Nightly: true, Version: "0.15.4-nightly.7", Label: "開發版" }, "The nightly channel did not offer the nightly build");
+            }
+            using (var again = new UpdateService("0.15.3", data[0], uri)) Check(again.Channel == UpdateChannel.Nightly, "The nightly channel was not remembered");
+            // data[1] has no manual channel choice, so the channel follows the running build.
+            Check(!File.Exists(Path.Combine(data[1], "update-channel.txt")), "The second profile already has a channel choice");
+            body = $"[{Release("0.15.4-nightly.7", true)},{Release("0.15.4-nightly.9", true)}]";
+            using (var nightly = new UpdateService("0.15.4-nightly.7", data[1], uri))
+            {
+                Check(nightly.Channel == UpdateChannel.Nightly, "A nightly build did not default to the nightly channel");
+                await nightly.CheckAsync(CancellationToken.None);
+                Check(nightly.Latest?.Version == "0.15.4-nightly.9", "A nightly build was not offered the next nightly");
+                body = $"[{Release("0.15.4-nightly.9", true)},{Release("0.15.4", false)}]";
+                await nightly.CheckAsync(CancellationToken.None);
+                Check(nightly.Choices.Count == 1 && nightly.Latest is { Version: "0.15.4", Prerelease: false }, "The stable release did not replace the older nightly");
+            }
         }
         finally
         {
@@ -148,12 +173,12 @@ internal static class SetupVerifier
         Check(SetupEvent.Parse("not json") is null && SetupEvent.Parse("""{"status":"started"}""") is null, "Malformed progress lines were accepted");
 
         // Update ordering: a beta is newer than the stable release before it and older than its own stable release.
-        string[] ascending = ["0.15.3", "0.15.4-beta.1", "0.15.4-beta.2", "0.15.4-beta.10", "0.15.4", "0.15.10", "0.16.0"];
+        string[] ascending = ["0.15.3", "0.15.4-beta.1", "0.15.4-beta.2", "0.15.4-beta.10", "0.15.4-nightly.3", "0.15.4-nightly.12", "0.15.4", "0.15.10", "0.16.0"];
         for (int i = 0; i < ascending.Length; i++)
             for (int j = 0; j < ascending.Length; j++)
                 Check(Math.Sign(UpdateService.Compare(ascending[i], ascending[j])) == Math.Sign(i.CompareTo(j)), $"Version order wrong: {ascending[i]} vs {ascending[j]}");
         var running = UpdateService.RunningVersion();
-        Check(System.Text.RegularExpressions.Regex.IsMatch(running, @"^\d+\.\d+\.\d+(-beta\.\d+)?$"), $"Running version has an unexpected format: {running}");
+        Check(System.Text.RegularExpressions.Regex.IsMatch(running, @"^\d+\.\d+\.\d+(-(beta|nightly)\.\d+)?$"), $"Running version has an unexpected format: {running}");
         await CheckUpdateChannels();
         CheckUpdateNotice();
         await CaptureUpdateCard(output);

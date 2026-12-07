@@ -12,17 +12,20 @@ namespace Shanjie_UI.Setup;
 /// Ready：已下載並核對，等使用者按「安裝更新」；Failed：這一步失敗（原因在 Error）。</summary>
 internal enum UpdateState { Idle, Checking, UpToDate, Available, Downloading, Ready, Failed }
 
-/// <summary>Stable：只看正式版；Prerelease：另外列出比正式版新的測試版。</summary>
-internal enum UpdateChannel { Stable, Prerelease }
+/// <summary>Stable：只看正式版；Prerelease：另外列出比正式版新的測試版；Nightly：測試版之外再加 main 自動建置的開發版。</summary>
+internal enum UpdateChannel { Stable, Prerelease, Nightly }
 
 internal sealed record UpdateRelease(string Version, string Notes, DateTimeOffset PublishedAt, long SizeBytes, string PageUrl, bool Prerelease)
 {
     internal Uri Package { get; init; } = null!;
     internal Uri Sums { get; init; } = null!;
+    /// <summary>main 自動建置的 X.Y.Z-nightly.N；也是 GitHub 的 pre-release，但只給開發版通道。</summary>
+    internal bool Nightly => UpdateService.IsNightly(Version);
+    internal string Label => Nightly ? "開發版" : Prerelease ? "測試版" : "正式版";
 }
 
 /// <summary>
-/// 從正式 repo 的 GitHub Releases 取比目前新的最新正式版與最新測試版（pre-release，只在比正式版新時列出），使用者選一個；下載單檔安裝程式並核對 Release 附的 SHA-256，
+/// 從正式 repo 的 GitHub Releases 取比目前新的最新正式版與最新測試版或開發版（pre-release，只在比正式版新時列出），使用者選一個；下載單檔安裝程式並核對 Release 附的 SHA-256，
 /// 再以 <c>--auto-update</c> 啟動：安裝視窗自己裝完並開啟新版設定。做法參考 Pane 的 UpdateService。
 /// </summary>
 internal sealed class UpdateService : IDisposable
@@ -65,7 +68,7 @@ internal sealed class UpdateService : IDisposable
         http.Timeout = TimeSpan.FromMinutes(10);
     }
 
-    /// <summary>執行中的版本；測試版保留 -beta.N 後綴（去掉 + 之後的組建資訊），否則更新檢查會把 beta.1 當成正式版。</summary>
+    /// <summary>執行中的版本；測試版與開發版保留 -beta.N／-nightly.N 後綴（去掉 + 之後的組建資訊），否則更新檢查會把它們當成正式版。</summary>
     internal static string RunningVersion()
     {
         var assembly = typeof(UpdateService).Assembly;
@@ -75,15 +78,16 @@ internal sealed class UpdateService : IDisposable
         return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
     }
 
-    /// <summary>讀 update-channel.txt；沒有檔案時，執行中的是測試版就預設測試版通道，否則正式版。</summary>
+    /// <summary>讀 update-channel.txt；沒有檔案時跟隨執行中的版本：開發版預設開發版通道、測試版預設測試版通道，否則正式版。</summary>
     UpdateChannel LoadChannel()
     {
         try
         {
-            if (File.Exists(channelFile)) return File.ReadAllText(channelFile).Trim() == "prerelease" ? UpdateChannel.Prerelease : UpdateChannel.Stable;
+            if (File.Exists(channelFile))
+                return File.ReadAllText(channelFile).Trim() switch { "prerelease" => UpdateChannel.Prerelease, "nightly" => UpdateChannel.Nightly, _ => UpdateChannel.Stable };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        return CurrentVersion.Contains('-') ? UpdateChannel.Prerelease : UpdateChannel.Stable;
+        return IsNightly(CurrentVersion) ? UpdateChannel.Nightly : CurrentVersion.Contains('-') ? UpdateChannel.Prerelease : UpdateChannel.Stable;
     }
 
     /// <summary>切換通道並寫入檔案；寫入失敗時這次執行仍使用新通道。檢查或下載中不切換。舊通道的選擇一併清掉，重新檢查失敗時才不會下載到它。</summary>
@@ -94,7 +98,7 @@ internal sealed class UpdateService : IDisposable
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(channelFile)!);
-            File.WriteAllText(channelFile, channel == UpdateChannel.Prerelease ? "prerelease" : "stable");
+            File.WriteAllText(channelFile, channel switch { UpdateChannel.Prerelease => "prerelease", UpdateChannel.Nightly => "nightly", _ => "stable" });
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         Latest = null; readyPath = null; Choices = [];
@@ -102,15 +106,16 @@ internal sealed class UpdateService : IDisposable
         return true;
     }
 
-    /// <summary>X.Y.Z，或測試版的 X.Y.Z-beta.N。</summary>
-    static readonly Regex VersionFormat = new(@"^\d+\.\d+\.\d+(-beta\.\d+)?$", RegexOptions.CultureInvariant);
+    /// <summary>X.Y.Z，測試版的 X.Y.Z-beta.N，或開發版的 X.Y.Z-nightly.N。</summary>
+    static readonly Regex VersionFormat = new(@"^\d+\.\d+\.\d+(-(beta|nightly)\.\d+)?$", RegexOptions.CultureInvariant);
+    internal static bool IsNightly(string version) => version.Contains("-nightly.", StringComparison.Ordinal);
 
     /// <summary>The user data folder as the native side resolves it, which also moves one from before the rename.</summary>
     internal static string DataFolder() => Path.GetDirectoryName(Models.ProfileStore.Path)!;
 
     /// <summary>
     /// 依 semver 比較；a 比 b 新回傳正數。先逐段比 X.Y.Z；數字相同時，沒有後綴的正式版比有後綴的測試版新，
-    /// 兩個測試版再逐段比後綴（beta.2 比 beta.1 新，beta.10 比 beta.2 新）。
+    /// 兩個測試版再逐段比後綴（beta.2 比 beta.1 新，beta.10 比 beta.2 新；nightly 依字母排在 beta 之後）。
     /// </summary>
     internal static int Compare(string a, string b)
     {
@@ -149,9 +154,10 @@ internal sealed class UpdateService : IDisposable
             var found = json.RootElement.EnumerateArray().Select(Parse).OfType<UpdateRelease>()
                 .Where(r => Compare(r.Version, CurrentVersion) > 0).ToList();
             var stable = found.Where(r => !r.Prerelease).MaxBy(r => r.Version, Comparer<string>.Create(Compare));
-            var preview = Channel == UpdateChannel.Prerelease
-                ? found.Where(r => r.Prerelease && (stable is null || Compare(r.Version, stable.Version) > 0)).MaxBy(r => r.Version, Comparer<string>.Create(Compare))
-                : null;
+            // 測試版通道只收測試版；開發版通道也收開發版。X.Y.Z-nightly.N 排在同一個 X.Y.Z 的測試版之後、正式版之前。
+            var preview = Channel == UpdateChannel.Stable ? null
+                : found.Where(r => r.Prerelease && (Channel == UpdateChannel.Nightly || !r.Nightly) && (stable is null || Compare(r.Version, stable.Version) > 0))
+                    .MaxBy(r => r.Version, Comparer<string>.Create(Compare));
             Choices = new[] { stable, preview }.OfType<UpdateRelease>().ToArray();
             if (Choices.Count == 0) { Set(UpdateState.UpToDate); return; }
             Latest = Choices[0];

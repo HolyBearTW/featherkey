@@ -15,7 +15,7 @@ public sealed partial class MainWindow
         updates = new UpdateService(UpdateService.RunningVersion(), UpdateService.DataFolder());
         updates.Changed += (_, _) => DispatcherQueue.TryEnqueue(RenderUpdate);
         Closed += (_, _) => { updateWork?.Cancel(); updates.Dispose(); };
-        UpdateChannelChoice.SelectedIndex = updates.Channel == UpdateChannel.Prerelease ? 1 : 0;
+        UpdateChannelChoice.SelectedIndex = (int)updates.Channel;
         UpdateChannelChoice.RegisterPropertyChangedCallback(Controls.Segmented.SelectedIndexProperty, (_, _) => ChangeUpdateChannel());
         var notice = new UpdateNotice(UpdateService.DataFolder());
         AutoUpdateToggle.IsOn = notice.Enabled;
@@ -27,7 +27,8 @@ public sealed partial class MainWindow
     private void ChangeUpdateChannel()
     {
         if (updates is not { } u) return;
-        var channel = UpdateChannelChoice.SelectedIndex == 1 ? UpdateChannel.Prerelease : UpdateChannel.Stable;
+        // 選項順序與 UpdateChannel 相同：正式版、測試版、開發版。
+        var channel = (UpdateChannel)Math.Clamp(UpdateChannelChoice.SelectedIndex, 0, (int)UpdateChannel.Nightly);
         if (channel != u.Channel && u.SetChannel(channel)) RunUpdate(u.CheckAsync);
     }
 
@@ -45,7 +46,7 @@ public sealed partial class MainWindow
         if (updates is not { } u) return;
         var latest = u.Latest;
         static string Size(long bytes) => $"{bytes / 1024.0 / 1024:0.#} MB";
-        static string Name(UpdateRelease r) => r.Prerelease ? $"測試版 {r.Version}" : $"正式版 {r.Version}";
+        static string Name(UpdateRelease r) => $"{r.Label} {r.Version}";
         UpdateRow.Description = u.State switch
         {
             UpdateState.Checking => $"目前 {u.CurrentVersion}，正在檢查…",
