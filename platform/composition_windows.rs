@@ -276,6 +276,30 @@ mod windows_composition_tests {
         assert!(out.commit.is_empty());
         assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit,out.preedit);
     }
+    #[test]
+    fn scheme_one_down_keeps_picks_on_the_items_shown_after_moving_the_shown_word_first() {
+        let lex = Arc::new(Lexicon::parse("ㄒㄧㄥˊ 型 -0.1\nㄒㄧㄥˊ 行 -0.2\nㄒㄧㄥˊ 形 -0.3\nㄋㄚˋ 那 -0.1\n").unwrap());
+        // 形 is picked over the first item, then Down from the start puts it first.
+        let open = || {
+            let mut e = Engine::with_lexicon(lex.clone(), Layout::Standard);
+            e.set_mixed_input(true);
+            e.set_key_scheme(1).unwrap();
+            type_keys(&mut e,"vu/6");
+            let shown = e.key(Key::new(KeyKind::Down)).unwrap().candidates;
+            e.pick(shown.iter().position(|w| w == "形").unwrap()).unwrap().unwrap();
+            type_keys(&mut e,"s84");
+            e.key(Key::new(KeyKind::Home)).unwrap();
+            let shown = e.key(Key::new(KeyKind::Down)).unwrap().candidates;
+            (e,shown)
+        };
+        let (_,shown) = open();
+        assert_eq!(shown.first().map(String::as_str),Some("形"));
+        assert!(shown.iter().any(|w| w == "vu/6"),"the typed keys stay selectable: {shown:?}");
+        for (index,word) in shown.iter().enumerate() {
+            let (mut e,_) = open();
+            assert_eq!(e.pick(index).unwrap().unwrap().preedit,format!("{word}那"),"item {index} of {shown:?}");
+        }
+    }
 }
 
 impl Engine {
