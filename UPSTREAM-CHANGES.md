@@ -20,6 +20,7 @@ v1.0.0 已提供的功能一律改用上游版本，移除 Windows 自己的實�
 | --- | --- | --- |
 | `core/src/learn.rs` | 選字預覽以異動日誌撤回更新、新增與淘汰的紀錄；計分與衰減不變 | `platform/selection_journal_windows.rs`、`prepare-selection-learning.ps1` |
 | `core/src/engine.rs` 選字學習 | 數字鍵、Enter、滑鼠及預測選字先建立可回復的學習，提交時保存一次。分段 Enter 保留前綴的讀音與選字標記，取消或刪改時撤回暫存學習 | `prepare-selection-learning.ps1`、`platform/selection_learning_windows.rs` |
+| `core/src/engine.rs` 確認詞 | 選字標記 `picked`；確認詞參與組字解碼、候選窗與預測列排序；改選過的單字依選字記錄往第一頁移；學習開啟、清除與忘記時一併處理確認詞檔 | `prepare-selection-learning.ps1`、`platform/selection_learning_windows.rs`、`platform/confirmed_words_windows.rs` |
 | `core/src/engine.rs` 候選 | 上游開好的詞庫候選窗後面補 Windows 項目：讀音項（`reading_item`）放最後；原鍵混打時，原始按鍵接在反白項之後。方案 1 下反引號打出的全形符號照方案 0 列替代項 | `prepare-candidates.ps1`、`platform/input_windows.rs` |
 | `core/src/engine.rs` 按鍵 | `key` 改為 Windows 入口（上游原函式改名 `key_original`），兩種按鍵方案都經過它：字面數字、可關閉的單獨聲調、純注音輸出、「標點保留未完成讀音」（掛在上游 `insert_punct`／`insert_half_punct`）、原鍵混打與容錯、Enter 只提交游標前。原鍵混打用的英文詞表由 Windows 以上游工具產生，核對 v0.6.0 記錄的雜湊後編進核心 | `prepare-keys.ps1`、`prepare-smart-input.ps1`、`platform/key_options_windows.rs`、`platform/smart_input_windows.rs`、`platform/composition_windows.rs` |
 | `core/src/engine.rs` 組字上限 | Windows 選項位元 30 把方案 1 的逐段送出上限從 31 提高到 `MAX_SYLLABLES`（128） | `prepare-smart-input.ps1` |
@@ -57,6 +58,8 @@ prepare 腳本以確切錨點核對替換位置，錨點對不上就失敗。不
 - **讀音項**（`[candidates] reading_item`）：打出的注音排在候選最後一項，Windows 範本預設開、上游範本預設關。「空白鍵輸入注音符號」關閉時固定提供。
 - **Enter 只提交游標前**（`[candidates] enter_to_cursor`）：Windows 範本預設開。分段 Enter 沿用選字學習的前綴。
 - **選字學習預覽**：選字立即建立暫存記憶，改選、刪字或取消時撤回，提交時寫入一次。
+- **確認詞**：同一讀音的二至四字詞改選（數字鍵、Enter、滑鼠或預測列）並完整送出三次後，成為組字預設與候選第一，原本第一項移到第二。只改一字的詞庫詞（「原件」改「原鍵」）與含詞庫詞的整句（「彈水阿給」）也算。之後改選同讀音的其他詞並送出一次就改用它。上游的新詞學習遇到強勢詞庫詞（如「元件」）不學，這是 Windows 新增的行為，跟著「學習我的選字偏好」開關。確認詞存在學習資料夾的 `confirmed/learning.tsv`（同一套上游學習儲存），不寫進上游的 `learning.tsv`；「忘記詞語」與「清除選字學習」都會清掉。
+- **預測列與候選的學習排序**：預測列優先列出符合讀音的確認詞，部分讀音也適用；組字已顯示的多字詞，讀音與前文都符合選字記錄時仍排在預測列第一。改選並送出過的單字，在相同前文與讀音的候選窗每次往前移一格，最多到第一頁。
 - **128 音節上限**：Windows 範本達 128 個單元時逐段送出最前面的詞；上游方案 1 的上限是 31。
 - **單獨聲調**（`[input] standalone_tones`）：Windows 範本預設關，閒置按聲調鍵輸入字面數字。上游範本照上游。
 - **單按數字鍵**：Windows 顯示並送出數字本身，按鍵仍保留，後續可組成注音（`184` 是「爸」）。上游顯示未完成注音。
