@@ -1247,8 +1247,12 @@ class PartitionedReleaseTests(unittest.TestCase):
 
     def test_reuse_keeps_binary_partition_nonempty_and_never_schedules_an_empty_job(self):
         names={b['name'] for b in self.bundle['binaries']}
-        plans=ci.make_plan(self.inventories,self.identity,self.bundle,{n:{'evidence_mode':'reused'} for n in names-ci.TIMING_CORE})
-        self.assertEqual(len(names-ci.TIMING_CORE),33)
+        reused=names-ci.TIMING_CORE
+        # The reused set is every pinned binary except the timing cores. A fixed count
+        # goes stale whenever upstream adds or removes a core test file.
+        self.assertEqual(reused, ci.core_suite_names()-ci.TIMING_CORE)
+        self.assertTrue(ci.TIMING_CORE < names)
+        plans=ci.make_plan(self.inventories,self.identity,self.bundle,{n:{'evidence_mode':'reused'} for n in reused})
         self.assertCountEqual([n for p in plans['core'] for n in p['tests']],ci.TIMING_CORE)
         self.assertLess(len(plans['core']),6)
         plans=ci.make_plan(self.inventories,self.identity,self.bundle,{n:{'evidence_mode':'reused'} for n in names})
