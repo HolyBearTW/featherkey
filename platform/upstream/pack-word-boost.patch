@@ -1,48 +1,55 @@
-From 3fe8c18f261846d6ffba9f37a4fe7ff17bc8016e Mon Sep 17 00:00:00 2001
-From: Nanako Tsai <nanakotsai@nyanako.com>
-Subject: [PATCH] feat(core): medical and legal pack bits and per-pack word-boost tables
-
-Source: https://github.com/Nanako0129/BopoMola/pull/264
-Merged source: 8366abdcc81db3cd0c76b77e83fbe123e12e7d17
-Keep the original optional table semantics and pack ordering on the pinned Core.
-
 diff --git a/core/include/shanjie.h b/core/include/shanjie.h
+index cc5854b..5a01efa 100644
 --- a/core/include/shanjie.h
 +++ b/core/include/shanjie.h
-@@ -125,6 +125,8 @@
+@@ -128,17 +128,22 @@ int32_t shanjie_engine_new(const char *data_dir, uint32_t layout, ShanjieEngine
  #define SHANJIE_PACK_IT  4u     // bit2: the IT+AI pack, docs/spec/lexicon-and-packs.md §4.1
  #define SHANJIE_PACK_MEME 8u    // bit3: the meme and livestream slang pack, docs/spec/lexicon-and-packs.md §4.1, §9
  #define SHANJIE_PACK_BEAUTY 16u // bit4: the beauty and skincare pack, docs/spec/lexicon-and-packs.md §4.1, §8
-+#define SHANJIE_PACK_MEDICAL 32u // bit5: the medical and drug-name pack
-+#define SHANJIE_PACK_LEGAL 64u   // bit6: the law and regulation pack
++#define SHANJIE_PACK_MEDICAL 32u // bit5: the medical and drug-name pack, docs/spec/lexicon-and-packs.md §4.1
++#define SHANJIE_PACK_LEGAL 64u   // bit6: the law and regulation pack, docs/spec/lexicon-and-packs.md §4.1
  // acg-pack (docs/spec/lexicon-and-packs.md §4.1, §4.2): word packs. packs is a bit mask (SHANJIE_PACK_ACG = ACG, packs_dir/acg-add.tsv;
- //   SHANJIE_PACK_QUOTES = classic quotes, packs_dir/quotes-add.tsv; SHANJIE_PACK_IT = IT+AI, packs_dir/it-add.tsv; SHANJIE_PACK_MEME = meme, packs_dir/meme-add.tsv; SHANJIE_PACK_BEAUTY = beauty, packs_dir/beauty-add.tsv; the files are read
- //   in that order (ACG, quotes, IT, meme, beauty), the bits combine);
-@@ -132,7 +134,9 @@
- //   off by creating another engine (shanjie_engine_new_shared below builds one from the first one's loaded parts), like a layout
+-//   SHANJIE_PACK_QUOTES = classic quotes, packs_dir/quotes-add.tsv; SHANJIE_PACK_IT = IT+AI, packs_dir/it-add.tsv; SHANJIE_PACK_MEME = meme, packs_dir/meme-add.tsv; SHANJIE_PACK_BEAUTY = beauty, packs_dir/beauty-add.tsv; the files are read
+-//   in that order (ACG, quotes, IT, meme, beauty), the bits combine);
++//   SHANJIE_PACK_QUOTES = classic quotes, packs_dir/quotes-add.tsv; SHANJIE_PACK_IT = IT+AI, packs_dir/it-add.tsv; SHANJIE_PACK_MEME = meme, packs_dir/meme-add.tsv; SHANJIE_PACK_BEAUTY = beauty, packs_dir/beauty-add.tsv; SHANJIE_PACK_MEDICAL = medical, packs_dir/medical-add.tsv; SHANJIE_PACK_LEGAL = legal, packs_dir/legal-add.tsv; the files are read
++//   in that order (ACG, quotes, IT, meme, beauty, medical, legal), the bits combine);
+ //   the rows are a layer over the always-on lexicon (docs/spec/lexicon-and-packs.md §1.5), made when the engine is created, so the set
+ //   is fixed for the engine's life: the shell turns a pack on or off by creating another engine (shanjie_engine_new_shared below builds
+ //   one from the first one's loaded parts and its always-on lexicon: only the layer is built), like a layout
  //   change. packs 0 ignores packs_dir (may be NULL)
  //   and is exactly shanjie_engine_new; a missing pack file contributes nothing (same engine as without it).
 -//   2 for a bit outside the mask (SHANJIE_PACK_ACG | SHANJIE_PACK_QUOTES | SHANJIE_PACK_IT | SHANJIE_PACK_MEME | SHANJIE_PACK_BEAUTY) or a non-UTF-8 data_dir or packs_dir, 1 for a NULL packs_dir with a non-zero mask, 3 when a pack file exists but cannot
-+//   Medical and legal read medical-add.tsv and legal-add.tsv after beauty. A loaded pack can add <pack>-boost.tsv
-+//   for readings in the base lexicon. Invalid rows or a repeated reading and word across tables return 3.
++//   A pack may also have a word-boost table, packs_dir/<pack>-boost.tsv (docs/spec/decoder.md §4.8, docs/spec/lexicon-and-packs.md §4.4): read
++//   at engine creation only when the pack is loaded (its bit in the mask and its -add.tsv present), merged with data_dir/word-boost.tsv; a missing table contributes nothing, a table
++//   that breaks a rule of word-boost.tsv (or is a pack table with a layer other than base, or repeats a (reading, word) of another table) is 3.
 +//   2 for a bit outside the mask (SHANJIE_PACK_ACG | SHANJIE_PACK_QUOTES | SHANJIE_PACK_IT | SHANJIE_PACK_MEME | SHANJIE_PACK_BEAUTY | SHANJIE_PACK_MEDICAL | SHANJIE_PACK_LEGAL) or a non-UTF-8 data_dir or packs_dir, 1 for a NULL packs_dir with a non-zero mask, 3 when a pack file exists but cannot
  //   be read or parsed. The anime pack's words keep the pack file's score (not capped) and are unknown to the LM when decoding (pack-oov);
- //   the quote pack's, the IT+AI pack's, the meme pack's and the beauty pack's words are capped at their corpus frequency like the overlay.
+-//   the quote pack's, the IT+AI pack's, the meme pack's and the beauty pack's words are capped at their corpus frequency like the overlay.
++//   the quote pack's, the IT+AI pack's, the meme pack's, the beauty pack's, the medical pack's and the legal pack's words are capped at their corpus frequency like the overlay.
  int32_t shanjie_engine_new_packs(const char *data_dir, uint32_t layout, const char *packs_dir, uint32_t packs, ShanjieEngine **out);
-@@ -648,7 +652,8 @@
- //   of its word index, the pack text is not kept), the capped lexicon (overlay-add.tsv and
- //   names-add.tsv read again line by line, none of their text kept), the reading table when it cannot be reused (mcbpmf-data.txt read
- //   again line by line), the prediction index, the digit and word tables and the files demote.tsv, variant-order.tsv,
--//   rerank-protect.tsv, std-exempt.tsv and mixed-words.tsv are read or built again. Every step must
-+//   rerank-protect.tsv, std-exempt.tsv and mixed-words.tsv are read or built again. Each engine reads the boosts of
-+//   its own packs, while the shared parts retain only the base table. Every step must
+ void    shanjie_engine_free(ShanjieEngine *engine);
+ int32_t shanjie_engine_key(ShanjieEngine *engine, ShanjieKey key, ShanjieOutput **out);
+@@ -709,10 +714,13 @@ int32_t shanjie_engine_share(ShanjieEngine *engine, ShanjieShared **out);
+ //   reading them: only the packs' layer over the shared always-on lexicon is built (the layer, its capped entries, its part of the
+ //   prediction index and of the digit tables). It reads the enabled pack files (whole, into one temporary text that is freed before the
+ //   engine is returned; the layer keeps what the cap and the colloquial term need of its rows, not the text), demote.tsv,
+-//   variant-order.tsv, rerank-protect.tsv, std-exempt.tsv, mixed-words.tsv and (when it is there) word-boost.tsv. It does not read
++//   variant-order.tsv, rerank-protect.tsv, std-exempt.tsv, mixed-words.tsv, (when it is there) word-boost.tsv and, for each enabled pack, its
++//   word-boost table packs_dir/<pack>-boost.tsv when it is there (read again at every call and merged with word-boost.tsv's table; a table
++//   of a pack that is off is not read, and the shared parts hold word-boost.tsv's table alone). It does not read
+ //   mcbpmf-data.txt, overlay-add.tsv, sandhi-add.tsv or names-add.tsv (a change to them after share is not seen), except mcbpmf-data.txt
+ //   when the reading table cannot be reused and is built again (line by line), and mcbpmf-data.txt, overlay-add.tsv and names-add.tsv
+-//   (line by line) when word-boost.tsv no longer holds the bytes the source engine read, to check its rows against them again. The prediction index, the digit and word tables are built again for the layer. Every step must
++//   (line by line) when word-boost.tsv no longer holds the bytes the source engine read, to check its rows against them again (a pack's boost
++//   table is checked against mcbpmf-data.txt and overlay-add.tsv, line by line, at every call). The prediction index, the digit and word tables are built again for the layer. Every step must
  //   succeed: any failure returns non-zero with *out NULL and no engine (never one without a model). Codes as shanjie_engine_new_packs:
  //   1 shared or out NULL (or packs_dir NULL with a non-zero mask); 2 layout or packs out of range, or packs_dir not UTF-8; 3 a
  //   file cannot be read or parsed; 4 internal. The new engine is in the state new_packs plus the three load calls leave: default
 diff --git a/core/src/engine.rs b/core/src/engine.rs
+index 7ba19d0..e9aaa00 100644
 --- a/core/src/engine.rs
 +++ b/core/src/engine.rs
-@@ -959,8 +959,8 @@
+@@ -1059,8 +1059,8 @@ pub struct Shared {
      digit_table: Option<Arc<DigitTable>>,
      en_table: Option<Arc<EnglishTable>>,
      auto_table: Option<Arc<AutoTable>>,
@@ -53,7 +60,7 @@ diff --git a/core/src/engine.rs b/core/src/engine.rs
      word_boost: Option<Arc<WordBoost>>,
  }
  
-@@ -1103,9 +1103,11 @@
+@@ -1219,9 +1219,11 @@ pub struct Engine {
      /// Whether the decoder adds the reading term (docs/spec/decoder.md §5; default on, the App's behavior). Off only from
      /// `set_reading_decode`, an evaluation switch for `shanjie-replay --no-reading-decode`; not in shanjie.h.
      reading_decode: bool,
@@ -67,7 +74,7 @@ diff --git a/core/src/engine.rs b/core/src/engine.rs
      /// Evaluation only (`set_word_boost`, `shanjie-replay --no-word-boost` and `--word-boost V`; not in shanjie.h): whether the table applies
      /// (default on) and the value of one use of a row (default `lm::WORD_BOOST`).
      word_boost_on: bool,
-@@ -1263,19 +1265,29 @@
+@@ -1379,19 +1381,29 @@ pub fn load_lexicon(data_dir: &Path) -> Result<Arc<Lexicon>, EngineError> {
  
  /// Pack bits of `Engine::new_with_packs` and `shanjie_engine_new_packs` (docs/spec/lexicon-and-packs.md §4.1, §4.2; `PACK_QUOTES`:
  /// docs/spec/lexicon-and-packs.md §7.2, §4.1, §4.2; `PACK_IT`: docs/spec/lexicon-and-packs.md §4.1; `PACK_MEME`: docs/spec/lexicon-and-packs.md §9;
@@ -101,7 +108,7 @@ diff --git a/core/src/engine.rs b/core/src/engine.rs
  
  /// Why a lexicon load failed, for messages: the file that could not be read and its `ErrorKind`, or the lexicon text
  /// that did not parse (`path` is the data directory the files came from, `detail` the `Lexicon` parse error). The C ABI
-@@ -1566,6 +1578,12 @@
+@@ -1678,6 +1690,12 @@ pub fn load_word_boost(data_dir: &Path, names: bool, reuse: Option<&Arc<WordBoos
      }
      let bad = |detail: String| LoadError::Parse { path: path.clone(), detail };
      let rows: Vec<WordBoostRow> = WordBoost::parse_rows(&text).map_err(bad)?.into_iter().filter(|r| names || !r.school).collect();
@@ -114,7 +121,7 @@ diff --git a/core/src/engine.rs b/core/src/engine.rs
      // (reading with `-` between the syllables, word) of every row of each layer, and which of them a file of its layer held (a key is in one
      // layer only: `parse_rows` refuses it twice).
      let key = |r: &WordBoostRow| (r.syls.join("-"), r.word.clone());
-@@ -1607,7 +1625,46 @@
+@@ -1719,7 +1737,46 @@ pub fn load_word_boost(data_dir: &Path, names: bool, reuse: Option<&Arc<WordBoos
          let why = if r.school { "a school-list row whose word under this reading is no school-list row of names-add.tsv" } else { "a base row whose word under this reading is in neither mcbpmf-data.txt nor overlay-add.tsv" };
          return Err(bad(format!("line {}: {why}", r.line)));
      }
@@ -162,17 +169,17 @@ diff --git a/core/src/engine.rs b/core/src/engine.rs
  }
  
  /// The overlay text the lexicon is parsed with: `overlay-add.tsv` then `sandhi-add.tsv`, with a line
-@@ -1659,7 +1716,8 @@
-             return Err(EngineError::LoadFailed);
-         }
+@@ -1769,7 +1826,8 @@ impl Engine {
          e.data_dir = Some(data_dir.to_path_buf());
+         // Optional (docs/spec/decoder.md §4.8): absent leaves the feature off; a file that is there and breaks a rule is a load failure (a
+         // mistyped row must not quietly boost nothing). Read here only: `load_lm` gives the capped lexicon this table.
 -        e.word_boost = load_word_boost(data_dir, true, shared.and_then(|s| s.word_boost.as_ref())).map_err(|_| EngineError::LoadFailed)?;
-+        (e.word_boost_file, e.word_boost) = load_word_boosts(data_dir, packs, true, shared.and_then(|s| s.word_boost.as_ref()))
-+            .map_err(|_| EngineError::LoadFailed)?;
++        // The pack tables (`<pack>-boost.tsv`) of this engine's packs are merged in, read at every build (`Shared` keeps `word-boost.tsv`'s table alone).
++        (e.word_boost_file, e.word_boost) = load_word_boosts(data_dir, packs, true, shared.and_then(|s| s.word_boost.as_ref())).map_err(|_| EngineError::LoadFailed)?;
+         crate::lap!("word_boost");
          // Optional (docs/spec/english-mixed.md §7.2, §7.8): a missing or malformed table leaves the digit feature off and says nothing.
          e.digit_table = match shared {
-             Some(s) => s.digit_table.clone(),
-@@ -1710,7 +1768,7 @@
+@@ -1821,7 +1879,7 @@ impl Engine {
              digit_table: self.digit_table.clone(),
              en_table: self.en_table.clone(),
              auto_table: self.auto_table.clone(),
@@ -181,7 +188,7 @@ diff --git a/core/src/engine.rs b/core/src/engine.rs
          })
      }
  
-@@ -1805,6 +1863,7 @@
+@@ -1923,6 +1981,7 @@ impl Engine {
              colloquial: None,
              reading_decode: true,
              word_boost: None,
@@ -189,7 +196,7 @@ diff --git a/core/src/engine.rs b/core/src/engine.rs
              word_boost_on: true,
              word_boost_value: crate::lm::WORD_BOOST,
              rerank_level: RerankLevel::Standard,
-@@ -2000,7 +2059,7 @@
+@@ -2118,7 +2177,7 @@ impl Engine {
          self.lm.as_ref().and_then(|st| st.capped.word_boost_tag()).unwrap_or_default()
      }
  
@@ -199,9 +206,10 @@ diff --git a/core/src/engine.rs b/core/src/engine.rs
          self.word_boost.is_some()
      }
 diff --git a/core/src/ffi.rs b/core/src/ffi.rs
+index 7d2fb18..691ea95 100644
 --- a/core/src/ffi.rs
 +++ b/core/src/ffi.rs
-@@ -210,7 +210,7 @@
+@@ -218,7 +218,7 @@ pub unsafe extern "C" fn shanjie_engine_new(
  }
  
  /// Like `shanjie_engine_new`, with word packs (docs/spec/lexicon-and-packs.md §4.1, §4.2): `packs_dir` holds the pack
@@ -210,7 +218,7 @@ diff --git a/core/src/ffi.rs b/core/src/ffi.rs
  /// NULL) and is exactly `shanjie_engine_new`. A pack whose file is missing contributes nothing. A bit outside
  /// the known ones returns 2.
  ///
-@@ -3702,13 +3702,18 @@
+@@ -3912,13 +3912,18 @@ mod tests {
          assert!(call(sh, 0, ptr::null(), 1) == (1, ptr::null_mut()), "packs_dir NULL with a mask");
          assert!(unsafe { shanjie_engine_new_shared(sh, 0, pk.as_ptr(), 1, ptr::null_mut()) } == 1, "out NULL");
          assert!(call(sh, 2, pk.as_ptr(), 1) == (2, ptr::null_mut()), "layout 2");
@@ -231,9 +239,10 @@ diff --git a/core/src/ffi.rs b/core/src/ffi.rs
          let bad_packs = std::env::temp_dir().join(format!("shanjie-ffi-share-{}-badpack", std::process::id()));
          std::fs::create_dir_all(&bad_packs).unwrap();
 diff --git a/core/src/lm.rs b/core/src/lm.rs
+index 0194f89..ebf2af0 100644
 --- a/core/src/lm.rs
 +++ b/core/src/lm.rs
-@@ -909,8 +909,8 @@
+@@ -1173,8 +1173,8 @@ pub struct CappedLexicon {
      /// Atomic because the capped lexicon is shared (`Arc`) and the switch is flipped on a loaded model.
      reading_active: std::sync::atomic::AtomicBool,
      /// The word-boost table (docs/spec/decoder.md §4.8, `with_word_boost`): the entry positions (this lexicon's numbering, sorted) of its rows and
@@ -244,7 +253,7 @@ diff --git a/core/src/lm.rs b/core/src/lm.rs
      /// Evaluation switch (`set_word_boost`; the CLIs' `--no-word-boost`): off, the decoder ignores `boost`. Atomic like `reading_active`.
      boost_on: std::sync::atomic::AtomicBool,
      /// The bits of the value one use of a table row adds (`WORD_BOOST`, or the CLIs' evaluation-only `--word-boost V`).
-@@ -939,6 +939,9 @@
+@@ -1203,6 +1203,9 @@ pub struct WordBoostRow {
  pub struct WordBoost {
      rows: Vec<(Vec<String>, String)>,
      sha256: String,
@@ -254,7 +263,7 @@ diff --git a/core/src/lm.rs b/core/src/lm.rs
  }
  
  impl WordBoost {
-@@ -981,7 +984,29 @@
+@@ -1245,7 +1248,29 @@ impl WordBoost {
  
      /// The table of `rows` (those in effect) read from the file whose bytes are `text`.
      pub fn new(rows: impl IntoIterator<Item = WordBoostRow>, text: &str) -> WordBoost {
@@ -285,7 +294,7 @@ diff --git a/core/src/lm.rs b/core/src/lm.rs
      }
  
      /// The SHA-256 (hex) of the file the table was read from.
-@@ -1254,7 +1279,7 @@
+@@ -1518,7 +1543,7 @@ impl CappedLexicon {
          }
          pos.sort_unstable();
          pos.dedup();
@@ -294,7 +303,7 @@ diff --git a/core/src/lm.rs b/core/src/lm.rs
          self
      }
  
-@@ -1265,12 +1290,13 @@
+@@ -1529,12 +1554,13 @@ impl CappedLexicon {
          self.boost_value.store(value.to_bits(), std::sync::atomic::Ordering::Relaxed);
      }
  
@@ -313,9 +322,10 @@ diff --git a/core/src/lm.rs b/core/src/lm.rs
  
      /// The boosted entry positions and the value for one decode: `None` without a table, with it switched off, or at value 0 (the
 diff --git a/core/src/tests.rs b/core/src/tests.rs
+index 2dc9bd1..030d06a 100644
 --- a/core/src/tests.rs
 +++ b/core/src/tests.rs
-@@ -1199,6 +1199,10 @@
+@@ -1199,6 +1199,10 @@ fn loads_in_any_order_repeated_or_retried_give_the_same_engine() {
      let (dir, packs, lmd) = (data_root().join("data/lexicon"), data_root().join("data/packs"), data_root().join("data/lm"));
      let mut rows: Vec<Vec<String>> = Vec::new();
      for (_, f) in engine::PACK_FILES {
@@ -327,9 +337,10 @@ diff --git a/core/src/tests.rs b/core/src/tests.rs
          let ls: Vec<&str> = text.lines().collect();
          rows.extend(ls.iter().step_by(ls.len() / 2).take(2).map(|l| l.split('\t').next().unwrap().split('-').map(String::from).collect()));
 diff --git a/core/tests/c/abi_smoke.c b/core/tests/c/abi_smoke.c
+index b1c7fca..3c293d3 100644
 --- a/core/tests/c/abi_smoke.c
 +++ b/core/tests/c/abi_smoke.c
-@@ -535,7 +535,7 @@
+@@ -560,7 +560,7 @@ static int run_packs(const char *dir) {
    ShanjieEngine *e = 0;
    CHECK(701, shanjie_engine_new_packs(0, 0, 0, 0u, &e) == 1 && e == 0);
    CHECK(702, shanjie_engine_new_packs(dir, 0, 0, 1u, &e) == 1 && e == 0); /* a pack without a directory */
@@ -338,7 +349,7 @@ diff --git a/core/tests/c/abi_smoke.c b/core/tests/c/abi_smoke.c
    CHECK(704, shanjie_engine_new_packs(dir, 2u, 0, 0u, &e) == 2 && e == 0);   /* layout out of range */
    CHECK(705, shanjie_engine_new_packs(dir, 0, 0, 0u, &e) == 0 && e != 0);    /* mask 0: packs_dir may be NULL */
    shanjie_engine_free(e);
-@@ -543,7 +543,7 @@
+@@ -568,7 +568,7 @@ static int run_packs(const char *dir) {
    CHECK(706, shanjie_engine_new_packs(dir, 0, "/nonexistent/shanjie-packs", 1u, &e) == 0 && e != 0); /* a missing pack file adds nothing */
    shanjie_engine_free(e);
    e = 0;
@@ -347,7 +358,7 @@ diff --git a/core/tests/c/abi_smoke.c b/core/tests/c/abi_smoke.c
    shanjie_engine_free(e);
    return 0;
  }
-@@ -641,7 +641,7 @@
+@@ -686,7 +686,7 @@ static int run_share(const char *dir, const char *lm) {
    ne = (ShanjieEngine *)&dummy;
    CHECK(1210, shanjie_engine_new_shared(sh, 2, 0, 0, &ne) == 2 && ne == 0);    /* layout out of range */
    ne = (ShanjieEngine *)&dummy;
@@ -357,9 +368,10 @@ diff --git a/core/tests/c/abi_smoke.c b/core/tests/c/abi_smoke.c
    CHECK(1212, shanjie_engine_new_shared(sh, 0, 0, 0, &ne) == 0 && ne != 0);
    shanjie_engine_free(src);                                              /* the handle outlives the source */
 diff --git a/core/tests/engine_pack.rs b/core/tests/engine_pack.rs
+index b3265e3..506aa7f 100644
 --- a/core/tests/engine_pack.rs
 +++ b/core/tests/engine_pack.rs
-@@ -160,7 +160,7 @@
+@@ -160,7 +160,7 @@ fn window_first(packs: Option<(&Path, u32)>, syls: &[&str]) -> Vec<String> {
  #[test]
  fn the_it_pack_has_its_own_bit_and_file() {
      assert_eq!(PACK_IT, 4);
@@ -368,7 +380,7 @@ diff --git a/core/tests/engine_pack.rs b/core/tests/engine_pack.rs
      let syls = ["ㄊㄨˊ", "ㄒㄧㄤˋ", "ㄕㄥ", "ㄔㄥˊ"];
      let (both, none) = (tempdir("it-both", Some(PACK)), tempdir("it-none", None));
      std::fs::write(both.join("it-add.tsv"), IT_PACK).unwrap();
-@@ -187,7 +187,7 @@
+@@ -187,7 +187,7 @@ const BEAUTY_PACK: &str = "ㄅㄧˋ-ㄌㄧˇ-ㄐㄧㄥ-ㄏㄨㄚˊ\t碧莉菁華
  #[test]
  fn the_beauty_pack_has_its_own_bit_and_file() {
      assert_eq!(PACK_BEAUTY, 16);
@@ -377,7 +389,7 @@ diff --git a/core/tests/engine_pack.rs b/core/tests/engine_pack.rs
      let syls = ["ㄅㄧˋ", "ㄌㄧˇ", "ㄐㄧㄥ", "ㄏㄨㄚˊ"];
      let (both, none) = (tempdir("beauty-both", Some(PACK)), tempdir("beauty-none", None));
      std::fs::write(both.join("beauty-add.tsv"), BEAUTY_PACK).unwrap();
-@@ -207,6 +207,50 @@
+@@ -207,6 +207,50 @@ fn the_beauty_pack_has_its_own_bit_and_file() {
      }
  }
  
@@ -428,7 +440,7 @@ diff --git a/core/tests/engine_pack.rs b/core/tests/engine_pack.rs
  /// docs/spec/lexicon-and-packs.md §4.1, §9.3: the meme pack is bit 3 (`PACK_MEME`, value 8) and reads `meme-add.tsv`, appended after the IT pack and before the beauty pack.
  /// Same checks as the beauty pack: its own bit and file, off (bit clear, or no file) is the engine without it, and it sits beside the others.
  /// The fixture row is a made-up word the base lexicon cannot spell (a fixture, so the test does not depend on the generated data/packs/meme-add.tsv), scored like the IT row.
-@@ -215,7 +259,7 @@
+@@ -215,7 +259,7 @@ const MEME_PACK: &str = "ㄇㄧˊ-ㄧㄣ-ㄍㄨㄥˇ-ㄕˋ\t迷因公式\t-6.609
  #[test]
  fn the_meme_pack_has_its_own_bit_and_file() {
      assert_eq!(PACK_MEME, 8);
@@ -437,7 +449,7 @@ diff --git a/core/tests/engine_pack.rs b/core/tests/engine_pack.rs
      // read in bit order: the meme pack after the IT pack and before the beauty pack (docs/spec/lexicon-and-packs.md §4.1)
      assert_eq!(PACK_FILES[3], (PACK_MEME, "meme-add.tsv"));
      assert_eq!(PACK_FILES[4], (PACK_BEAUTY, "beauty-add.tsv"));
-@@ -295,9 +339,11 @@
+@@ -295,9 +339,11 @@ fn the_meme_pack_offers_whole_words_in_the_prediction_row() {
  #[test]
  fn an_unknown_pack_bit_is_refused() {
      let d = tempdir("bit", None);
@@ -452,9 +464,10 @@ diff --git a/core/tests/engine_pack.rs b/core/tests/engine_pack.rs
  }
  
 diff --git a/core/tests/engine_predict.rs b/core/tests/engine_predict.rs
+index 7187d2e..7371f48 100644
 --- a/core/tests/engine_predict.rs
 +++ b/core/tests/engine_predict.rs
-@@ -40,11 +40,11 @@
+@@ -43,11 +43,11 @@ fn shared() -> &'static Shared {
          Shared { lex, lm: Arc::new(lm), capped }
      })
  }
@@ -468,7 +481,7 @@ diff --git a/core/tests/engine_predict.rs b/core/tests/engine_predict.rs
      });
      Some((std::env::var("PACKS_DIR").map_or_else(|_| root().join("data/packs"), PathBuf::from), mask))
  }
-@@ -61,7 +61,8 @@
+@@ -64,7 +64,8 @@ fn expected_readings(packs: Option<(PathBuf, u32)>) -> usize {
      }
      let mut overlays: Vec<PathBuf> = ["overlay-add.tsv", "sandhi-add.tsv", "names-add.tsv"].iter().map(|f| dir.join(f)).collect();
      if let Some((pdir, mask)) = packs {
@@ -479,9 +492,10 @@ diff --git a/core/tests/engine_predict.rs b/core/tests/engine_predict.rs
      for f in overlays {
          seen.extend(std::fs::read_to_string(f).unwrap().lines().map(|l| l.split('\t').next().unwrap().to_string()));
 diff --git a/core/tests/engine_share.rs b/core/tests/engine_share.rs
+index 140d110..99cd30c 100644
 --- a/core/tests/engine_share.rs
 +++ b/core/tests/engine_share.rs
-@@ -109,6 +109,10 @@
+@@ -109,6 +109,10 @@ fn sets() -> Vec<(&'static str, Vec<Row>)> {
  fn pack_rows() -> Vec<Row> {
      let mut rows = Vec::new();
      for (_, f) in PACK_FILES {
@@ -492,12 +506,10 @@ diff --git a/core/tests/engine_share.rs b/core/tests/engine_share.rs
          let text = std::fs::read_to_string(packs().join(f)).unwrap();
          let ls: Vec<&str> = text.lines().collect();
          assert!(ls.len() > 12, "{f} has rows");
-@@ -251,6 +255,74 @@
-     let mut on = share_to(&src, &packs(), 31);
-     let differing = words.iter().filter(|r| top(&mut off, r) != top(&mut on, r)).count();
+@@ -253,6 +257,74 @@ fn the_check_words_of_a_pack_follow_the_mask() {
      assert!(differing >= 5, "the packs' check words change the decode: {differing} of {}", words.len());
-+}
-+
+ }
+ 
 +/// A new folder (removed by the caller) of links to every file of data/lexicon except `word-boost.tsv`, and a packs folder of links to the shipping pack files plus a
 +/// medical pack fixture: one row of a made-up word, and a boost table with one row (the base word 屏大, a row the shipped `word-boost.tsv` also has, which is why the
 +/// data folder here has no `word-boost.tsv`). Returns (data folder, packs folder).
@@ -564,10 +576,12 @@ diff --git a/core/tests/engine_share.rs b/core/tests/engine_share.rs
 +        (cur, prev) = (next, mask);
 +    }
 +    let _ = std::fs::remove_dir_all(data_d.parent().unwrap());
- }
- 
++}
++
  // ---- the reading table (docs/spec/decoder.md §5) ----
-@@ -308,6 +380,10 @@
+ 
+ fn lexicon_of(pack_dir: &Path, mask: u32) -> std::sync::Arc<core::Lexicon> {
+@@ -308,6 +380,10 @@ fn a_pack_with_a_one_syllable_reading_rebuilds_the_reading_table() {
  #[test]
  fn the_shipping_packs_have_no_one_syllable_row() {
      for (_, f) in PACK_FILES {
@@ -579,9 +593,10 @@ diff --git a/core/tests/engine_share.rs b/core/tests/engine_share.rs
          assert!(text.lines().all(|l| l.split('\t').next().unwrap().contains('-')), "{f} has a one-syllable row: reading tables are then built again at every switch");
      }
 diff --git a/core/tests/pack_layer.rs b/core/tests/pack_layer.rs
+index 0ad77ea..8f6fb09 100644
 --- a/core/tests/pack_layer.rs
 +++ b/core/tests/pack_layer.rs
-@@ -485,16 +485,16 @@
+@@ -485,17 +485,17 @@ fn check_mask(r: &Real, mask: u32) -> Vec<String> {
  
  /// docs/spec/lexicon-and-packs.md §1: for every pack mask the lexicon with the packs as a layer answers as the lexicon parsed from one text.
  #[test]
@@ -590,12 +605,10 @@ diff --git a/core/tests/pack_layer.rs b/core/tests/pack_layer.rs
  fn every_pack_mask_reads_as_the_lexicon_parsed_from_one_text() {
      let bad = all_masks(&real());
 -    assert!(bad.is_empty(), "{} of 224 comparisons differ:\n{}", bad.len(), bad.join("\n"));
--}
--
--/// docs/spec/lexicon-binary.md §8: the same 32 masks with the core mapped from `lexicon-core.sjlx`, and that core against the one built from the
 +    assert!(bad.is_empty(), "{} of {} comparisons differ:\n{}", bad.len(), MASKS.len() * 7, bad.join("\n"));
-+}
-+
+ }
+ 
+-/// docs/spec/lexicon-binary.md §8: the same 32 masks with the core mapped from `lexicon-core.sjlx`, and that core against the one built from the
 +/// docs/spec/lexicon-binary.md §8: the same 41 masks with the core mapped from `lexicon-core.sjlx`, and that core against the one built from the
  /// text (syllables, every reading's entries and scores bit for bit, every word's by_word answer, the manual set).
  #[cfg(unix)]
@@ -604,14 +617,13 @@ diff --git a/core/tests/pack_layer.rs b/core/tests/pack_layer.rs
 +#[cfg_attr(debug_assertions, ignore = "builds 82 lexicons of the real data and walks every prediction bucket: far too slow in an opt-level 1 debug build; the release core job and make test-rust run it")]
  fn every_pack_mask_reads_as_the_lexicon_parsed_from_one_text_over_the_mapped_core() {
      let r = real_with(mapped_core());
-@@ -506,10 +506,35 @@
+     let dir = root().join("data/lexicon");
+@@ -506,10 +506,35 @@ fn every_pack_mask_reads_as_the_lexicon_parsed_from_one_text_over_the_mapped_cor
          panic!("the mapped core differs from the text-built core: {e}");
      }
      let bad = all_masks(&r);
 -    assert!(bad.is_empty(), "{} of 224 comparisons differ over the mapped core:\n{}", bad.len(), bad.join("\n"));
 -}
--
--/// `check_mask` for every pack mask, on up to 8 threads; the differences.
 +    assert!(bad.is_empty(), "{} of {} comparisons differ over the mapped core:\n{}", bad.len(), MASKS.len() * 7, bad.join("\n"));
 +}
 +
@@ -639,12 +651,13 @@ diff --git a/core/tests/pack_layer.rs b/core/tests/pack_layer.rs
 +    }
 +    m
 +};
-+
+ 
+-/// `check_mask` for every pack mask, on up to 8 threads; the differences.
 +/// `check_mask` for every mask of `MASKS`, on up to 8 threads; the differences.
  fn all_masks(r: &Real) -> Vec<String> {
      let next = std::sync::atomic::AtomicU32::new(0);
      let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8);
-@@ -519,10 +544,8 @@
+@@ -519,10 +544,8 @@ fn all_masks(r: &Real) -> Vec<String> {
                  s.spawn(|| {
                      let mut bad = Vec::new();
                      loop {
@@ -657,7 +670,7 @@ diff --git a/core/tests/pack_layer.rs b/core/tests/pack_layer.rs
                          bad.extend(check_mask(r, mask));
                      }
                  })
-@@ -560,6 +583,10 @@
+@@ -560,6 +583,10 @@ fn no_shipping_pack_has_a_word_of_the_core_or_a_one_syllable_row_or_a_colloquial
      let colloq: HashSet<String> = core.colloq_rows().into_iter().map(|r| r.1).collect();
      assert!(colloq.len() > 5, "premise: the core has colloquial rows ({})", colloq.len());
      for (_, f) in PACK_FILES {
@@ -669,9 +682,10 @@ diff --git a/core/tests/pack_layer.rs b/core/tests/pack_layer.rs
          let l = core.with_layer(&text).unwrap();
          assert_eq!((l.layer_shared_words(), l.layer_has_single()), (0, false), "{f}: (words the always-on lexicon has too, a one-syllable row)");
 diff --git a/core/tests/word_boost.rs b/core/tests/word_boost.rs
+index aa9b533..3c0fb94 100644
 --- a/core/tests/word_boost.rs
 +++ b/core/tests/word_boost.rs
-@@ -396,3 +396,162 @@
+@@ -396,3 +396,162 @@ fn a_mixed_word_edge_scores_the_boosted_ordinary_path_and_adds_nothing() {
      let total = e.total_score().unwrap();
      assert!((total - (score1 + MIXED_BONUS)).abs() < 1e-9, "the boosted path plus the bonus, no second boost: {total} vs {score1} + {MIXED_BONUS}");
  }
@@ -807,7 +821,7 @@ diff --git a/core/tests/word_boost.rs b/core/tests/word_boost.rs
 +    let pd = packs_dir("shared", &[("medical-add.tsv", ""), ("medical-boost.tsv", &m_table)]);
 +    let wb_text = "醫大\tㄧ ㄉㄚˋ\tbase\tn\n";
 +    let d = dir_with("shared-pt", Some(wb_text));
-+    let src = engine_packs(&d.0, Some((&pd.0, PACK_MEDICAL)));
++    let mut src = engine_packs(&d.0, Some((&pd.0, PACK_MEDICAL)));
 +    let shared = src.share().unwrap();
 +    let wb_mark = format!("+wb:{}{}", sha8_of(wb_text), v_suffix());
 +    let med_mark = format!("+pb:medical:{}", sha8_of(&m_table));
