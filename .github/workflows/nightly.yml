@@ -1,0 +1,155 @@
+name: nightly
+
+# Unverified development installer for every code change merged into main.
+# It runs the product build and the native package integrity check only: no RELEASE
+# acceptance and no release.ps1/-Promote. The runner checkout is stamped X.Y.Z-nightly.N
+# (never pushed) and published as a pre-release that only the app's nightly update channel
+# offers; older nightly releases and tags are deleted so stable and beta stay in the list.
+# Download without signing in: https://nightly.link/tavricccc/featherkey/workflows/nightly/main/Featherkey-Windows-Nightly.zip
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/pull_request_template.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.architecture }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        architecture: [x64, x86]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/release-setup
+        with:
+          role: build
+          architecture: ${{ matrix.architecture }}
+      # After the cache keys: nightly builds reuse the release caches instead of saving their own.
+      - name: Stamp the nightly version
+        run: pwsh -NoProfile -File scripts/set-nightly-version.ps1 -RunNumber ${{ github.run_number }}
+      - name: Build ${{ matrix.architecture }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: pwsh -NoProfile -File scripts/release-pipeline.ps1 -Phase Build -Architecture ${{ matrix.architecture }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node.js 24)
+        with:
+          name: nightly-build-${{ matrix.architecture }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/parallel/build-${{ matrix.architecture }}.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: Package
+    needs: build
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.stamp.outputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
+        with:
+          persist-credentials: false
+      - name: Initialize pinned upstream (official, then mirror)
+        run: pwsh -NoProfile -File scripts/sync-upstream.ps1
+      # License notices are regenerated from Cargo metadata while packaging.
+      - name: Restore Cargo registry downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (Node.js 24)
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+          key: cargo-registry-v1-${{ runner.os }}-${{ hashFiles('windows/Cargo.lock', 'shared/Cargo.toml', 'upstream/shanjie/core/Cargo.toml') }}
+          restore-keys: cargo-registry-v1-${{ runner.os }}-
+      - name: Stamp the nightly version
+        id: stamp
+        run: pwsh -NoProfile -File scripts/set-nightly-version.ps1 -RunNumber ${{ github.run_number }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: nightly-build-*-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: true
+          path: build/parallel/transfer
+      - name: Extract both architectures
+        run: |
+          foreach ($architecture in 'x64', 'x86') {
+            python scripts/release_artifacts.py unpack "build/parallel/transfer/build-$architecture.tar" --root .
+            if ($LASTEXITCODE) { throw "$architecture extraction failed." }
+          }
+      - name: Prepare the Windows core for Cargo metadata
+        run: pwsh -NoProfile -File scripts/prepare-core.ps1
+      - name: Package and verify the installer
+        run: |
+          $id = [guid]::NewGuid().ToString('N')
+          & ./scripts/package.ps1 -UseExistingBuild -CandidateId $id
+          $candidate = "build/release-candidates/$id"
+          $output = New-Item -ItemType Directory -Path build/nightly -Force
+          Copy-Item "$candidate/Featherkey-Windows-Setup.exe", "$candidate/Featherkey-Windows-Setup.exe.sha256" $output
+          $version = (Get-Content RELEASE-CHANNEL.json -Raw | ConvertFrom-Json).version
+          @(
+            '輕羽注音 nightly：未經 RELEASE 驗收的開發版，只供試用。'
+            "版本：$version"
+            "Commit：$env:GITHUB_SHA"
+            "建置時間（UTC）：$([DateTimeOffset]::UtcNow.ToString('yyyy-MM-dd HH:mm'))"
+            "建置紀錄：$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          ) | Set-Content "$output/nightly.txt" -Encoding utf8NoBOM
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node.js 24)
+        with:
+          name: Featherkey-Windows-Nightly
+          path: build/nightly
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: Featherkey-Windows-Nightly
+          path: nightly
+      - name: Publish the nightly pre-release and remove older ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+$ ]] || { echo "Unexpected nightly version: $VERSION"; exit 1; }
+          tag="v$VERSION"
+          printf '%s\n\n%s\n' \
+            "main 自動建置的開發版，只做過封裝完整性檢查，沒有經過發布驗收，可能不穩定。" \
+            "來源 commit：${GITHUB_SHA}" > notes.md
+          gh release create "$tag" nightly/Featherkey-Windows-Setup.exe nightly/Featherkey-Windows-Setup.exe.sha256 \
+            --target "$GITHUB_SHA" --prerelease --latest=false --title "輕羽注音 開發版 $VERSION" --notes-file notes.md
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-nightly\\.[0-9]+$")) | .tag_name' \
+            | while read -r old; do
+                if [ "$old" != "$tag" ]; then gh release delete "$old" --cleanup-tag --yes; fi
+              done
