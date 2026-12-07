@@ -32,7 +32,7 @@ fn windows_default_punct() -> HashMap<char, Vec<String>> {
         ("％%‰", "‱°℃℉′″㎜㎝㎞㎡㎥㎎㎏㏄㏕㏎ℓ㎖㎗㎘"),
         ("＋+±", "﹢∓⊕"),
         ("－-—–―─→←", "−‐‑‒﹣⁻━═"),
-        ("＊*×", "∗✱✳✴⊗✦✧○●◎◉◇◆□■△▲▽▼♀♂"),
+        ("＊*×", "∗✱⊗✦✧○●◎◉◇◆□■△▲▽▼♀♂"),
         ("＝=≠≈≒", "≡≦≧≢≃≅≐≔≕∼∝"),
         ("＄$€£¥￥", "￡￠￦¢₩₹₽฿₫₱₪₴₿"),
         ("＠@", "⊕⊙㊣©®™℠℡℅"),
@@ -60,7 +60,8 @@ fn windows_default_punct() -> HashMap<char, Vec<String>> {
     // Some suggestions are emoji. Keep each sequence as one item and append it
     // after the existing symbols so the earlier choices keep their positions.
     for (marks, alternatives) in [
-        ("＊*", &["⭐", "🌟", "✨"][..]),
+        ("＊*×", &["✳", "✴"][..]),
+        ("＊*", &["⭐", "🌟", "✨"]),
         ("！!", &["❗", "❕", "⚠️", "‼️"]),
         ("？?", &["❓", "❔", "🤔"]),
         ("｜|", &["⬆️", "⬇️", "⬅️", "➡️", "↔️", "↕️"]),
@@ -204,7 +205,29 @@ impl Engine {
         });
         let length = cands.list.get(usize::from(preferred)).or(cands.list.first()).map_or(0, |item| item.1);
         let (start,end) = self.cand_span(cands.anchor_start, length);
-        if !plain || end > self.syls.len() || start >= end || (start..end).any(|index| self.is_punct(index)) {
+        if !plain || end > self.syls.len() || start >= end {
+            self.cands = Some(cands);
+            return;
+        }
+        if (start..end).any(|index| self.is_punct(index)) {
+            // Upstream has already placed the literal and any width alternative.
+            // Add our table only to a plain, explicitly opened punctuation list.
+            let alternatives = if self.key_scheme == 1 && self.windows_punct_enabled && end == start + 1 {
+                match self.syls[start].strip_prefix(PUNCT_PREFIX).map(str::as_bytes) {
+                    Some([mark]) if mark.is_ascii_punctuation() => self.punct.get(&char::from(*mark)),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(alternatives) = alternatives {
+                let mut listed: HashSet<_> = cands.list.iter().map(|(word, _)| word.as_str()).collect();
+                let additional: Vec<_> = alternatives.iter()
+                    .filter(|word| listed.insert(word.as_str()))
+                    .map(|word| (word.clone(), 1))
+                    .collect();
+                cands.list.extend(additional);
+            }
             self.cands = Some(cands);
             return;
         }

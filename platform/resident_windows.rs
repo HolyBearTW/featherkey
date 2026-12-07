@@ -396,6 +396,47 @@ mod windows_pack_cache_tests {
     }
 
     #[test]
+    fn windows_pack_switches_use_only_their_active_word_boost_tables() {
+        let (dir, model, _) = sjlx_fixture("pack-boost");
+        let base = dir.join("mcbpmf-data.txt");
+        let mut words = std::fs::read_to_string(&base).unwrap();
+        words.push_str("ㄋㄧˇ-ㄏㄠˇ 妳好 -3\nㄋㄧˇ-ㄏㄠˇ 您好 -3\n");
+        std::fs::write(&base, words).unwrap();
+        let packs = dir.join("packs");
+        std::fs::create_dir_all(&packs).unwrap();
+        std::fs::write(dir.join("word-boost.tsv"), "你好\tㄋㄧˇ ㄏㄠˇ\tbase\tfixture\n").unwrap();
+        std::fs::write(packs.join("medical-add.tsv"), "ㄋㄧˇ-ㄏㄠˇ\t儞好\t-6\tmedical\n").unwrap();
+        std::fs::write(packs.join("legal-add.tsv"), "ㄏㄠˇ-ㄋㄧˇ\t好你\t-6\tlegal\n").unwrap();
+        let medical = "妳好\tㄋㄧˇ ㄏㄠˇ\tbase\tfixture\n";
+        std::fs::write(packs.join("medical-boost.tsv"), medical).unwrap();
+        std::fs::write(packs.join("legal-boost.tsv"), "您好\tㄋㄧˇ ㄏㄠˇ\tbase\tfixture\n").unwrap();
+
+        let mut both = Engine::new_with_personal(&dir, Layout::Standard, None, PACK_MEDICAL | PACK_LEGAL).unwrap();
+        both.load_lm(&model).unwrap();
+        let shared = both.share().unwrap();
+        let base_mark = format!("+wb:{}", &shared.word_boost.as_ref().unwrap().sha256()[..8]);
+        assert!(both.word_boost_tag().starts_with(&format!("{base_mark}+pb:medical:")));
+        assert!(both.word_boost_tag().contains("+pb:legal:"));
+        let without = Engine::new_with_personal_shared(&shared, &model, Layout::Standard, None, 0).unwrap();
+        assert_eq!(without.word_boost_tag(), base_mark);
+        assert!(Arc::ptr_eq(&shared.capped_core, &without.share().unwrap().capped_core));
+
+        let personal_path = dir.join("personal.tsv");
+        std::fs::write(&personal_path, "ㄋㄧˇ 妳 -8\n").unwrap();
+        let personal = Engine::new_with_personal_shared(&shared, &model, Layout::Standard, Some(&personal_path), PACK_LEGAL).unwrap();
+        assert!(personal.word_boost_tag().starts_with(&format!("{base_mark}+pb:legal:")));
+        assert!(!personal.lex.same_core(&both.lex));
+
+        std::fs::write(packs.join("legal-boost.tsv"), medical).unwrap();
+        assert!(Engine::new_with_personal_shared(&shared, &model, Layout::Standard, None, PACK_MEDICAL | PACK_LEGAL).is_err());
+        std::fs::remove_file(packs.join("legal-add.tsv")).unwrap();
+        let missing = Engine::new_with_personal_shared(&shared, &model, Layout::Standard, None, PACK_LEGAL).unwrap();
+        assert_eq!(missing.word_boost_tag(), base_mark);
+        drop((both, shared, without, personal, missing));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_model_index_is_validated_cached_and_held_by_prediction_jobs() {
         let (dir, lm, lexicon) = sjlx_fixture("predidx");
         crate::lexbin::write_atomic(&lexicon, &crate::lexbin::build_image(&dir).unwrap()).unwrap();
@@ -438,47 +479,6 @@ mod windows_pack_cache_tests {
         job.run();
         drop(job);
         std::fs::rename(&index, retired).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn windows_pack_switches_use_only_their_active_word_boost_tables() {
-        let (dir, model, _) = sjlx_fixture("pack-boost");
-        let base = dir.join("mcbpmf-data.txt");
-        let mut words = std::fs::read_to_string(&base).unwrap();
-        words.push_str("ㄋㄧˇ-ㄏㄠˇ 妳好 -3\nㄋㄧˇ-ㄏㄠˇ 您好 -3\n");
-        std::fs::write(&base, words).unwrap();
-        let packs = dir.join("packs");
-        std::fs::create_dir_all(&packs).unwrap();
-        std::fs::write(dir.join("word-boost.tsv"), "你好\tㄋㄧˇ ㄏㄠˇ\tbase\tfixture\n").unwrap();
-        std::fs::write(packs.join("medical-add.tsv"), "ㄋㄧˇ-ㄏㄠˇ\t儞好\t-6\tmedical\n").unwrap();
-        std::fs::write(packs.join("legal-add.tsv"), "ㄏㄠˇ-ㄋㄧˇ\t好你\t-6\tlegal\n").unwrap();
-        let medical = "妳好\tㄋㄧˇ ㄏㄠˇ\tbase\tfixture\n";
-        std::fs::write(packs.join("medical-boost.tsv"), medical).unwrap();
-        std::fs::write(packs.join("legal-boost.tsv"), "您好\tㄋㄧˇ ㄏㄠˇ\tbase\tfixture\n").unwrap();
-
-        let mut both = Engine::new_with_personal(&dir, Layout::Standard, None, PACK_MEDICAL | PACK_LEGAL).unwrap();
-        both.load_lm(&model).unwrap();
-        let shared = both.share().unwrap();
-        let base_mark = format!("+wb:{}", &shared.word_boost.as_ref().unwrap().sha256()[..8]);
-        assert!(both.word_boost_tag().starts_with(&format!("{base_mark}+pb:medical:")));
-        assert!(both.word_boost_tag().contains("+pb:legal:"));
-        let without = Engine::new_with_personal_shared(&shared, &model, Layout::Standard, None, 0).unwrap();
-        assert_eq!(without.word_boost_tag(), base_mark);
-        assert!(Arc::ptr_eq(&shared.capped_core, &without.share().unwrap().capped_core));
-
-        let personal_path = dir.join("personal.tsv");
-        std::fs::write(&personal_path, "ㄋㄧˇ 妳 -8\n").unwrap();
-        let personal = Engine::new_with_personal_shared(&shared, &model, Layout::Standard, Some(&personal_path), PACK_LEGAL).unwrap();
-        assert!(personal.word_boost_tag().starts_with(&format!("{base_mark}+pb:legal:")));
-        assert!(!personal.lex.same_core(&both.lex));
-
-        std::fs::write(packs.join("legal-boost.tsv"), medical).unwrap();
-        assert!(Engine::new_with_personal_shared(&shared, &model, Layout::Standard, None, PACK_MEDICAL | PACK_LEGAL).is_err());
-        std::fs::remove_file(packs.join("legal-add.tsv")).unwrap();
-        let missing = Engine::new_with_personal_shared(&shared, &model, Layout::Standard, None, PACK_LEGAL).unwrap();
-        assert_eq!(missing.word_boost_tag(), base_mark);
-        drop((both, shared, without, personal, missing));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

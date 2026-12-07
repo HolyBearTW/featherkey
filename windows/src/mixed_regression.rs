@@ -84,18 +84,50 @@ fn restored_symbol_candidates_are_editable_in_both_schemes() {
 }
 
 #[test]
-fn restored_symbol_candidates_leave_windows_ascii_keys_unchanged() {
+fn restored_symbol_candidates_expand_composed_ascii_without_claiming_idle_keys() {
     let lex = Arc::new(Lexicon::parse("ㄋㄧˇ 你 -1\n").unwrap());
     let mut engine = Engine::with_lexicon(lex, Layout::Standard);
     engine.set_windows_input_options(0);
     engine.set_key_scheme(1).unwrap();
 
-    let key = Key::ch('\\', MOD_SHIFT);
-    let idle = engine.key(key).unwrap();
-    assert!(!idle.handled && idle.preedit.is_empty());
-    engine.insert_windows_punctuation("。").unwrap();
-    assert_eq!(engine.key(key).unwrap().preedit, "。|");
-    assert_eq!(engine.key(Key::new(KeyKind::Down)).unwrap().candidates, ["|"]);
+    for (keycap, modifiers, mark, alternative) in [
+        ('8', MOD_SHIFT, "*", "★"),
+        ('\\', MOD_SHIFT, "|", "↕"),
+        ('\\', 0, "\\", "↖"),
+        ('4', MOD_SHIFT, "$", "€"),
+    ] {
+        engine.reset(ResetMode::Discard);
+        let key = Key::ch(keycap, modifiers);
+        let idle = engine.key(key).unwrap();
+        assert!(!idle.handled && idle.preedit.is_empty() && idle.commit.is_empty());
+        engine.insert_windows_punctuation("。").unwrap();
+        let inserted = engine.key(key).unwrap();
+        assert_eq!(inserted.preedit, format!("。{mark}"));
+        assert!(inserted.commit.is_empty());
+
+        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        assert_eq!(opened.candidates[0], mark);
+        if mark == "*" {
+            assert!(opened.candidates.iter().any(|word| word == "☆"), "star page: {:?}", opened.candidates);
+            assert!(!opened.candidates.iter().any(|word| word == "✳" || word == "✴"));
+        }
+        let index = opened.candidates.iter().position(|word| word == alternative)
+            .unwrap_or_else(|| panic!("{mark} candidates: {:?}", opened.candidates));
+        assert_eq!(engine.pick(index).unwrap().unwrap().preedit, format!("。{alternative}"));
+        assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, format!("。{alternative}"));
+    }
+
+    for (mark, full, alternative) in [("-", "－", "→"), ("/", "／", "↗")] {
+        engine.reset(ResetMode::Discard);
+        engine.insert_windows_punctuation("。").unwrap();
+        assert_eq!(engine.insert_windows_punctuation(mark).unwrap().preedit, format!("。{mark}"));
+        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        assert_eq!(opened.candidates[..2], [mark, full]);
+        let index = opened.candidates.iter().position(|word| word == alternative)
+            .unwrap_or_else(|| panic!("{mark} keypad candidates: {:?}", opened.candidates));
+        assert_eq!(engine.pick(index).unwrap().unwrap().preedit, format!("。{alternative}"));
+        assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, format!("。{alternative}"));
+    }
 }
 
 #[test]
