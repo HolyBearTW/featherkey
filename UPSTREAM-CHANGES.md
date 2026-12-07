@@ -44,6 +44,7 @@ prepare 腳本以確切錨點核對替換位置，錨點對不上就失敗。不
 | 語意校正與預測的背景工作 | `windows/src/engine.rs`、`broker/`、`prediction_worker.rs`、`tsf/rerank.rs` |
 | 常駐核心、管道 broker、使用者模型管理 | `windows/src/broker.rs`、`broker/`、`bin/featherkey-core.rs`、`model_store.rs`、`shared/src/models.rs` |
 | 註冊、安裝、更新、解除安裝、WER 排除 | `windows/src/registration.rs`、`installer.rs`、`wer.rs`、`bin/featherkey-manager.rs` |
+| 原生檔案的產品名稱與版本資訊 | `windows/build.rs`、`windows/winres.rs` |
 
 上游的聊天／正式權重、詞庫、beam decoder 與 bigram scorer 都沒有改。
 
