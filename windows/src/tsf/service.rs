@@ -63,6 +63,7 @@ pub struct State {
     pub candidates: Option<candidates::Handle>,
     button: Option<ITfLangBarItemButton>,
     bar: Option<ITfLangBarItemMgr>,
+    mode_sink: Option<(ITfSource, u32)>,
     pub(super) watcher: Option<Box<ControlChannel>>,
     pub engine: Engine,
     preload: Option<resident::Pending>,
@@ -101,6 +102,7 @@ impl Default for State {
             candidates: None,
             button: None,
             bar: None,
+            mode_sink: None,
             watcher: None,
             engine: Engine::default(),
             preload: None,
@@ -344,7 +346,7 @@ impl Data {
                 s.thread.clone().ok_or(E_FAIL)?,
                 s.client,
                 s.full_width,
-                s.button.clone(),
+                if s.mode_sink.is_none() { s.button.clone() } else { None },
             )
         };
         unsafe {
@@ -450,17 +452,20 @@ impl Data {
         self.retire_before_deactivate();
         // Unadvising TSF and destroying the last native window can synchronously
         // call OnPopContext. Detach ownership before any external cleanup.
-        let (thread,client,sinks,bar,button,candidates,watcher,observer)={
+        let (thread,client,sinks,bar,button,mode_sink,candidates,watcher,observer)={
             let mut s=self.state.borrow_mut();
             let sinks=[s.thread_sink,s.focus_sink];s.thread_sink=TF_INVALID_COOKIE;s.focus_sink=TF_INVALID_COOKIE;
             let client=std::mem::replace(&mut s.client,0);
             s.park_engine();
-            (s.thread.take(),client,sinks,s.bar.take(),s.button.take(),s.candidates.take(),s.watcher.take(),s.observer.take())
+            (s.thread.take(),client,sinks,s.bar.take(),s.button.take(),s.mode_sink.take(),s.candidates.take(),s.watcher.take(),s.observer.take())
         };
         if let Some(thread)=thread {unsafe{
             if let Ok(keys)=thread.cast::<ITfKeystrokeMgr>(){let _=keys.UnadviseKeyEventSink(client);}
             if let Ok(source)=thread.cast::<ITfSource>(){for cookie in sinks{if cookie!=TF_INVALID_COOKIE{let _=source.UnadviseSink(cookie);}}}
         }}
+        if let Some((source, cookie)) = mode_sink {
+            unsafe { let _ = source.UnadviseSink(cookie); }
+        }
         if let (Some(bar),Some(button))=(&bar,&button){unsafe{let _=bar.RemoveItem(button);}}
         if let Some(c)=candidates{c.data.release();}
         drop((watcher,observer,button,bar));
@@ -518,13 +523,12 @@ impl Data {
     ) -> Result<()> {
         let out = {
             let mut s = self.state.borrow_mut();
-            let wrap = s.prefs.flag("candidates", "wrap_pages", true);
             if s.special.mode != 0 {
-                s.special.page(forward, wrap)
+                s.special.page(forward, true)
             } else if s.associated.active() {
-                s.associated.page(forward, wrap)
+                s.associated.page(forward, true)
             } else {
-                output(s.engine.perform(crate::broker::Op::Page { forward, wrap }))?
+                output(s.engine.perform(crate::broker::Op::Page { forward }))?
             }
         };
         self.apply(context, cookie, out, false)
@@ -545,12 +549,12 @@ impl Data {
                     if (forward && position + 1 >= s.snapshot.total as usize) || (!forward && position == 0) {
                         return Ok(());
                     }
-                    // Prediction uses Left/Right. In a collapsed list, Down would expand it.
-                    match (s.snapshot.prediction, forward, s.snapshot.columns) {
-                        (true, false, _) => KeyKind::Left,
-                        (true, true, _) | (false, true, 0) => KeyKind::Right,
-                        (false, false, _) => KeyKind::Up,
-                        (false, true, _) => KeyKind::Down,
+                    // Prediction uses Left/Right; a vertical list (collapsed or in columns) steps with Down/Up.
+                    match (s.snapshot.prediction, forward) {
+                        (true, false) => KeyKind::Left,
+                        (true, true) => KeyKind::Right,
+                        (false, false) => KeyKind::Up,
+                        (false, true) => KeyKind::Down,
                     }
                 }
                 None => return Ok(()),
@@ -1042,7 +1046,7 @@ impl Data {
                     .set(current.number("appearance", "font_size", 18));
                 c.data
                     .anchor_right
-                    .set(current.get("candidates", "anchor", "right") == "right");
+                    .set(current.get("profile", "interaction", "windows") == "windows");
                 c.data.reading_panel.set(current.reading_panel());
                 c.data.english_hint.set(current.flag("candidates", "english_hint", true));
                 c.data.vertical.set(current.vertical_candidates());
@@ -1280,7 +1284,7 @@ impl ITfTextInputProcessorEx_Impl for Service_Impl {
             candidates
                 .data
                 .anchor_right
-                .set(preferences.get("candidates", "anchor", "right") == "right");
+                .set(preferences.get("profile", "interaction", "windows") == "windows");
             candidates.data.reading_panel.set(preferences.reading_panel());
             candidates.data.english_hint.set(preferences.flag("candidates", "english_hint", true));
             candidates.data.vertical.set(preferences.vertical_candidates());
@@ -1314,9 +1318,11 @@ impl ITfTextInputProcessorEx_Impl for Service_Impl {
                 let button = mode::new(Rc::downgrade(&self.data));
                 // TSF may host text input without exposing a language bar (including the unregistered harness).
                 if bar.AddItem(&button).is_ok() {
+                    let mode_sink = mode::observe_keyboard_mode(&thread, &button).ok();
                     let mut s = self.data.state.borrow_mut();
                     s.bar = Some(bar);
                     s.button = Some(button);
+                    s.mode_sink = mode_sink;
                 }
             }
             self.data.prepare_engine()?;

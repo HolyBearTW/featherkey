@@ -14,13 +14,13 @@ $licenseDir = Join-Path $root $Licenses
 $attribution = Join-Path $root "$Output/models/builtin/colloquial-attribution.tsv"
 if (!(Test-Path -LiteralPath $attribution)) { throw 'Run prepare-models.ps1 before prepare-data.ps1.' }
 
-$lexiconNames = @(Get-ChildItem -LiteralPath "$upstream/data/lexicon" -File | ForEach-Object Name) + @('names-kept-c.tsv','names-schools.tsv','word-boost.tsv')
+$lexiconNames = @(Get-ChildItem -LiteralPath "$upstream/data/lexicon" -File | ForEach-Object Name)
 $compiledLexiconName = 'lexicon-core.sjlx'
 $compiledIndexName = 'predidx-core.sjpi'
 $builtin = (Get-Content -LiteralPath "$root/MODEL-SOURCES.json" -Raw | ConvertFrom-Json).builtin
 $bigram = $builtin.assets | Where-Object role -eq 'bigram'
 $modelFolder = Join-Path $data $builtin.folder
-$modelPath = Join-Path $modelFolder $bigram.mapped
+$modelPath = Join-Path $modelFolder $bigram.filename
 $expectedRootNames=@($lexiconNames)+@('pinyin-map.tsv',$compiledLexiconName)
 $existingRootNames=if(Test-Path -LiteralPath $data){@(Get-ChildItem -LiteralPath $data -File | ForEach-Object Name)}else{@()}
 $outputPaths = @("$Output/packs",$Licenses,"$Output/$($builtin.folder)/$compiledIndexName") + @($expectedRootNames | ForEach-Object { "$Output/$_" }) + @($existingRootNames | ForEach-Object { "$Output/$_" })
@@ -30,9 +30,9 @@ $inputPaths = @(
     'upstream/shanjie/scripts/build-app.sh','upstream/shanjie/tools/build_english_words.py',
     'build/core/src/lexbin.rs','build/core/src/lib.rs','build/core/src/engine.rs',
     'build/core/src/eval.rs','build/core/src/tone3.rs','build/core/src/map_lexicon.rs',
-    'build/core/src/sjlx_mmap.rs','build/core/src/predidx.rs','build/core/src/predict.rs',
-    'build/core/src/lm.rs','build/core/src/map_predidx.rs','build/core/Cargo.toml'
-    "$Output/$($builtin.folder)/$($bigram.mapped)"
+    'build/core/src/mmap.rs','build/core/Cargo.toml',
+    'build/core/src/predidx.rs','build/core/src/predict.rs','build/core/src/lm.rs',
+    'build/core/src/map_predidx.rs',"$Output/$($builtin.folder)/$($bigram.filename)"
 ) + $upstreamLexiconBackports
 $attributionHash = (Get-FileHash -LiteralPath $attribution -Algorithm SHA256).Hash.ToLowerInvariant()
 $inputKey = Get-ContentFingerprint -Root $root -Paths $inputPaths -Values @($pin,$Output,$Licenses,$attributionHash)
@@ -94,13 +94,14 @@ try {
         Copy-Item -LiteralPath $attribution -Destination $licenseDir -Force
     }
 
-    # Compile in dependency order and publish on the same volume without writing through a live mapping.
+    # Build the lexicon first, then its matching index. Publish each new file without
+    # truncating an existing read-only runtime mapping.
     $images = @(
-        @{ Name=$compiledLexiconName; Folder=$data; Tool='map-lexicon'; Arguments=@($data) }
-        @{ Name=$compiledIndexName; Folder=$modelFolder; Tool='map-predidx'; Arguments=@($data,$modelPath) }
+        @{Name=$compiledLexiconName; Folder=$data; Tool='map-lexicon'; Arguments=@($data); Category='data.lexicon-binary'}
+        @{Name=$compiledIndexName; Folder=$modelFolder; Tool='map-predidx'; Arguments=@($data,$modelPath); Category='data.prediction-index'}
     )
     foreach ($image in $images) {
-        Invoke-Timed -Name "Compile and publish $($image.Name)" -Category 'data.binary' -Details @{upstream_commit=$pin} -Action {
+        Invoke-Timed -Name "Compile and publish $($image.Name)" -Category $image.Category -Details @{upstream_commit=$pin} -Action {
             $destination = Join-Path $image.Folder $image.Name
             $temporary = Join-Path $image.Folder ".$($image.Name)-$([guid]::NewGuid().ToString('N')).stage"
             $arguments = @($image.Arguments) + $temporary
@@ -114,7 +115,7 @@ try {
                 } elseif ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                     throw "Refusing to replace a linked or non-file output: $destination"
                 } elseif ((Get-FileHash -LiteralPath $destination).Hash -ne (Get-FileHash -LiteralPath $temporary).Hash) {
-                    $archive = Join-Path $data '.deleted_files'
+                    $archive = Join-Path $image.Folder '.deleted_files'
                     $null = New-Item -ItemType Directory -Path $archive -Force
                     $backup = Join-Path $archive "$($image.Name)-$([guid]::NewGuid().ToString('N')).previous"
                     [IO.File]::Replace($temporary, $destination, $backup)

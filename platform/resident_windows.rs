@@ -101,7 +101,7 @@ mod windows_pack_cache_tests {
                 let entries = cached.lex.entries(&["ㄇㄠ".into(), "ㄆㄠ".into(), "ㄇㄠ".into()]);
                 assert_eq!(entries, [("貓泡貓", expected_score)]);
                 assert!(cached.lex.is_overlay_only("貓泡貓"));
-                cached.set_candidate_anchor(true);
+                cached.set_key_scheme(1).unwrap();
                 cached.set_prediction(false).unwrap();
                 cached.set_english(true).unwrap();
                 for pick in [0, 1] {
@@ -110,7 +110,11 @@ mod windows_pack_cache_tests {
                     }
                     let list = cached.key(Key::new(KeyKind::Down)).unwrap();
                     assert_eq!(list.candidates[0], "CP值");
+                    // The window opens on the current word; the mixed word spans the English token, which has no reading.
+                    assert_eq!(cached.candidate_reading(), "ㄓˊ");
+                    let sel = std::mem::replace(&mut cached.cands.as_mut().unwrap().sel, 0);
                     assert!(cached.candidate_reading().is_empty());
+                    cached.cands.as_mut().unwrap().sel = sel;
                     let selected = cached.pick(pick).unwrap().unwrap();
                     assert_eq!(selected.preedit, if pick == 0 { "CP值" } else { "Cp值" });
                     cached.reset(ResetMode::Discard);
@@ -149,6 +153,13 @@ mod windows_pack_cache_tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Writes `raw` with a paired classes.sjc beside it (K 0: only <s> and </s> have a class), as upstream's loader requires.
+    fn write_model(path: &std::path::Path, raw: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, raw).unwrap();
+        let classes = crate::lm::test_classes(raw, 0, 0.8, &[1, 2, 0xFFFF, 0xFFFF, 0xFFFF], &[1.0, 1.0, 0.0, 0.0, 0.0], &[0.1; 9]);
+        std::fs::write(path.with_file_name("classes.sjc"), classes).unwrap();
+    }
     fn synthetic_sjlm(ni_count: u32, nu_count: u32) -> Vec<u8> {
         // Vocab strictly UTF-8 sorted after <s>, </s>: 你 (E4 BD A0) < 好 (E5 A5 BD) < 妳 (E5 A6 B3).
         let mut b = b"SJLM0001".to_vec();
@@ -215,10 +226,10 @@ mod windows_pack_cache_tests {
 
         let raw_a = synthetic_sjlm(100, 1);
         let raw_b = synthetic_sjlm(1, 100);
-        let map_a = dir.join("models/a/bigram.winmap");
-        let map_b = dir.join("models/b/bigram.winmap");
-        Lm::parse(&raw_a).unwrap().write_windows_map(&map_a, &raw_a, None).unwrap();
-        Lm::parse(&raw_b).unwrap().write_windows_map(&map_b, &raw_b, None).unwrap();
+        let map_a = dir.join("models/a/bigram.sjlm");
+        let map_b = dir.join("models/b/bigram.sjlm");
+        write_model(&map_a, &raw_a);
+        write_model(&map_b, &raw_b);
 
         let loads_start = thread_loads().1;
         let mut eng_a = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
@@ -317,7 +328,7 @@ mod windows_pack_cache_tests {
         let lex = Arc::new(Lexicon::parse("ㄋㄧˇ 你 -1\nㄋㄧˇ 妳 -1\nㄏㄠˇ 好 -1\nㄋㄧˇ-ㄏㄠˇ 你好 -2\n").unwrap());
         let lm = Arc::new(Lm::parse(&synthetic_sjlm(100, 1)).unwrap());
         let capped = Arc::new(CappedLexicon::new(lex.clone(), "", &lm, None).unwrap());
-        for extension in ["sjlm", "winmap", "sjtl"] {
+        for extension in ["sjlm", "sjtl"] {
             let mut engine = Engine::with_lexicon(lex.clone(), Layout::Standard);
             engine.set_lm(lm.clone(), capped.clone());
             engine.set_prediction(true).unwrap();
@@ -344,10 +355,10 @@ mod windows_pack_cache_tests {
         let dir = std::env::temp_dir().join(format!("shanjie-pred-map-{}-{}", std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("bigram.winmap");
+        let path = dir.join("bigram.sjlm");
         let raw = synthetic_sjlm(100, 1);
-        Lm::parse(&raw).unwrap().write_windows_map(&path, &raw, None).unwrap();
-        let lm = Arc::new(Lm::load(&path).unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap(); std::fs::write(&path, &raw).unwrap();
+        let lm = Arc::new(Lm::load_without_classes(&path).unwrap());
         let weak = Arc::downgrade(&lm);
         let lex = Arc::new(Lexicon::parse("ㄋㄧˇ 你 -1\nㄋㄧˇ 妳 -1\nㄏㄠˇ 好 -1\nㄋㄧˇ-ㄏㄠˇ 你好 -2\n").unwrap());
         let capped = Arc::new(CappedLexicon::new(lex.clone(), "", &lm, None).unwrap());
@@ -377,46 +388,11 @@ mod windows_pack_cache_tests {
         for name in ["overlay-add.tsv", "sandhi-add.tsv", "names-add.tsv", "demote.tsv", "variant-order.tsv", "rerank-protect.tsv", "std-exempt.tsv"] {
             std::fs::write(dir.join(name), "").unwrap();
         }
-        let lm = dir.join("bigram.winmap");
+        let lm = dir.join("bigram.sjlm");
         let raw = synthetic_sjlm(100, 1);
-        Lm::parse(&raw).unwrap().write_windows_map(&lm, &raw, None).unwrap();
+        write_model(&lm, &raw);
         let image = dir.join(LEXICON_BIN_FILE);
         (dir, lm, image)
-    }
-
-    #[test]
-    fn sjlx_presence_invalidates_text_and_shared_caches_and_checks_personal_loads() {
-        let (dir, lm, image) = sjlx_fixture("cache");
-        let personal = dir.join("personal.tsv");
-        std::fs::write(&personal, "ㄋㄧˇ 妳 -8\n").unwrap();
-        let mut text = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
-        text.load_lm(&lm).unwrap();
-        let old_shared = text.share().unwrap();
-        let personal_text = Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).unwrap();
-        assert_eq!(text.lexicon_source(), "text");
-
-        std::fs::write(&image, b"broken image").unwrap();
-        assert!(Engine::new_with_personal(&dir, Layout::Standard, None, 0).is_err());
-        assert!(Engine::new_with_personal_shared(&old_shared, &lm, Layout::Standard, None, PACK_ACG).is_err());
-        assert!(Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).is_err());
-        assert!(Engine::new_with_personal_shared(&old_shared, &lm, Layout::Standard, Some(&personal), 0).is_err());
-
-        std::fs::rename(&image, dir.join("invalid-image.sjlx")).unwrap();
-        let bytes = crate::lexbin::build_image(&dir).unwrap();
-        crate::lexbin::write_atomic(&image, &bytes).unwrap();
-        let current = Engine::new_with_personal_shared(&old_shared, &lm, Layout::Standard, None, PACK_ACG).unwrap();
-        assert_eq!(current.lexicon_source(), "mmap");
-        assert!(!current.lex.same_core(&text.lex));
-        let current_cached = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
-        assert!(current_cached.lex.same_core(&current.lex));
-        let current_personal = Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).unwrap();
-        assert_eq!(current_personal.lexicon_source(), "text");
-        assert!(!current_personal.lex.same_core(&personal_text.lex));
-        assert_eq!(current_personal.lex.entries(&["ㄋㄧˇ".into()]), personal_text.lex.entries(&["ㄋㄧˇ".into()]));
-        drop((current, current_cached));
-        assert!(std::fs::OpenOptions::new().write(true).open(&image).is_err(), "the personal session still owns the validated image");
-        drop(current_personal);
-        drop(std::fs::OpenOptions::new().write(true).open(&image).unwrap());
     }
 
     #[test]
@@ -456,10 +432,9 @@ mod windows_pack_cache_tests {
         mapped.key(Key::ch('s', 0)).unwrap();
         let job = mapped.take_pred_job().unwrap();
         drop((legacy, shared, mapped, mapped_shared, other_pack, personal));
-        assert!(std::fs::OpenOptions::new().write(true).open(&index).is_err());
-        assert!(std::fs::OpenOptions::new().write(true).open(&lexicon).is_err());
+        assert!(std::fs::OpenOptions::new().write(true).truncate(true).open(&index).is_err());
+        assert!(std::fs::OpenOptions::new().write(true).truncate(true).open(&lexicon).is_err());
         let retired = dir.join("retired.sjpi");
-        assert!(std::fs::rename(&index, &retired).is_err());
         job.run();
         drop(job);
         std::fs::rename(&index, retired).unwrap();
@@ -467,9 +442,41 @@ mod windows_pack_cache_tests {
     }
 
     #[test]
-    fn sjlx_shared_and_prediction_owners_keep_image_and_sources_read_only() {
+    fn sjlx_presence_invalidates_text_and_shared_caches_and_checks_personal_loads() {
+        let (dir, lm, image) = sjlx_fixture("cache");
+        let personal = dir.join("personal.tsv");
+        std::fs::write(&personal, "ㄋㄧˇ 妳 -8\n").unwrap();
+        let mut text = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
+        text.load_lm(&lm).unwrap();
+        let old_shared = text.share().unwrap();
+        let personal_text = Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).unwrap();
+        assert_eq!(text.lexicon_source(), "text");
+
+        std::fs::write(&image, b"broken image").unwrap();
+        assert!(Engine::new_with_personal(&dir, Layout::Standard, None, 0).is_err());
+        assert!(Engine::new_with_personal_shared(&old_shared, &lm, Layout::Standard, None, PACK_ACG).is_err());
+        // A personal lexicon is built from the text, so a broken shipped image does not stop it.
+        assert_eq!(Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).unwrap().lexicon_source(), "text");
+
+        std::fs::rename(&image, dir.join("invalid-image.sjlx")).unwrap();
+        let bytes = crate::lexbin::build_image(&dir).unwrap();
+        crate::lexbin::write_atomic(&image, &bytes).unwrap();
+        let current = Engine::new_with_personal_shared(&old_shared, &lm, Layout::Standard, None, PACK_ACG).unwrap();
+        assert_eq!(current.lexicon_source(), "mmap");
+        assert!(!current.lex.same_core(&text.lex));
+        let current_cached = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
+        assert!(current_cached.lex.same_core(&current.lex));
+        let current_personal = Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).unwrap();
+        assert_eq!(current_personal.lexicon_source(), "text");
+        assert!(!current_personal.lex.same_core(&personal_text.lex));
+        assert_eq!(current_personal.lex.entries(&["ㄋㄧˇ".into()]), personal_text.lex.entries(&["ㄋㄧˇ".into()]));
+        drop((current, current_cached, current_personal));
+    }
+
+    #[test]
+    fn sjlx_shared_and_prediction_owners_keep_the_mapped_image_after_it_is_replaced() {
+        // Upstream's contract: installs replace the image by rename; mapped owners keep the old view.
         let (dir, lm, image) = sjlx_fixture("lifetime");
-        let source = dir.join("mcbpmf-data.txt");
         let retired = dir.join("retired.sjlx");
         crate::lexbin::write_atomic(&image, &crate::lexbin::build_image(&dir).unwrap()).unwrap();
         let mut engine = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
@@ -477,7 +484,6 @@ mod windows_pack_cache_tests {
         engine.load_lm(&lm).unwrap();
         let shared = engine.share().unwrap();
         drop(engine);
-        assert!(std::fs::rename(&image, &retired).is_err(), "a shared handle survives the first engine");
         let mut engine = Engine::new_with_personal_shared(&shared, &lm, Layout::Standard, None, 0).unwrap();
         assert!(shared.lex_core.same_core(&engine.lex));
         engine.set_prediction(true).unwrap();
@@ -485,13 +491,9 @@ mod windows_pack_cache_tests {
         engine.key(Key::ch('s', 0)).unwrap();
         let job = engine.take_pred_job().unwrap();
         drop((engine, shared));
-        assert!(std::fs::OpenOptions::new().write(true).open(&image).is_err());
-        assert!(std::fs::OpenOptions::new().write(true).truncate(true).open(&image).is_err());
-        assert!(std::fs::OpenOptions::new().write(true).open(&source).is_err());
-        assert!(std::fs::rename(&image, &retired).is_err());
-        drop(job);
-        drop(std::fs::OpenOptions::new().write(true).open(&source).unwrap());
+        assert!(std::fs::OpenOptions::new().write(true).truncate(true).open(&image).is_err(), "a mapped image cannot be truncated");
         std::fs::rename(&image, &retired).unwrap();
+        drop(job.run());
     }
 }
 
@@ -554,20 +556,32 @@ static LM_CACHE: OnceLock<Mutex<LmCache>> = OnceLock::new();
 static CAPPED_CORE_CACHE: OnceLock<Mutex<CappedCoreCache>> = OnceLock::new();
 static SESSION_MODEL_CACHE: OnceLock<Mutex<SessionModelCache>> = OnceLock::new();
 
-fn winmap_matches_shared(path: &Path, lm: &Lm) -> bool {
-    use std::io::Read;
-    if path.extension().is_none_or(|x| x != "winmap") {
+/// Whether `path` is the main model `shared` was built from: the session cache knows the file under its current stamp,
+/// otherwise its SHA-256 is compared once.
+fn model_matches_shared(path: &Path, lm: &Arc<Lm>) -> bool {
+    if path.extension().is_none_or(|x| x != "sjlm") {
         return false;
     }
-    let mut header = [0u8; 64];
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return false;
-    };
-    if file.read_exact(&mut header).is_err() || &header[..8] != b"SJWM0002" {
-        return false;
+    let Ok(stamp) = model_stamp(path) else { return false };
+    let cached = LM_CACHE.get_or_init(Default::default).lock().ok().and_then(|cache| {
+        cache.iter().find(|(key, _)| key == &stamp).and_then(|(_, weak)| weak.upgrade())
+    });
+    if cached.is_some_and(|cached| Arc::ptr_eq(&cached, lm)) {
+        return true;
     }
-    let sha: String = header[32..64].iter().map(|b| format!("{b:02x}")).collect();
-    sha == lm.sha256()
+    std::fs::read(path).is_ok_and(|bytes| crate::eval::sha256_hex(&bytes) == lm.sha256())
+}
+/// The main model with the files that load with it (`Lm::load` reads them beside it).
+fn model_stamp(path: &Path) -> Result<FileStamp, EngineError> {
+    let folder = path.parent().ok_or(EngineError::LoadFailed)?;
+    let mut paths = vec![path.to_owned()];
+    if folder.join("classes.sjc").exists() { paths.push(folder.join("classes.sjc")); }
+    for side in ["kn.sjkn", "trigram.sjt3", "trigram-chat.sjt3"].map(|name| folder.join(name)) {
+        if side.exists() {
+            paths.push(side);
+        }
+    }
+    stamp_files(paths)
 }
 fn stamp_files(paths: Vec<std::path::PathBuf>) -> Result<FileStamp, EngineError> {
     paths
@@ -662,6 +676,7 @@ impl Engine {
                 if let (Some(lex), Some((digit, mixed, en, auto, word_boost))) = (entry.1.upgrade(), entry.2.upgrade()) {
                     let mut engine = Engine::with_lexicon(lex, layout);
                     engine.data_dir = Some(data.to_owned());
+                    engine.windows_personal_lexicon = personal.is_some();
                     engine.digit_table = digit;
                     engine.mixed = mixed.flatten();
                     engine.en_table = en;
@@ -703,7 +718,7 @@ impl Engine {
     pub fn new_with_personal_shared(
         shared: &Shared, model: &Path, layout: Layout, personal: Option<&Path>, packs: u32,
     ) -> Result<Engine, EngineError> {
-        if packs & !PACK_ALL != 0 || !winmap_matches_shared(model, &shared.lm) {
+        if packs & !PACK_ALL != 0 || !model_matches_shared(model, &shared.lm) {
             return Err(EngineError::LoadFailed);
         }
         let mut e = if personal.is_none() {
@@ -767,29 +782,20 @@ impl Engine {
     fn load_lm_with_shared(&mut self, path: &Path, shared: Option<&Shared>) -> Result<(), EngineError> {
         self.catch_up_pred();
         self.predidx_error = None;
-        // Unconverted models use the core's ordinary loader.
-        if path.extension().is_none_or(|x| x != "winmap") {
+        // Models under other names (test fixtures) are not shared.
+        if path.extension().is_none_or(|x| x != "sjlm") {
             return self.load_lm_uncached(path);
         }
-        // The class pairing and optional side file are part of the load contract,
-        // even after another session already holds a valid mapped model.
+        // The class pairing and side files are part of the load contract, even after another session already holds the model.
+        let lm_stamp = model_stamp(path)?;
+        let mut stamp = lm_stamp.clone();
         let folder = path.parent().ok_or(EngineError::LoadFailed)?;
-        // A personal core has different entries, scores and reading numbers, even when it keeps
-        // the shipped lexicon mapped. Its prediction index is built from those personal readings.
-        let index = if self.lex.core.windows_shipped_core.is_none() {
-            crate::predidx::optional(folder.join(PREDIDX_BIN_FILE))
-        } else {
-            None
-        };
-        let mut paths = vec![path.to_owned()];
-        paths.extend(index.iter().cloned());
-        if folder.join("classes.sjc").exists() { paths.push(folder.join("classes.sjc")); }
-        for side in ["kn.sjkn", "trigram.sjt3", "trigram-chat.sjt3"].map(|name| folder.join(name)) {
-            if side.exists() {
-                paths.push(side);
-            }
+        let index = folder.join(PREDIDX_BIN_FILE);
+        let map_index = !self.windows_personal_lexicon
+            && !matches!(std::fs::symlink_metadata(&index), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+        if map_index {
+            stamp.extend(stamp_files(vec![index])?);
         }
-        let stamp = stamp_files(paths)?;
         // The lexicon stamp only tracks metadata. Include the checked boost
         // content so a same-size update cannot reuse a stale capped table.
         let boost_sha = self.word_boost.as_ref().map(|table| table.sha256().to_owned());
@@ -823,7 +829,7 @@ impl Engine {
             let cached_lm = {
                 let mut cache = LM_CACHE.get_or_init(Default::default).lock().map_err(|_| EngineError::LoadFailed)?;
                 cache.retain(|(_, lm)| lm.strong_count() > 0);
-                cache.iter().position(|(key, _)| key == &stamp).and_then(|index| {
+                cache.iter().position(|(key, _)| key == &lm_stamp).and_then(|index| {
                     let entry = cache.remove(index);
                     let upgraded = entry.1.upgrade();
                     if upgraded.is_some() {
@@ -835,19 +841,22 @@ impl Engine {
             if let Some(lm) = cached_lm {
                 lm
             } else {
+                // A model without a class table beside it loads without the class term, as before (fixtures, user packages).
+                // Upstream S2k: a model without its classes.sjc is a failed load, never a class-less model.
                 let loaded = Arc::new(Lm::load(path).map_err(|_| EngineError::LoadFailed)?);
                 count_windows_load(true);
                 let mut cache = LM_CACHE.get_or_init(Default::default).lock().map_err(|_| EngineError::LoadFailed)?;
-                cache.retain(|(key, lm)| lm.strong_count() > 0 && key != &stamp);
-                cache.push((stamp.clone(), Arc::downgrade(&loaded)));
+                cache.retain(|(key, lm)| lm.strong_count() > 0 && key != &lm_stamp);
+                cache.push((lm_stamp.clone(), Arc::downgrade(&loaded)));
                 loaded
             }
         };
         // Only pass `shared` into `install_lm` when both engines share the same lexicon core,
         // so a personal dictionary with single-syllable rows never reuses a non-personal reading table.
+        // Mapped cores are reused through the file-stamped cache below.
         if let Some(shared) = shared.filter(|s| s.lex_core.same_core(&self.lex)
-            && (s.capped_core.index_source() == "mmap") == index.is_some()) {
-            self.install_lm(lm.clone(), Some(shared), index.as_deref())?;
+            && !map_index && s.capped_core.index_source() == "text") {
+            self.install_lm_with_index(lm.clone(), Some(shared), Some(folder))?;
         } else {
             let reused_core = {
                 let mut cache = CAPPED_CORE_CACHE.get_or_init(Default::default).lock().map_err(|_| EngineError::LoadFailed)?;
@@ -883,16 +892,16 @@ impl Engine {
                     auto_table: None,
                     word_boost: self.word_boost.clone(),
                 };
-                self.install_lm(lm.clone(), Some(&temp_shared), index.as_deref())?;
+                self.install_lm_with_index(lm.clone(), Some(&temp_shared), Some(folder))?;
             } else {
-                self.install_lm(lm.clone(), None, index.as_deref())?;
+                self.install_lm_with_index(lm.clone(), None, Some(folder))?;
             }
         }
         let state = self.lm.as_ref().unwrap();
         {
             let mut cache = LM_CACHE.get_or_init(Default::default).lock().map_err(|_| EngineError::LoadFailed)?;
-            cache.retain(|(key, clm)| clm.strong_count() > 0 && key != &stamp);
-            cache.push((stamp.clone(), Arc::downgrade(&state.lm)));
+            cache.retain(|(key, clm)| clm.strong_count() > 0 && key != &lm_stamp);
+            cache.push((lm_stamp, Arc::downgrade(&state.lm)));
         }
         {
             let base_reading = (!self.lex.layer_has_single()).then(|| state.capped.reading_table().map(Arc::downgrade)).flatten();
