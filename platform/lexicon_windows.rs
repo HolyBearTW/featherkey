@@ -49,14 +49,6 @@ impl Lexicon {
         WeakCore(Arc::downgrade(&self.core))
     }
 
-    pub(crate) fn windows_keep_shipped_core(&mut self, shipped: Lexicon) -> bool {
-        // A freshly built personal core keeps its original text and scoring.
-        // Its engines and background jobs also keep the validated image alive.
-        let Some(core) = Arc::get_mut(&mut self.core) else { return false };
-        core.windows_shipped_core = Some(shipped.core);
-        true
-    }
-
     pub(crate) fn windows_associated_words(&self, prefix: &str) -> Vec<String> {
         let core = &self.core;
         let first = partition(core.n_words(), |i| core.word_bytes(core.by_word_at(i) as usize) < prefix.as_bytes());
@@ -202,8 +194,8 @@ impl Lexicon {
                 e += 1;
             }
             let k = key(order[s]);
-            rp = gallop(rp, core.n_readings(), |i| core.key_of(&core.reading(i)).cmp_ids(k).is_lt());
-            if rp < core.n_readings() && core.key_of(&core.reading(rp)).cmp_ids(k).is_eq() {
+            rp = gallop(rp, core.n_readings(), |i| core.key_of(&core.reading(i)) < k);
+            if rp < core.n_readings() && core.key_of(&core.reading(rp)) == k {
                 over.insert(rp, order[s..e].to_vec());
             } else {
                 fresh.push(&order[s..e]);
@@ -277,7 +269,7 @@ impl Lexicon {
         for g in fresh {
             let k = key(g[0]);
             l.readings.push(Reading { key_off: l.key_pool.len() as u32, key_len: k.len() as u32, start: l.ents.len() as u32 });
-            l.key_pool.extend(k.iter().map(|i| i.to_le_bytes()));
+            l.key_pool.extend_from_slice(k);
             let h = key_hash(k);
             l.filter[h / 64] |= 1 << (h % 64);
             max_len = max_len.max(k.len());

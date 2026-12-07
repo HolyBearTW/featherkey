@@ -43,42 +43,10 @@ mod windows_smart_tests {
         e.set_upstream_english(true,true,true,true).unwrap();
         e.set_windows_input_options(1 << 22);
         e.key(Key::ch('s',0)).unwrap();
-        assert_eq!(e.key(Key::ch('\\',MOD_CONTROL)).unwrap().preedit,"ㄋ、","the kept unfinished reading");
-        assert_eq!(e.key(Key::ch('a',MOD_SHIFT)).unwrap().preedit,"、A");
-        assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit,"、A");
+        assert_eq!(e.key(Key::ch(',',MOD_SHIFT)).unwrap().preedit,"ㄋ，","the kept unfinished reading");
+        assert_eq!(e.key(Key::ch('a',MOD_SHIFT)).unwrap().preedit,"，A");
+        assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit,"，A");
     }
-    #[test]
-    fn incomplete_zhuyin_keeps_a_tone_until_edited() {
-        let lex = Arc::new(Lexicon::parse("ㄋㄧˇ 你 -1\n").unwrap());
-        for layout in [Layout::Standard, Layout::Eten] {
-            let mut e = Engine::with_lexicon(lex.clone(), layout);
-            e.set_windows_input_options(0);
-            let initial = Key::ch(layout.key_of_symbol('ㄋ').unwrap(), 0);
-            let medial = Key::ch(layout.key_of_symbol('ㄧ').unwrap(), 0);
-            let third = Key::ch(layout.key_of_tone('ˇ').unwrap(), 0);
-            let fourth = Key::ch(layout.key_of_tone('ˋ').unwrap(), 0);
-            e.key(initial).unwrap();
-            let marked = e.key(third).unwrap();
-            assert_eq!((marked.preedit.as_str(), marked.cursor_utf16), ("ㄋˇ", 2));
-            assert!(marked.commit.is_empty() && e.syls.is_empty());
-            assert!(e.key(Key::new(KeyKind::Down)).unwrap().candidates.is_empty());
-            assert_eq!(e.key(fourth).unwrap().preedit, "ㄋˋ");
-            assert_eq!(e.key(Key::new(KeyKind::Backspace)).unwrap().preedit, "ㄋ");
-            e.key(third).unwrap();
-            assert_eq!(e.key(medial).unwrap().preedit, "ㄋㄧ");
-            assert_eq!(e.key(third).unwrap().preedit, "你");
-
-            e.reset(ResetMode::Discard);
-            e.key(initial).unwrap();
-            e.key(third).unwrap();
-            assert!(e.key(Key::new(KeyKind::Esc)).unwrap().preedit.is_empty());
-            assert_eq!(e.key(initial).unwrap().preedit, "ㄋ");
-            e.key(third).unwrap();
-            e.set_mixed_input(true);
-            assert_eq!(e.view(true, String::new()).preedit, "ㄋ");
-        }
-    }
-
     #[test]
     fn incomplete_reading_keeps_unconvertible_tone_digits() {
         let lex=Arc::new(Lexicon::parse("ㄋㄧˇ 你 -0.1\nㄐㄧˇ 己 -0.1\nㄅㄚˋ 爸 -0.1\nㄓˊ 直 -0.1\n").unwrap());
@@ -621,7 +589,6 @@ impl Engine {
     }
     pub fn set_mixed_input(&mut self, mixed: bool) {
         self.mixed_input = mixed && !self.abbr;
-        if self.mixed_input { self.pend_tone = None; }
     }
     pub fn set_mixed_tolerance(&mut self, enabled: bool) { self.mixed_tolerance = enabled; }
     pub fn set_mixed_english_writing(&mut self, enabled: bool) { self.mixed_english_writing = enabled; }
@@ -732,9 +699,6 @@ impl Engine {
     }
     pub fn is_mixed_hint(&self) -> bool {
         self.mixed_input && !self.mixed_latin && !self.mixed_raw.is_empty() && !self.pending().is_empty()
-            // Keep raw-key hints until a confirmed prediction can extend a completed syllable.
-            && !self.pred.first().is_some_and(|p| p.start < self.syls.len()
-                && self.learner.has_confirmed_candidate(&p.reading, &p.word))
     }
     pub(crate) fn mixed_order_active(&self) -> bool {
         self.mixed_input || (self.windows_shifted_boundaries && self.english && self.english_reversal_guard)
@@ -962,10 +926,6 @@ impl Engine {
         Ok(out)
     }
 
-    fn ascii_on(&self) -> bool {
-        !self.abbr && self.layout == Layout::Standard
-    }
-
     pub fn windows_shift_mode(&mut self, to_english: bool) -> Result<Output, EngineError> {
         if !to_english && self.windows_shift_ascii {
             self.windows_shift_ascii = false;
@@ -1130,11 +1090,6 @@ impl Engine {
             }
             return Ok(out);
         }
-        // The explicit upstream Microsoft scheme owns its key rules. A window
-        // keeps the scheme it opened with even if the setting changes meanwhile.
-        if self.cands.as_ref().map_or(self.key_scheme == 1, |c| c.ms) {
-            return self.key_original(key);
-        }
         // Literal tokens keep typed order and use the existing cursor, deletion and commit paths.
         // This precedes English/digit interpretation, including tone keys that otherwise start a digit run.
         if self.zhuyin_only && key.modifiers == 0 {
@@ -1150,15 +1105,32 @@ impl Engine {
                 _ => {}
             }
         }
+        // Key scheme 1 drops an unfinished reading before a rule 2m symbol (K9). When Windows shows that reading as the
+        // typed keys (mixed input: 1 shows as 1), the shown keys stay as text and the symbol follows them (K10).
+        if self.key_scheme == 1 && self.cands.is_none() && self.drun.is_none() && self.run.is_empty()
+            && self.syls.is_empty() && self.pend.iter().any(Option::is_some) {
+            if let Some(c) = self.ms_punct_of(key.ch, key.modifiers, key.kind == KeyKind::Char) {
+                let shown = self.view(true, String::new()).preedit;
+                if shown != self.pending() {
+                    self.clear_pend();
+                    self.mixed_raw.clear();
+                    self.insert_windows_literal(&shown)?;
+                    return self.insert_punct(c);
+                }
+            }
+        }
         // An open digit run (upstream digits.md A.3.4) sees every key first, as in upstream's dispatch.
         // The Windows punctuation, literal and mixed policies would otherwise keep its tail as an
         // unfinished reading (1 then Ctrl+\ showing ㄅ、 instead of 1、).
         if self.drun.is_some() {
             // Commit, candidate opening and cursor movement preserve the displayed digit.
             // Its Zhuyin symbol remains selectable in the opened candidate list.
-            if matches!(key.kind, KeyKind::Enter | KeyKind::Down | KeyKind::Left | KeyKind::Right | KeyKind::Home | KeyKind::End)
-                && key.modifiers == 0
-                && self.lone_digit().is_some() {
+            // A key scheme 1 symbol (rule 2m) keeps it too, where upstream drops the unfinished reading (K9).
+            let navigation = matches!(key.kind, KeyKind::Enter | KeyKind::Down | KeyKind::Left | KeyKind::Right | KeyKind::Home | KeyKind::End)
+                && key.modifiers == 0;
+            let ms_symbol = self.key_scheme == 1 && self.cands.is_none()
+                && self.ms_punct_of(key.ch, key.modifiers, key.kind == KeyKind::Char).is_some();
+            if (navigation || ms_symbol) && self.lone_digit().is_some() {
                 if let Some(run) = self.drun.as_mut() { run.m = 1; }
                 self.clear_pend();
             }

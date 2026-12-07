@@ -147,9 +147,8 @@ internal static class VisualVerifier
         if (!filtered.Contributors.SequenceEqual(catalog.Contributors.Take(2))) throw new InvalidDataException("Contributor sorting or bot exclusion failed");
         // The maintainer stays first even with fewer commits; everyone else, the upstream author included, follows by commit count.
         var ranked = Models.Contributors.Parse(System.Text.Json.JsonSerializer.Serialize(catalog with { Contributors = catalog.Contributors.Select(p => p.Maintainer ? p with { Contributions = 1 } : p).Reverse().ToList() }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
-        if (!ranked.Contributors[0].Maintainer || ranked.Contributors.Skip(1).Zip(ranked.Contributors.Skip(2)).Any(pair => pair.First.Contributions < pair.Second.Contributions)
-            || !ranked.Contributors.Any(p => p.Login == "Nanako0129" && p.Role.Length == 0 && p.Summary.Contains("BopoMola")))
-            throw new InvalidDataException("Contributor order or BopoMola credit failed");
+        if (!ranked.Contributors[0].Maintainer || ranked.Contributors.Skip(1).Zip(ranked.Contributors.Skip(2)).Any(pair => pair.First.Contributions < pair.Second.Contributions))
+            throw new InvalidDataException("Contributor order failed");
         var credits = (Controls.ContributorsView)settings.FindName("ContributorsList");
         if (credits.Faces.Count != catalog.Contributors.Count) throw new InvalidDataException("Contributor list is incomplete");
         var picker = (Controls.ModelPicker)settings.FindName("ModelSelector");
@@ -170,25 +169,19 @@ internal static class VisualVerifier
                 for (int attempt = 0; portrait.PixelWidth == 0 && attempt < 50; attempt++) await Task.Delay(100);
                 if (portrait.PixelWidth == 0 || portrait.UriSource != person.Portrait)
                     throw new InvalidDataException("Bundled contributor portrait failed: " + person.Login);
-                if (ToolTipService.GetToolTip(face) is not ToolTip tip || tip.Content is not StackPanel details)
+                if (face.Parent is not HyperlinkButton link || link.NavigateUri != new Uri($"https://github.com/{person.Login}")
+                    || AutomationProperties.GetName(link) != person.Name)
+                    throw new InvalidDataException("Contributor portrait does not open the GitHub profile: " + person.Login);
+                if (ToolTipService.GetToolTip(link) is not ToolTip tip || tip.Content is not StackPanel details
+                    || details.Children.Count != 2 || details.Children[0] is not Microsoft.UI.Xaml.Shapes.Ellipse avatar
+                    || details.Children[1] is not TextBlock caption)
                     throw new InvalidDataException("Contributor portrait has no tooltip: " + person.Login);
-                var identity = details.Children.OfType<Grid>().Single();
-                var avatar = identity.Children.OfType<Microsoft.UI.Xaml.Shapes.Ellipse>().Single();
-                if (avatar.Width <= face.Width || ((Microsoft.UI.Xaml.Media.ImageBrush)avatar.Fill).ImageSource != portrait)
-                    throw new InvalidDataException("Contributor tooltip portrait is incorrect: " + person.Login);
-                var name = person.Role.Length > 0 ? $"{person.Name}（{person.Role}）" : person.Name;
-                var expected = new List<string> { name, $"@{person.Login}" };
-                if (person.Summary.Length > 0) expected.Add(person.Summary);
-                var caption = identity.Children.OfType<StackPanel>().Single();
-                var text = caption.Children.OfType<TextBlock>().Concat(details.Children.OfType<TextBlock>());
-                if (!text.Select(line => line.Text).SequenceEqual(expected)
-                    || AutomationProperties.GetName(face) != name
-                    || (person.Summary.Length > 0 && AutomationProperties.GetHelpText(face) != person.Summary))
-                    throw new InvalidDataException("Contributor tooltip or automation text is incorrect: " + person.Login);
+                if (avatar.Width <= face.Width || ((Microsoft.UI.Xaml.Media.ImageBrush)avatar.Fill).ImageSource != portrait || caption.Text != person.Name)
+                    throw new InvalidDataException("Contributor tooltip is incorrect: " + person.Login);
                 if (feature == "contributors")
                 {
                     tip.XamlRoot = face.XamlRoot;
-                    tip.PlacementTarget = face;
+                    tip.PlacementTarget = link;
                     tip.IsOpen = true;
                     await Task.Delay(200);
                     if (tip.ActualWidth <= 0 || tip.ActualHeight <= 0 || tip.ActualTheme != face.ActualTheme)
@@ -279,8 +272,7 @@ internal static class VisualVerifier
         if (disabled.Count == 0) throw new InvalidDataException("The initial disabled-state fixture did not exercise dependent settings");
         foreach (bool enabled in new[] { true, false, true, false })
         {
-            settings.Vm.SpaceCommits = enabled; settings.Vm.ShiftToggle = enabled;
-            settings.Vm.AddWord = enabled; settings.Vm.SpaceOperates = enabled;
+            settings.Vm.ShiftToggle = enabled; settings.Vm.AddWord = enabled;
             settings.Vm.Demote = enabled; settings.Vm.Learning = enabled;
             await Task.Delay(80); Check();
         }
@@ -428,16 +420,16 @@ internal static class VisualVerifier
         string legacy = "[profile]\nschema=2\ninteraction=windows\n[engine]\nmodel=2\nranking=formal\n[input]\nlearning=1\nassociations=0\nescape_clears=0\n[appearance]\nfont_size=22\n";
         File.WriteAllText(Models.ProfileStore.Path, legacy); settings.Vm.Load();
         if (settings.Vm.EnglishOverwrite) throw new InvalidDataException("A missing English overwrite setting must display off");
-        if (settings.Vm.Model != 5 || !settings.Vm.Learning || settings.Vm.Associations || settings.Vm.Prediction || settings.Vm.Escape != 2 || !settings.Vm.ShiftPunctuation || File.ReadAllText(Models.ProfileStore.Path) != legacy)
+        if (settings.Vm.Model != 5 || !settings.Vm.Learning || settings.Vm.Associations || settings.Vm.Prediction || File.ReadAllText(Models.ProfileStore.Path) != legacy)
             throw new InvalidDataException("Read-only schema 2 migration did not preserve settings or original file");
         settings.Vm.Save();
         if (File.ReadAllText(Models.ProfileStore.Path + ".schema2.bak") != legacy)
             throw new InvalidDataException("Explicit save did not retain the legacy profile backup");
         settings.Vm.Preset(true); settings.Vm.Save(); settings.Vm.Load();
-        if (settings.Vm.Interaction != 0 || settings.Vm.Anchor != 0 || !settings.Vm.ShiftToggle || settings.Vm.CtrlSpaceToggle || settings.Vm.Model != 5 || !settings.Vm.Learning || settings.Vm.FontSize != 22 || settings.Vm.Associations || settings.Vm.Prediction || settings.Vm.ShiftPunctuation)
+        if (settings.Vm.Interaction != 0 || !settings.Vm.ShiftToggle || settings.Vm.CtrlSpaceToggle || settings.Vm.Model != 5 || !settings.Vm.Learning || settings.Vm.FontSize != 22 || settings.Vm.Associations || settings.Vm.Prediction)
             throw new InvalidDataException("Windows preset/retained data round-trip failed");
         settings.Vm.Preset(false); settings.Vm.Save(); settings.Vm.Load();
-        if (settings.Vm.Interaction != 1 || !settings.Vm.ShiftToggle || !settings.Vm.SpaceOperates || !settings.Vm.Learning) throw new InvalidDataException("Shanjie profile round-trip failed");
+        if (settings.Vm.Interaction != 1 || !settings.Vm.ShiftToggle || !settings.Vm.Learning) throw new InvalidDataException("Shanjie profile round-trip failed");
         foreach (bool overwrite in new[] { true, false }) {
             settings.Vm.EnglishOverwrite = overwrite; settings.Vm.Preset(true); settings.Vm.Save(); settings.Vm.Load();
             if (settings.Vm.EnglishOverwrite != overwrite || Models.ProfileDocument.Parse(File.ReadAllText(Models.ProfileStore.Path)).Flag("input", "english_overwrite", !overwrite) != overwrite)
@@ -527,46 +519,10 @@ internal static class VisualVerifier
         settings.Vm.AccentMode=1;settings.Vm.AnimationMode=0;settings.Vm.PureBlack=false;
         await Task.Delay(150);settings.CaptureElement.UpdateLayout();
         settings.Vm.AccentMode=0;settings.Vm.AccentColor="#5874C9";settings.Vm.Save();
-        // The single right-arrow selector migrates old switches and persists all three choices in both modes.
-        string beforeRight = File.ReadAllText(Models.ProfileStore.Path);
-        var rightChoice = (Microsoft.UI.Xaml.Controls.ComboBox)settings.FindName("CandidateRightAction");
-        foreach (int legacyRight in new[] { 0, 1 }) {
-            File.WriteAllText(Models.ProfileStore.Path, $"[profile]\nschema=8\ninteraction=windows\n[candidates]\nright_pages={legacyRight}\n");
-            settings.Vm.Load(); await Task.Delay(60);
-            if (rightChoice.SelectedIndex != legacyRight || settings.Vm.RightAction != legacyRight)
-                throw new InvalidDataException("Legacy right-arrow switch did not migrate to the selector");
-        }
-        foreach (bool windowsMode in new[] { true, false }) {
-            settings.LoadProfile(windowsMode);
-            settings.ShowSection(MainWindow.Pages.Candidates);
-            foreach (int action in new[] { 0, 1, 2 }) {
-                rightChoice.SelectedIndex = action; await Task.Delay(60);
-                settings.Vm.Save(); settings.Vm.Load(); await Task.Delay(60);
-                if (settings.Vm.RightAction != action || rightChoice.SelectedIndex != action)
-                    throw new InvalidDataException("Right-arrow selector did not round-trip");
-                if (action == 1 && !settings.Vm.CanWrapSpacePages)
-                    throw new InvalidDataException("Page wrapping is disabled while Right turns pages");
-                string help = settings.Vm.CandidateHelp;
-                if ((action == 1 && !help.Contains("下一頁")) || (action == 2 && !help.Contains("展開"))
-                    || !help.Contains(windowsMode ? "Enter 選字並提交" : "Enter 選字後保留組字"))
-                    throw new InvalidDataException("Candidate help does not describe the selected mode and action");
-            }
-            settings.CaptureElement.UpdateLayout();
-            rightChoice.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
-            await Task.Delay(180);
-            var scroll = (Microsoft.UI.Xaml.Controls.ScrollViewer)settings.FindName("ContentScroll");
-            var bounds = rightChoice.TransformToVisual(scroll).TransformBounds(new Windows.Foundation.Rect(0, 0, rightChoice.ActualWidth, rightChoice.ActualHeight));
-            if (rightChoice.ActualWidth < 140 || rightChoice.ActualHeight <= 0 || bounds.Top < 0 || bounds.Bottom > scroll.ActualHeight)
-                throw new InvalidDataException("Right-arrow selector is outside the settings viewport");
-            settings.CaptureElement.UpdateLayout();
-        }
-        File.WriteAllText(Models.ProfileStore.Path, beforeRight); settings.Vm.Load();
         // 0.6.0: per-key punctuation and a shared preset round-trip that keeps personal data.
         settings.Vm.PunctuationLayout = 1;
-        settings.Vm.SetAllPunctuation(false, false); settings.Vm.PlainKeys[0].IsOn = true; settings.Vm.Save(); settings.Vm.Load();
-        if (settings.Vm.PunctuationLayout != 1 || !settings.Vm.PlainKeys.Single(key => key.Key == "plain_backslash").Label.StartsWith("＼"))
-            throw new InvalidDataException("McBopomofo punctuation setting or key label did not survive reload");
-        if (!settings.Vm.PlainKeys[0].IsOn || settings.Vm.PlainKeys[2].IsOn) throw new InvalidDataException("Per-key punctuation persistence failed");
+        settings.Vm.Save(); settings.Vm.Load();
+        if (settings.Vm.PunctuationLayout != 1) throw new InvalidDataException("McBopomofo punctuation setting did not survive reload");
         settings.Vm.ResetHalfPunctuation();
         if (settings.Vm.HalfPunct || !settings.Vm.HalfPunctKeys[2].IsOn || settings.Vm.HalfPunctKeys[9].IsOn)
             throw new InvalidDataException("Half-width punctuation defaults differ");
@@ -584,12 +540,12 @@ internal static class VisualVerifier
         string shared = settings.Vm.ExportPreset("驗證預設");
         if (shared.Contains("font_size") || shared.Contains("dictionary")) throw new InvalidDataException("Exported preset carries personal data");
         settings.LoadProfile(true); settings.Vm.ImportPreset(shared, "fallback"); settings.RefreshPresets();
-        if (settings.Vm.PunctuationLayout != 1 || !settings.Vm.PlainKeys[0].IsOn || settings.Vm.PlainKeys[2].IsOn || settings.Vm.FontSize != 22 || !File.Exists(Path.Combine(ViewModels.SettingsViewModel.PresetFolder, "驗證預設.ini")))
+        if (settings.Vm.PunctuationLayout != 1 || settings.Vm.FontSize != 22 || !File.Exists(Path.Combine(ViewModels.SettingsViewModel.PresetFolder, "驗證預設.ini")))
             throw new InvalidDataException("Shared preset import failed");
         if (!settings.Vm.HalfPunct || !settings.Vm.HalfPunctKeys[9].IsOn || settings.Vm.HalfPunctKeys[2].IsOn)
             throw new InvalidDataException("Shared preset lost half-width punctuation");
         bool rejected = false;
-        try { settings.Vm.ImportPreset("[candidates]\nanchor=middle\n", "bad"); } catch (InvalidDataException) { rejected = true; }
+        try { settings.Vm.ImportPreset("[candidates]\nenter_to_cursor=2\n", "bad"); } catch (InvalidDataException) { rejected = true; }
         if (!rejected) throw new InvalidDataException("Invalid preset was accepted");
         settings.LoadProfile(true); settings.Vm.Save(); settings.Vm.Load();
         settings.ShowSection(MainWindow.Pages.Dictionary); settings.SetPredictionForVerification(true); await Task.Delay(60);
@@ -616,16 +572,11 @@ internal static class VisualVerifier
             bool forced = mode == 1;
             if (settings.Vm.ReadingPanelShown != forced || settings.Vm.CanChooseReadingPanel == forced || settings.Vm.ReadingPanel) throw new InvalidDataException($"Mixed mode {mode} reading panel rule failed");
         }
-        if (settings.Vm.SpaceCommits || settings.Vm.SpaceOperates) throw new InvalidDataException("Space should insert editable whitespace by default");
         foreach (bool enabled in new[] { true, false }) {
             settings.SetSpaceInputsZhuyinForVerification(enabled); await Task.Delay(60);
             if (settings.Vm.SpaceInputsZhuyin != enabled) throw new InvalidDataException("Space Zhuyin toggle binding failed");
-            settings.ShowSection(MainWindow.Pages.Composition); settings.SetSpaceCommitsForVerification(enabled);
-            settings.ShowSection(MainWindow.Pages.Candidates); settings.SetSpaceOperatesForVerification(enabled); await Task.Delay(60);
-            if (settings.Vm.SpaceCommits != enabled || settings.Vm.SpaceOperates != enabled) throw new InvalidDataException("Space toggle binding failed");
             settings.Vm.Save(); settings.Vm.Load();
             if (settings.Vm.SpaceInputsZhuyin != enabled) throw new InvalidDataException("Space Zhuyin toggle persistence failed");
-            if (settings.Vm.SpaceCommits != enabled || settings.Vm.SpaceOperates != enabled) throw new InvalidDataException("Space toggle persistence failed");
         }
         settings.Vm.Ranking = 0; settings.Vm.Learning = false; settings.Vm.FontSize = 18; settings.Vm.DictionaryText = "";
         settings.LoadProfile(true); settings.SaveDraft();
@@ -657,7 +608,6 @@ internal static class VisualVerifier
             settings.CaptureElement.UpdateLayout();
             settings.Vm.Theme = theme; settings.ShowModelOptions(); await Task.Delay(350);
             settings.CaptureElement.UpdateLayout();
-            settings.ShowAdvancedKeys(); await Task.Delay(350); settings.CaptureElement.UpdateLayout();
             settings.ShowCandidateKeys(); await Task.Delay(350); settings.CaptureElement.UpdateLayout();
             settings.ShowSpaceOptions(); await Task.Delay(350); settings.CaptureElement.UpdateLayout();
             settings.ShowAppearance(); await Task.Delay(350); settings.CaptureElement.UpdateLayout();

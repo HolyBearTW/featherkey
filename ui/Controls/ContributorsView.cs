@@ -24,26 +24,18 @@ public sealed partial class ContributorsView : UserControl
         {
             var portrait = new ImageBrush { ImageSource = new BitmapImage(person.Portrait) { DecodePixelWidth = 96 }, Stretch = Stretch.UniformToFill };
             var face = new Ellipse { Width = 32, Height = 32, Fill = portrait };
-            var name = person.Role.Length > 0 ? $"{person.Name}（{person.Role}）" : person.Name;
-            AutomationProperties.SetName(face, name);
-
-            var identity = new Grid { ColumnSpacing = 10 };
-            identity.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            identity.ColumnDefinitions.Add(new ColumnDefinition());
-            identity.Children.Add(new Ellipse { Width = 48, Height = 48, Fill = portrait });
-            var caption = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-            caption.Children.Add(new TextBlock { Text = name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-            caption.Children.Add(new TextBlock { Text = $"@{person.Login}", FontSize = 12, TextWrapping = TextWrapping.Wrap });
-            Grid.SetColumn(caption, 1);
-            identity.Children.Add(caption);
-
-            var details = new StackPanel { MaxWidth = 280, Spacing = 8 };
-            details.Children.Add(identity);
-            if (person.Summary.Length > 0)
+            var link = new HyperlinkButton
             {
-                details.Children.Add(new TextBlock { Text = person.Summary, TextWrapping = TextWrapping.Wrap });
-                AutomationProperties.SetHelpText(face, person.Summary);
-            }
+                Content = face, Padding = new Thickness(0), MinWidth = 0, MinHeight = 0, CornerRadius = new CornerRadius(16),
+                NavigateUri = person.Profile
+            };
+            AutomationProperties.SetName(link, person.Name);
+
+            var avatar = new Ellipse { Width = 40, Height = 40, Fill = portrait, StrokeThickness = 1 };
+            var details = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            details.Children.Add(avatar);
+            details.Children.Add(new TextBlock { Text = person.Name, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center, MaxWidth = 200, TextTrimming = TextTrimming.CharacterEllipsis });
             var tip = new ToolTip
             {
                 Content = details, Placement = PlacementMode.Bottom,
@@ -56,6 +48,7 @@ public sealed partial class ContributorsView : UserControl
                 var host = GlassHost;
                 bool dark = theme == ElementTheme.Dark;
                 bool highContrast = Motion.HighContrast;
+                avatar.Stroke = new SolidColorBrush(AppearanceController.ColorOf(dark ? 0xFFFFFFu : 0x000000u)) { Opacity = 0.14 };
                 bool pureBlack = dark && host?.PureBlack == true;
                 uint solidColor = dark ? 0x161619u : 0xF9F9FAu;
                 if (pureBlack) solidColor = 0;
@@ -83,9 +76,9 @@ public sealed partial class ContributorsView : UserControl
                 tip.RequestedTheme = owner.ActualTheme;
                 if (tip.IsOpen) ApplyGlass();
             };
-            ToolTipService.SetToolTip(face, tip);
+            ToolTipService.SetToolTip(link, tip);
             Faces.Add(face);
-            faces.Children.Add(face);
+            faces.Children.Add(link);
         }
         Content = faces;
     }
