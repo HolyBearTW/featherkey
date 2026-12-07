@@ -107,6 +107,8 @@ internal static class SetupVerifier
                 await nightly.CheckAsync(CancellationToken.None);
                 Check(nightly.Choices.Count == 1 && nightly.Latest is { Version: "0.15.4", Prerelease: false }, "The stable release did not replace the older nightly");
             }
+            using (var stable = new UpdateService("0.15.4", data[1], uri))
+                Check(stable.Channel == UpdateChannel.Nightly, "Updating a nightly build to the stable release left the nightly channel");
         }
         finally
         {

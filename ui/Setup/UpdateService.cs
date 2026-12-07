@@ -78,7 +78,8 @@ internal sealed class UpdateService : IDisposable
         return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
     }
 
-    /// <summary>讀 update-channel.txt；沒有檔案時跟隨執行中的版本：開發版預設開發版通道、測試版預設測試版通道，否則正式版。</summary>
+    /// <summary>讀 update-channel.txt；沒有檔案時跟隨執行中的版本：開發版預設開發版通道、測試版預設測試版通道，否則正式版。
+    /// 開發版會把通道寫進檔案，之後更新到正式版仍留在開發版通道。</summary>
     UpdateChannel LoadChannel()
     {
         try
@@ -87,7 +88,18 @@ internal sealed class UpdateService : IDisposable
                 return File.ReadAllText(channelFile).Trim() switch { "prerelease" => UpdateChannel.Prerelease, "nightly" => UpdateChannel.Nightly, _ => UpdateChannel.Stable };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        return IsNightly(CurrentVersion) ? UpdateChannel.Nightly : CurrentVersion.Contains('-') ? UpdateChannel.Prerelease : UpdateChannel.Stable;
+        if (IsNightly(CurrentVersion)) { SaveChannel(UpdateChannel.Nightly); return UpdateChannel.Nightly; }
+        return CurrentVersion.Contains('-') ? UpdateChannel.Prerelease : UpdateChannel.Stable;
+    }
+
+    void SaveChannel(UpdateChannel channel)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(channelFile)!);
+            File.WriteAllText(channelFile, channel switch { UpdateChannel.Prerelease => "prerelease", UpdateChannel.Nightly => "nightly", _ => "stable" });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>切換通道並寫入檔案；寫入失敗時這次執行仍使用新通道。檢查或下載中不切換。舊通道的選擇一併清掉，重新檢查失敗時才不會下載到它。</summary>
@@ -95,12 +107,7 @@ internal sealed class UpdateService : IDisposable
     {
         if (State is UpdateState.Checking or UpdateState.Downloading) return false;
         Channel = channel;
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(channelFile)!);
-            File.WriteAllText(channelFile, channel switch { UpdateChannel.Prerelease => "prerelease", UpdateChannel.Nightly => "nightly", _ => "stable" });
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        SaveChannel(channel);
         Latest = null; readyPath = null; Choices = [];
         Set(UpdateState.Idle);
         return true;
