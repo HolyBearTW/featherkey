@@ -698,7 +698,8 @@ impl Data {
                 out
             };
             let mut out = out;
-            // Upstream scheme 1 passes Shift+letters and symbols on with nothing composed (K8); full width still types them full-width.
+            // Upstream scheme 1 passes Shift+letters on with nothing composed (K8). Windows keeps
+            // symbol keys in the composition; full width still types a passed-through letter full-width.
             if !out.handled && out.commit.is_empty() && out.preedit.is_empty() && key.kind == 1 && key.modifiers & 14 == 0
                 && self.state.borrow().full_width
             {

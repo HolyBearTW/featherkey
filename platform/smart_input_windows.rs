@@ -1238,6 +1238,19 @@ impl Engine {
         if key.kind == KeyKind::Enter && key.modifiers == 0 {
             if let Some(out) = self.commit_through_cursor()? { return Ok(self.mixed_view(out)); }
         }
+        // Scheme 1 gives an idle symbol to the app (K8) and commits one typed over an unfinished
+        // reading (K9). Windows keeps the symbol in the composition so Down can open its candidates.
+        // Zhuyin, digit runs, English runs and an already open list stay on the upstream path.
+        // Upstream tests leave the Windows punctuation table off, so their K8 result is unchanged.
+        if self.windows_punct_enabled && !self.ascii && self.key_scheme == 1
+            && self.cands.is_none() && self.pred_sel.is_none()
+            && self.syls.is_empty() && self.drun.is_none() && self.run.is_empty()
+        {
+            if let Some(mark) = self.ms_punct_of(key.ch, key.modifiers, key.kind == KeyKind::Char) {
+                let out = self.insert_punct(mark)?;
+                return Ok(self.mixed_view(out));
+            }
+        }
         let mut out = self.windows_key(key)?;
         if self.drun.is_some() {
             // The key upstream let through opened a digit run: the run owns these keys now.
