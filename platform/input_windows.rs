@@ -287,7 +287,10 @@ impl Engine {
             let ch = single_char(&pending)?;
             return self.number_key_of_char(ch).map(|_| ch);
         }
-        let index = self.cursor.checked_sub(1)?;
+        // Scheme 1 highlights the character at the cursor. Left moves onto that
+        // character before Down, so the list belongs to the anchor, not the
+        // character that happens to sit immediately before the cursor.
+        let index = cands.anchor_start.unwrap_or_else(|| self.cursor.saturating_sub(1));
         let ch = self.one_char_token(index)?;
         self.number_key_of_char(ch).map(|_| ch)
     }
