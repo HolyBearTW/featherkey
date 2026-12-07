@@ -8,9 +8,12 @@ function Replace-LearningContract([string]$old, [string]$new) {
     if ([regex]::Matches($script:content, [regex]::Escape($old)).Count -ne 1) { throw "Upstream selection-learning contract changed: $old" }
     $script:content = $script:content.Replace($old, $new)
 }
-Replace-LearningContract '    learner: Learner,' "    learner: Learner,`n    windows_selection_learning: bool,`n    windows_learning_prefix: Option<WindowsLearningPrefix>,`n    windows_partial_commit: bool,"
-Replace-LearningContract '            learner: Learner::default(),' "            learner: Learner::default(),`n            windows_selection_learning: false,`n            windows_learning_prefix: None,`n            windows_partial_commit: false,"
-Replace-LearningContract 'struct Fixed {' "#[derive(Clone)]`nstruct Fixed {"
+Replace-LearningContract '    learner: Learner,' "    learner: Learner,`n    windows_selection_learning: bool,`n    windows_learning_prefix: Option<WindowsLearningPrefix>,`n    windows_partial_commit: bool,`n    windows_confirmed: ConfirmedWords,"
+Replace-LearningContract '            learner: Learner::default(),' "            learner: Learner::default(),`n            windows_selection_learning: false,`n            windows_learning_prefix: None,`n            windows_partial_commit: false,`n            windows_confirmed: ConfirmedWords::default(),"
+# `picked` marks a word the user chose in the window or the prediction row, by any key or the mouse.
+Replace-LearningContract 'struct Fixed {' "#[derive(Clone)]`nstruct Fixed {`n    picked: bool,"
+if ([regex]::Matches($content, [regex]::Escape('Fixed { start')).Count -ne 4) { throw 'Upstream Fixed constructors changed.' }
+$content = $content.Replace('Fixed { start', 'Fixed { picked: false, start')
 Replace-LearningContract '    fn choose(&mut self, idx: usize) -> Result<(), EngineError> {' '    fn choose_without_selection_learning(&mut self, idx: usize) -> Result<(), EngineError> {'
 Replace-LearningContract '    fn apply_pred(&mut self, mut p: Pred) -> Result<Output, EngineError> {' '    fn apply_pred_without_selection_learning(&mut self, mut p: Pred) -> Result<Output, EngineError> {'
 Replace-LearningContract '    fn learn_commit(&mut self, display: &str) {' '    fn learn_commit_original(&mut self, display: &str) {'
@@ -22,9 +25,82 @@ Replace-LearningContract '    pub fn set_learning(&mut self, on: bool) {' "    p
 Replace-LearningContract '    pub fn learning_clear(&mut self) -> Result<(), StoreError> {' "    pub fn learning_clear(&mut self) -> Result<(), StoreError> {`n        self.restore_windows_selection();`n        self.windows_learning_prefix = None;"
 Replace-LearningContract '        let commit = if mode == ResetMode::Commit { digits + &self.shown().0 } else { String::new() };' "        if mode == ResetMode::Commit && self.windows_selection_learning { self.learn_commit(&self.display.clone()); }`n        let commit = if mode == ResetMode::Commit { digits + &self.shown().0 } else { String::new() };"
 # Keep the submitted head's reading, chosen text and context until the remaining tail is committed.
-Replace-LearningContract "        self.refresh()?;`n        let commit = self.take_commit();`n        self.left = left + &commit;" "        self.refresh()?;`n        let mut prefix = self.windows_learning_prefix.take();`n        let paused = self.paused;`n        if self.windows_selection_learning && self.learning && !paused {`n            if prefix.as_ref().is_some_and(|p| p.syls.len() + self.syls.len() > MAX_SYLLABLES) {`n                self.windows_learning_prefix = prefix.take();`n                self.learn_windows_composition(&self.display.clone());`n                self.windows_learning_prefix = None;`n            } else {`n                prefix.get_or_insert_with(|| WindowsLearningPrefix { left: context_key(&left), ..Default::default() }).append(self, &self.display);`n            }`n        }`n        self.windows_partial_commit = true;`n        let commit = self.take_commit();`n        self.windows_partial_commit = false;`n        self.left = left + &commit;"
+Replace-LearningContract "        self.refresh()?;`n        let commit = self.take_commit();`n        self.left = left + &commit;" "        self.refresh()?;`n        let mut prefix = self.windows_learning_prefix.take();`n        let paused = self.paused;`n        if self.windows_selection_learning && self.learning && !paused {`n            if prefix.as_ref().is_some_and(|p| p.syls.len() + self.syls.len() > MAX_SYLLABLES) {`n                self.windows_learning_prefix = prefix.take();`n                self.learn_windows_composition(&self.display.clone(), false);`n                self.windows_learning_prefix = None;`n            } else {`n                prefix.get_or_insert_with(|| WindowsLearningPrefix { left: context_key(&left), ..Default::default() }).append(self, &self.display);`n            }`n        }`n        self.windows_partial_commit = true;`n        let commit = self.take_commit();`n        self.windows_partial_commit = false;`n        self.left = left + &commit;"
 Replace-LearningContract "        self.cursor = cursor;`n        self.refresh()?;`n        Ok(commit)" "        self.cursor = cursor;`n        self.paused = paused;`n        self.windows_learning_prefix = prefix;`n        self.refresh()?;`n        self.preview_windows_selection();`n        Ok(commit)"
+# Confirmed words (platform/confirmed_words_windows.rs): their store follows the learning store.
+Replace-LearningContract '        self.store = Some(store);' "        self.store = Some(store);`n        self.windows_confirmed.open(dir);"
+Replace-LearningContract '        self.learner.clear();' "        self.learner.clear();`n        let confirmed = self.windows_confirmed.clear();"
+Replace-LearningContract '        store.clear()?;' "        store.clear()?;`n        confirmed?;"
+Replace-LearningContract "            f.pre = None;`n            f.displaced_new.clear();" "            f.picked = false;`n            f.pre = None;`n            f.displaced_new.clear();"
+Replace-LearningContract "                f.pre = None;`n            }`n        }`n        self.learner.forget(reading, word);" "                f.picked = false;`n                f.pre = None;`n            }`n        }`n        self.learner.forget(reading, word);`n        self.windows_confirmed.forget(reading, word);"
+Replace-LearningContract '        let pre = self.learning.then(String::new);' @'
+        // A confirmed word picked from the row is counted by its own store, not taught as a new word.
+        let pre = (self.learning && !(self.windows_confirmed.has(&reading, &word) && !self.in_lexicon(&reading, &word))).then(String::new);
+'@.TrimEnd()
+Replace-LearningContract '        let (m, end) = (reading.len(), self.cursor);' @'
+        let (m, end) = (reading.len(), self.cursor);
+        let picked = self.learning && m >= NEWWORD_MIN && reading[..] == self.syls[start..end];
+'@.TrimEnd()
+Replace-LearningContract 'self.fixed.push(Fixed { picked: false, start, end: start + m, word, pre, key,' 'self.fixed.push(Fixed { picked, start, end: start + m, word, pre, key,'
+Replace-LearningContract '        self.fixed.push(Fixed { picked: false, start, end, word, pre, key, pick_keys, zh,' @'
+        let picked = self.learning && (idx >= c.rows.len() || end - start >= NEWWORD_MIN) && !c.alt.contains_key(&idx);
+        self.fixed.push(Fixed { picked, start, end, word, pre, key, pick_keys, zh,
+'@.TrimEnd()
+Replace-LearningContract '            let (syls, learner, lex, colloq) = (&self.syls, self.learning_read.then_some(&self.learner), &self.lex, self.tone3);' "            let (syls, learner, lex, colloq) = (&self.syls, self.learning_read.then_some(&self.learner), &self.lex, self.tone3);`n            let confirmed = &self.windows_confirmed;"
+Replace-LearningContract '                    || lex.has_with(r, &f.word, colloq)' "                    || lex.has_with(r, &f.word, colloq)`n                    || confirmed.has(r, &f.word)"
+# Confirmed words over the typed readings take part in the decode as fixed words; the user's picks stay in self.fixed.
+Replace-LearningContract @'
+        let mut lp_fixed = Vec::with_capacity(self.fixed.len());
+        let mut delta_fixed = Vec::with_capacity(self.fixed.len());
+        for f in &self.fixed {
+'@.TrimEnd() @'
+        let mut preferred = self.confirmed_composition_defaults();
+        let fixed = if preferred.is_empty() {
+            &self.fixed
+        } else {
+            preferred.extend(self.fixed.iter().cloned());
+            preferred.sort_by_key(|f| f.start);
+            &preferred
+        };
+        let mut lp_fixed = Vec::with_capacity(fixed.len());
+        let mut delta_fixed = Vec::with_capacity(fixed.len());
+        for f in fixed {
+'@.TrimEnd()
+Replace-LearningContract "            } else {`n                // A fixed new word scores S(w) of its record" "            } else if self.windows_confirmed.has(r, &f.word) {`n                (NEWWORD_SHADOW, 0.0)`n            } else {`n                // A fixed new word scores S(w) of its record"
+Replace-LearningContract @'
+        for gap in 0..=self.fixed.len() {
+            let from = if gap == 0 { 0 } else { self.fixed[gap - 1].end };
+            let right = self.fixed.get(gap);
+'@.TrimEnd() @'
+        for gap in 0..=fixed.len() {
+            let from = if gap == 0 { 0 } else { fixed[gap - 1].end };
+            let right = fixed.get(gap);
+'@.TrimEnd()
+Replace-LearningContract 'let prev = match gap.checked_sub(1).map(|g| &self.fixed[g]) {' 'let prev = match gap.checked_sub(1).map(|g| &fixed[g]) {'
+# The candidate window lists confirmed words with the lexicon's of the same length; the reading's choice comes first.
+Replace-LearningContract '        for l in (1..=self.lex.max_len.max(NEWWORD_MAX).min(max_cap)).rev() {' "        let special_items = list.len() - rows.len();`n        let confirmed_on = self.windows_confirmed_on();`n        let mut preferred = None;`n        for l in (1..=self.lex.max_len.max(NEWWORD_MAX).min(max_cap)).rev() {"
+Replace-LearningContract "        }`n        self.variant_move_for(&mut list, &mut rows, anchor_start);`n        // Fuzzy input" @'
+            for word in self.windows_confirmed.candidates(key).filter(|_| confirmed_on && key.len() == l) {
+                if preferred.is_none() { preferred = Some(word.to_string()); }
+                if seen.insert(word.to_string()) { list.push((word.to_string(), l)); }
+            }
+        }
+        self.variant_move_for(&mut list, &mut rows, anchor_start);
+        let first = rows.len() + special_items;
+        // The previous first item moves to second and stays ahead of promoted characters.
+        let mut kept = 0;
+        if let Some(word) = preferred {
+            if let Some(index) = list[first..].iter().position(|item| item.0 == word) {
+                list[first..=first + index].rotate_right(1);
+                kept = usize::from(index > 0);
+            }
+        }
+        self.promote_learned_characters(self.cand_span(anchor_start, 1).0, first + kept, &mut list);
+        // Fuzzy input
+'@.TrimEnd()
+Replace-LearningContract '        all.truncate(PREDICT_MAX);' "        self.prefer_learned_prediction(&r.plan, &mut all, today);`n        all.truncate(PREDICT_MAX);"
 $content += "`n" + (Get-Content "$root/platform/selection_learning_windows.rs" -Raw)
+$content += "`n" + (Get-Content "$root/platform/confirmed_words_windows.rs" -Raw)
 Set-Content $file $content -Encoding utf8NoBOM
 
 # The journal hooks cover the upstream mutation sites, with exact counts so upgrades require review.
