@@ -897,6 +897,27 @@ try {
         failure=$failureMessage
         generated_utc=[DateTimeOffset]::UtcNow.ToString('O')
     }
+    if($DiagnosticRun -and $snapshot -and $testResults){
+        $runtimeBinaries=[ordered]@{}
+        foreach($entry in $snapshot.files.GetEnumerator()){
+            if($entry.Key -match '\.(?:dll|exe|lib)$'){$runtimeBinaries[$entry.Key]=$entry.Value}
+        }
+        $harnesses=[ordered]@{}
+        $catalog=Get-Content -LiteralPath "$($snapshot.root)/ci-plan.json" -Raw | ConvertFrom-Json
+        $passedNames=@($testResults | Where-Object status -eq 'passed' | ForEach-Object name)
+        foreach($row in $catalog.rows | Where-Object {$_.preset -eq "windows-$Architecture" -and $_.name -in $passedNames}){
+            $index=[array]::IndexOf([object[]]$row.command,'-HarnessPath')
+            if($index -ge 0){
+                $harness=$row.command[$index+1]
+                if(Test-Path -LiteralPath $harness -PathType Leaf){
+                    $harnesses[$row.name]=(Get-FileHash -LiteralPath $harness).Hash.ToLowerInvariant()
+                }
+            }
+        }
+        $report['diagnostic_binaries']=@{runtime=$runtimeBinaries;harnesses=$harnesses}
+        $report['run_id']=$env:GITHUB_RUN_ID
+        $report['run_attempt']=$env:GITHUB_RUN_ATTEMPT
+    }
     $json=Join-Path $reportRoot 'report.json'
     [IO.File]::WriteAllText($json,($report|ConvertTo-Json -Depth 18),[Text.UTF8Encoding]::new($false))
     Write-Host "Test report: $json"

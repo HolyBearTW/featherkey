@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import functools
 import io
 import json
 import os
@@ -13,18 +14,15 @@ import sys
 import tarfile
 import urllib.parse
 import zipfile
+from xml.etree import ElementTree
+
+from diagnostic_inputs import (CASE_SCHEMA, GitInputs, bind_cases, case_environment,
+                               core_invocation, fingerprint_catalog)
 
 MAX_ARTIFACT = 64 * 1024 * 1024
 MAX_REPORT = 16 * 1024 * 1024
 REPORT = re.compile(r"(?:^|/)verify-(bootstrap|x(?:64|86)-[1-3])/report\.json$")
 CORE = re.compile(r"(?:^|/)core/(core-[1-6])/receipt\.json$")
-HARNESS = {
-    "tsf-smoke-standard": "tsf_smoke.cpp", "tsf-smoke-cold": "tsf_smoke.cpp",
-    "add-word": "add_word_popup.cpp", "english-keys": "english_keys.cpp",
-    "submission": "submission.cpp", "private-tsf": "tsf_compat.cpp",
-    "private-popup": "popup_lifecycle.cpp", "mode-smoke": "mode_button_smoke.cpp",
-    "interaction": "windows_interaction.cpp", "candidate-host": "candidate_host_smoke.cpp",
-}
 SOURCE_ONLY = frozenset(("infrastructure", "upstream-data", "prepare-core", "shared-unit", "windows-unit"))
 DATA_ONLY = frozenset(("dist-data", "mixed-regression"))
 ENVIRONMENT = (
@@ -55,72 +53,62 @@ def diagnostic_environment(env):
     return digest({field: env.get(field) for field in ENVIRONMENT + ENVIRONMENT_OPTIONS})
 
 
-def input_fingerprints(root, plan, compiler_environments=None):
-    from release_ci import declared_invocation, digest
-
-    entries = subprocess.check_output(["git", "-C", str(root), "ls-tree", "-r", "-z", "HEAD"]).decode().split("\0")
-    tree = {path: identity for identity, path in (entry.split("\t", 1) for entry in entries if entry)}
-    product_dirs = ("windows/", "shared/", "ui/", "tests/")
-    common = {path: blob for path, blob in tree.items() if not path.startswith(product_dirs + ("docs/",))
-              and path not in ("README.md", "Changelog.md", "UPSTREAM-CHANGES.md")}
-    product = {**common, **{path: blob for path, blob in tree.items()
-                           if path.startswith(product_dirs[:3])}}
-    external_harnesses = {f"tests/{name}" for name in HARNESS.values()}
-    infrastructure = {"tests/test_infrastructure.ps1", "tests/release_guard.ps1", "tests/release_parallel.ps1"}
-    test_inputs = {path: blob for path, blob in tree.items() if path.startswith("tests/")
-                   and path not in external_harnesses | infrastructure}
-    environment = diagnostic_environment(plan["validation_environment"])
-    compatible_builds = {arch for arch, env in (compiler_environments or {}).items()
-                         if diagnostic_environment(env or {}) == environment}
-
-    fingerprints = {}
-    for row in plan["rows"]:
-        case = declared_invocation(row)["CaseId"]
-        if case in ("upstream-data", "prepare-core"):
-            sources = common
-        elif case == "infrastructure":
-            sources = tree
-        else:
-            sources = {**product, **test_inputs}
-            if case in HARNESS:
-                path = f"tests/{HARNESS[case]}"
-                sources[path] = tree[path]
-            elif case not in SOURCE_ONLY | DATA_ONLY | {
-                "runtime-payload", "core-recovery", "ui-verify", "ui-setup", "ui-startup",
-                "ui-disabled", "ui-models",
-            }:
-                sources.update({path: tree[path] for path in external_harnesses})
-            if case and case.startswith("ui-"):
-                sources.update({path: blob for path, blob in tree.items() if path.startswith("docs/")})
-        inputs = digest(sources)
-        invocation = digest({k: v for k, v in row.items() if k not in ("cost", "classification")})
-        builders = {"x64", row["preset"].removeprefix("windows-")} if case not in SOURCE_ONLY else set()
-        case_env = environment if compiler_environments is None or builders <= compatible_builds else None
-        fingerprints["::".join(key(row))] = dict(inputs=inputs, invocation=invocation, environment=case_env)
-    core_inputs = digest({**common, "test_tree": tree["upstream/shanjie"]})
-    for part in plan["core"]:
-        for name in part["tests"]:
-            fingerprints[f"core::{name}"] = dict(inputs=core_inputs, environment=(
-                environment if compiler_environments is None or "core" in compatible_builds else None),
-                invocation=digest({"name": name, "target": "lib" if name == "core" else "test",
-                                   "profile": "release", "arch": "x64"}))
-    return {case: {**binding, "sha256": digest(binding)} for case, binding in fingerprints.items()}
+def input_fingerprints(root, plan, compiler_environments=None, *, revision="HEAD"):
+    inputs = GitInputs(root, revision)
+    catalog, builds, native, core, rows = fingerprint_catalog(inputs, plan)
+    plan["diagnostic_catalog"] = catalog
+    plan["diagnostic_builds"] = builds
+    return bind_cases(inputs, plan, native, core, rows, compiler_environments)
 
 
-def plan_resume(plan, progress, root, compiler_environments=None):
+def fingerprint_differences(current, historic):
+    if current.get("unknown_dependency") or historic.get("unknown_dependency"):
+        return [dict(reason="unknown-dependency", inputs=[
+            current.get("unknown_dependency") or historic.get("unknown_dependency")])]
+    changes = []
+    for field, reason in (("product", "product-input-changed"), ("harness", "harness-changed"),
+                          ("fixture", "fixture-changed"), ("invocation", "invocation-changed"),
+                          ("environment", "environment-changed"), ("toolchain", "toolchain-changed")):
+        old, new = historic.get(field), current.get(field)
+        if old is None or new is None or old != new:
+            changed = sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k)) if (
+                isinstance(old, dict) and isinstance(new, dict)) else [field]
+            changes.append(dict(reason=reason, inputs=changed))
+    return changes
+
+
+def plan_resume(plan, progress, root, compiler_environments=None, *, revision="HEAD"):
     from release_ci import core_partitions, declared_invocation, fixture_closure
 
-    fingerprints = input_fingerprints(root, plan, compiler_environments)
+    fingerprints = input_fingerprints(root, plan, compiler_environments, revision=revision)
     resume = bool(progress.get("source_run_id"))
     plan["diagnostic_fingerprints"] = fingerprints
     if not resume:
         return plan
-    prior = {key(row): row for row in progress["passed"]
-             if row.get("fingerprint", {}).get("environment") and row.get("evidence")
-             and row["fingerprint"] == fingerprints.get("::".join(key(row)))}
-    rejected = len(progress["passed"]) - len(prior)
-    if rejected:
-        progress["warnings"].append(f"{rejected} historical passes had missing or different input fingerprints.")
+    history = {key(row): row for row in progress["passed"]}
+    prior = {}
+    reasons = {}
+    counts = dict(historical_passes=len(history), fingerprint_matches=0, fingerprint_mismatches=0,
+                  missing_evidence=0, incompatible_environment=0, unknown_dependency=0)
+    for case, current in fingerprints.items():
+        identity = tuple(case.split("::", 1))
+        historic = history.get(identity, {})
+        recorded = historic.get("fingerprint", {})
+        if current.get("unknown_dependency"):
+            differences = fingerprint_differences(current, current)
+            counts["unknown_dependency"] += 1
+        elif not historic.get("evidence_verified") or recorded.get("schema") != CASE_SCHEMA:
+            differences = [dict(reason="missing-evidence", inputs=[historic.get("evidence_error", "No verified historical pass")])]
+            counts["missing_evidence"] += 1
+        else:
+            differences = fingerprint_differences(current, recorded)
+            counts["fingerprint_matches" if not differences else "fingerprint_mismatches"] += 1
+            counts["incompatible_environment"] += any(d["reason"] in ("environment-changed", "toolchain-changed")
+                                                      for d in differences)
+        if differences:
+            reasons[case] = differences
+        else:
+            prior[identity] = historic
 
     active = []
     executed = set()
@@ -162,6 +150,10 @@ def plan_resume(plan, progress, root, compiler_environments=None):
     build.extend(dict(part, architecture="x64") for part in core)
     plan["matrix"] = build
     progress["passed"] = [row for identity, row in prior.items() if identity not in executed]
+    for identity in executed & prior.keys():
+        reasons["::".join(identity)] = [dict(reason="fixture-required", inputs=[identity[1]])]
+    plan["diagnostic_reuse"] = dict(counts, needs_execution=len(executed),
+                                    prior_pass=len(progress["passed"]), runners=len(build), reasons=reasons)
     return plan
 
 
@@ -296,6 +288,190 @@ def run_artifacts(api, run_id):
             break
 
 
+def case_receipt(report, name, preset, row_spec, report_path, read):
+    from release_ci import digest, validate_subcases
+    from release_evidence import sha256
+
+    directory = pathlib.PurePosixPath(report_path).parent
+    if preset == "core":
+        rows = [row for row in core_rows(report) if row["name"] == name]
+    else:
+        if report.get("plan_only") or report.get("worktree_dirty") is not False:
+            raise ValueError("Native report was planned or did not use a clean checkout")
+        rows = [row for row in native_rows(report) if key(row) == (preset, name)]
+    if len(rows) != 1 or rows[0]["status"] != "passed":
+        raise ValueError("No unique completed passing case receipt")
+    row = rows[0]
+    if preset == "core":
+        if row.get("exit_code") != 0 or row.get("evidence_mode") != "executed":
+            raise ValueError("Core test did not execute successfully")
+        for stream in ("stdout", "stderr"):
+            log_name = row[stream]
+            if pathlib.PurePosixPath(log_name).name != log_name or sha256(read(str(directory / log_name))) != row[f"{stream}_sha256"]:
+                raise ValueError("Core output hash differs from the receipt")
+        binary = row.get("executable_sha256", "")
+        bundle = report.get("bundle_sha256", "")
+        if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (binary, bundle, report["snapshot_sha256"])):
+            raise ValueError("Missing sealed Core binary evidence")
+        return dict(case_receipt_sha256=digest(row), executable_sha256=binary,
+                    bundle_sha256=bundle, snapshot_sha256=report["snapshot_sha256"])
+
+    validate_subcases(row_spec, report["subcases"], "executed")
+    run = row["attempts"][-1]
+    if run["status"] != "passed":
+        raise ValueError("Native case did not execute successfully")
+    junit_name = pathlib.PureWindowsPath(run["junit"]).name
+    junit = read(str(directory / junit_name))
+    tests = [test for test in ElementTree.fromstring(junit).iter("testcase") if test.get("name") == name]
+    if (len(tests) != 1 or tests[0].get("status") not in ("run", "passed")
+            or any(tests[0].find(tag) is not None for tag in ("failure", "error", "skipped"))):
+        raise ValueError("JUnit does not record a completed passing case")
+    snapshot = report["release"]["snapshot_sha256"]
+    if not re.fullmatch(r"[0-9a-f]{64}", snapshot):
+        raise ValueError("Missing sealed native snapshot evidence")
+    artifacts = report.get("diagnostic_binaries", {})
+    proof = dict(case_receipt_sha256=digest(row), junit_sha256=sha256(junit), snapshot_sha256=snapshot)
+    if artifacts:
+        from release_ci import declared_invocation
+        harness = artifacts.get("harnesses", {}).get(name)
+        if declared_invocation(row_spec)["HarnessPath"] and not re.fullmatch(r"[0-9a-f]{64}", harness or ""):
+            raise ValueError("Missing native harness executable hash")
+        proof["runtime_binary_hashes"] = artifacts.get("runtime", {})
+        if harness:
+            proof["executable_sha256"] = harness
+    return proof
+
+
+class HistoricalReports:
+    """Read only authenticated diagnostic reports from the originals of prior passes."""
+    def __init__(self, api, root):
+        self.api = api
+        self.root = root
+
+    @functools.cache
+    def run(self, run_id):
+        data = self.api.request("GET", f"/actions/runs/{run_id}")
+        if not release_run(data) or str(data.get("id")) != str(run_id):
+            raise ValueError("Origin is not a completed release run")
+        return data
+
+    @functools.cache
+    def artifacts(self, run_id):
+        return {item["name"]: item for item in run_artifacts(self.api, run_id)}
+
+    @functools.cache
+    def archive_bytes(self, run_id, name):
+        from release_evidence import sha256
+
+        item = self.artifacts(run_id)[name]
+        if item.get("expired") or not 0 < item.get("size_in_bytes", 0) <= MAX_ARTIFACT:
+            raise ValueError(f"Unavailable artifact {name}")
+        data = self.api.download_artifact(item["id"], max_bytes=MAX_ARTIFACT)
+        if not data or item.get("digest") != "sha256:" + sha256(data):
+            raise ValueError(f"Missing or invalid artifact digest for {name}")
+        return data
+
+    @functools.cache
+    def archive(self, run_id, name):
+        return zipfile.ZipFile(io.BytesIO(self.archive_bytes(run_id, name)))
+
+    @functools.cache
+    def member(self, run_id, name, path):
+        archive = self.archive(run_id, name)
+        if archive.getinfo(path).file_size > MAX_REPORT:
+            raise ValueError("Oversized diagnostic report")
+        return archive.read(path)
+
+    @functools.cache
+    def plan(self, run_id, attempt, snapshot, commit):
+        for number in range(attempt, 0, -1):
+            name = f"diagnostic-control-{run_id}-{number}"
+            if name not in self.artifacts(run_id):
+                continue
+            plan = json.loads(self.member(run_id, name, "plan.json"))
+            source = plan["source"]
+            if (source["commit"] == commit and str(source["run_id"]) == run_id
+                    and str(source["run_attempt"]) == str(number) and source["snapshot_id"] == snapshot):
+                return plan
+        raise ValueError("Missing original control plan for this snapshot")
+
+    @functools.cache
+    def legacy_bindings(self, run_id, attempt, snapshot, commit):
+        check = subprocess.run(["git", "-C", str(self.root), "cat-file", "-e", f"{commit}^{{commit}}"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if check.returncode:
+            subprocess.run(["git", "-C", str(self.root), "fetch", "--no-tags", "--no-recurse-submodules",
+                            "--no-write-fetch-head", "--depth=1", "origin", commit],
+                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, check=True)
+        plan = self.plan(run_id, attempt, snapshot, commit).copy()
+        return input_fingerprints(self.root, plan, revision=commit)
+
+    def verify(self, candidate):
+        from release_ci import digest
+        from release_evidence import sha256
+
+        run_id, commit = candidate["run_id"], candidate["commit"]
+        evidence = candidate["evidence"]
+        attempt = int(evidence["run_attempt"])
+        artifact, path, snapshot = evidence["artifact"], evidence["report"], evidence["snapshot_id"]
+        run = self.run(run_id)
+        if (run["head_sha"] != commit or not re.fullmatch(r"[0-9a-f]{40}", commit)
+                or not 0 < attempt <= int(run["run_attempt"])
+                or not artifact.startswith(f"diagnostic-part-{run_id}-{attempt}-")):
+            raise ValueError("Origin commit, run or attempt differs")
+        data = self.member(run_id, artifact, path)
+        if sha256(data) != evidence["report_sha256"]:
+            raise ValueError("Origin report hash differs")
+        report = json.loads(data)
+        if report.get("commit") != commit or report.get("schema") != "diagnostic-1":
+            raise ValueError("Origin report source or schema differs")
+        preset, name = key(candidate)
+        if preset == "core":
+            if not CORE.search(path) or (str(report["run_id"]), int(report["run_attempt"]), report["snapshot_id"]) != (
+                    run_id, attempt, snapshot):
+                raise ValueError("Core receipt run, attempt or snapshot differs")
+            env, spec = report["environment"], None
+        else:
+            if not REPORT.search(path) or report["release"]["candidate_id"] != snapshot:
+                raise ValueError("Native case snapshot differs")
+            if report.get("run_id") and (str(report["run_id"]), int(report["run_attempt"])) != (run_id, attempt):
+                raise ValueError("Native case run or attempt differs")
+            env = json.loads(self.member(run_id, artifact, str(pathlib.PurePosixPath(path).with_name("ci-environment.json"))))
+            spec = None
+        plan = self.plan(run_id, attempt, snapshot, commit)
+        case = f"{preset}::{name}"
+        recorded = plan["diagnostic_fingerprints"][case]
+        if recorded["sha256"] != digest({k: v for k, v in recorded.items() if k != "sha256"}):
+            raise ValueError("Original plan fingerprint hash differs")
+        if preset == "core":
+            if not any(name in part["tests"] for part in plan["core"] if part["id"] == report["shard"]):
+                raise ValueError("Core case did not belong to the recorded assignment")
+        else:
+            spec = next(row for row in plan["rows"] if key(row) == (preset, name))
+        receipt = case_receipt(report, name, preset, spec, path,
+                               functools.partial(self.member, run_id, artifact))
+        if preset == "core":
+            actual = next(row for row in report["results"] if row["name"] == name)
+            if actual["arguments"] != core_invocation(name, env)["arguments"]:
+                raise ValueError("Core execution arguments differ from the recorded suite")
+        if recorded.get("schema") == CASE_SCHEMA or "case_receipt_sha256" in evidence:
+            if any(evidence.get(field) != value for field, value in receipt.items()):
+                raise ValueError("Per-test receipt or binary evidence differs")
+        if recorded.get("schema") == CASE_SCHEMA:
+            binding = recorded
+            if preset != "core" and (str(report.get("run_id")), str(report.get("run_attempt"))) != (run_id, str(attempt)):
+                raise ValueError("Missing native report run or attempt")
+        else:
+            if not recorded.get("environment") or recorded["environment"] != diagnostic_environment(env):
+                raise ValueError("Legacy execution environment could not be verified")
+            binding = self.legacy_bindings(run_id, int(plan["source"]["run_attempt"]), snapshot, commit)[case]
+        if candidate["fingerprint"] not in (recorded, binding):
+            raise ValueError("Carried fingerprint differs from the original plan")
+        if any(not binding.get(field) or binding[field] != value for field, value in case_environment(env).items()):
+            raise ValueError("Origin toolchain or environment differs from its plan")
+        return dict(candidate, fingerprint=binding, evidence={**evidence, **receipt}, evidence_verified=True)
+
+
 def resolve_resume_run(api, branch, current_run_id, requested=""):
     """Choose an explicit run or the latest completed same-branch run with reports.
 
@@ -328,7 +504,7 @@ def resolve_resume_run(api, branch, current_run_id, requested=""):
     raise ValueError("No recent completed release run with available reports on this branch. Run diagnose first or supply an explicit run ID.")
 
 
-def prior(run_id):
+def prior(run_id, root=None):
     progress = {"schema": "diagnostic-prior-1", "source_run_id": run_id, "passed": [], "warnings": []}
     if not run_id:
         return progress
@@ -336,36 +512,38 @@ def prior(run_id):
     if not re.fullmatch(r"[1-9][0-9]*", run_id) or run_id == os.environ.get("GITHUB_RUN_ID"):
         raise ValueError("Resume needs a different, completed numeric run ID")
     api = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"])
-    run = api.request("GET", f"/actions/runs/{run_id}")
-    if not release_run(run):
-        raise ValueError("Resume source must be a completed release workflow in this repository")
+    history = HistoricalReports(api, root or pathlib.Path.cwd())
+    run = history.run(run_id)
     commit = run["head_sha"]
     progress["source_commit"] = commit
     documents = []
-    for page in range(1, 101):
-        payload = api.request("GET", f"/actions/runs/{run_id}/artifacts?per_page=100&page={page}")
-        artifacts = (payload or {}).get("artifacts", [])
-        for item in artifacts:
-            name = item["name"]
-            if not (name.startswith(("release-ci-", "diagnostic-part-", "diagnostic-summary-"))
-                    or re.match(r"failed-(?:release-prerequisites|x(?:64|86)-[1-3]|core-[1-6])-", name)):
-                continue
-            if item.get("expired") or item.get("size_in_bytes", MAX_ARTIFACT + 1) > MAX_ARTIFACT:
-                progress["warnings"].append(f"Skipped unavailable or oversized artifact {name}; missing rows will run.")
+    summary_name = f"diagnostic-summary-{run_id}-{run['run_attempt']}"
+    if summary_name in history.artifacts(run_id):
+        try:
+            summary = json.loads(history.member(run_id, summary_name, "diagnostic-summary.json"))
+            if str(summary.get("run_attempt")) != str(run["run_attempt"]):
+                raise ValueError("Summary attempt differs from the selected run")
+            documents.append(("diagnostic-summary.json", summary))
+        except (ValueError, OSError, KeyError, zipfile.BadZipFile) as exc:
+            progress["warnings"].append(f"Unreadable artifact {summary_name}: {exc}")
+    if not documents:
+        # Raw reports still describe progress if the summary was never created.
+        # Only a candidate with original per-case evidence can qualify for reuse.
+        for name, item in history.artifacts(run_id).items():
+            if name == summary_name or not progress_artifact(item):
                 continue
             try:
-                data = api.download_artifact(item["id"], max_bytes=MAX_ARTIFACT)
-                if data is None:
-                    raise ValueError("Artifact unavailable")
-                from release_evidence import sha256
-                if item.get("digest") and item["digest"] != "sha256:" + sha256(data):
-                    raise ValueError("Artifact digest differs from GitHub metadata")
-                documents.extend(artifact_reports(data))
-            except (ValueError, OSError, zipfile.BadZipFile, tarfile.TarError) as exc:
-                progress["warnings"].append(f"Unreadable artifact {name}: {exc}; missing rows will run.")
-        if len(artifacts) < 100:
-            break
-    progress["passed"] = extract_passes(documents, run_id, commit)
+                documents.extend((path, report) for path, report in
+                                 artifact_reports(history.archive_bytes(run_id, name))
+                                 if not path.endswith("diagnostic-summary.json"))
+            except (ValueError, OSError, KeyError, zipfile.BadZipFile, tarfile.TarError) as exc:
+                progress["warnings"].append(f"Unreadable artifact {name}: {exc}")
+    for candidate in extract_passes(documents, run_id, commit):
+        try:
+            progress["passed"].append(history.verify(candidate))
+        except (ValueError, OSError, KeyError, TypeError, IndexError, StopIteration,
+                subprocess.CalledProcessError, zipfile.BadZipFile, ElementTree.ParseError) as exc:
+            progress["passed"].append(dict(candidate, evidence_verified=False, evidence_error=str(exc)))
     if not progress["passed"]:
         progress["warnings"].append("No usable historical passes; all planned cases will run.")
     return progress
@@ -383,6 +561,9 @@ def summarize(control, reports, output, job_details=False):
     subcases = []
     warnings = []
     build = []
+    reuse = None
+    catalog = None
+    build_inputs = None
     if job_details:
         from release import GitHub
         api = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"])
@@ -413,6 +594,10 @@ def summarize(control, reports, output, job_details=False):
         warnings.extend(progress.get("warnings", []))
         historical = {key(row): row for row in progress.get("passed", [])}
         fingerprints = plan.get("diagnostic_fingerprints", {})
+        reuse = plan.get("diagnostic_reuse")
+        catalog = plan.get("diagnostic_catalog")
+        build_inputs = plan.get("diagnostic_builds")
+        catalog_rows = {key(row): row for row in plan.get("rows", [])}
         if plan.get("resume"):
             build = plan["matrix"]
             for (preset, name), origin in sorted(historical.items()):
@@ -446,7 +631,7 @@ def summarize(control, reports, output, job_details=False):
                     env_path = record_path.with_name("ci-environment.json")
                     env = report.get("environment", {}) if preset == "core" else (
                         read_json(env_path) if env_path.is_file() else {})
-                    environment = diagnostic_environment(env)
+                    environment = case_environment(env)
                     proof = dict(artifact=folder.name, report=record_path.relative_to(folder).as_posix(),
                                  report_sha256=sha256(record_path.read_bytes()), run_attempt=number,
                                  snapshot_id=plan["source"].get("snapshot_id"))
@@ -474,8 +659,14 @@ def summarize(control, reports, output, job_details=False):
                 elif status not in ("passed", "failed", "not-run"):
                     out["status"] = "not-run"
                 binding = fingerprints.get(f"{preset}::{name}")
-                if status == "passed" and binding and environment and binding["environment"] == environment:
-                    out.update(fingerprint=binding, evidence=proof)
+                if (status == "passed" and binding and proof and environment
+                        and all(value and binding.get(field) == value for field, value in environment.items())):
+                    try:
+                        receipt = case_receipt(report, name, preset, catalog_rows.get((preset, name)),
+                                               proof["report"], lambda path: (folder / path).read_bytes())
+                        out.update(fingerprint=binding, evidence={**proof, **receipt})
+                    except (ValueError, OSError, KeyError, IndexError, ElementTree.ParseError) as error:
+                        warnings.append(f"{preset}/{name} cannot be reused: {error}")
                 rows.append(out)
     resume = plan_path.is_file() and plan.get("resume")
     required = ({"resume-tests"} if build else set()) if resume else {
@@ -488,6 +679,11 @@ def summarize(control, reports, output, job_details=False):
                "release_acceptance": False, "status": "failed" if failed else "diagnostic-complete",
                "counts": counts, "rows": rows, "subcases": subcases, "errors": errors,
                "job_failures": job_failures, "warnings": warnings, "build": build}
+    if reuse is not None:
+        summary["reuse"] = reuse
+    if catalog is not None:
+        summary["catalog_fingerprint"] = catalog
+        summary["build_fingerprints"] = build_inputs
     write_json(output / "diagnostic-summary.json", summary)
     lines = ["# RELEASE diagnostic report", "", f"Commit: {commit}",
              "", "**Diagnostic only. Historical passes are not current acceptance. Packaging and publication are disabled.**", "",
@@ -497,6 +693,14 @@ def summarize(control, reports, output, job_details=False):
              "", "## Failed or blocked cases", ""]
     def clean(value):
         return str(value or "").replace("|", r"\|").replace("\r", " ").replace("\n", " ")[:300]
+    if reuse is not None:
+        lines += ["", "## Resume input comparison", "",
+                  f"- Historical passes {reuse['historical_passes']}",
+                  f"- Matching fingerprints {reuse['fingerprint_matches']}, differing fingerprints {reuse['fingerprint_mismatches']}",
+                  f"- Missing evidence {reuse['missing_evidence']}, incompatible environments or toolchains {reuse['incompatible_environment']}",
+                  f"- Unknown dependencies {reuse['unknown_dependency']}",
+                  f"- Execute {reuse['needs_execution']}, prior-pass {reuse['prior_pass']}, matrix runners {reuse['runners']}", "",
+                  "Per-case reasons and changed dependencies are in the summary JSON.", ""]
     for row in rows:
         if row["status"] not in ("passed", "prior-pass"):
             lines.append(f"- {clean(row['partition'])}: {clean(row['name'])} ({row['status']}) — {clean(row.get('failure') or row.get('reason'))}")

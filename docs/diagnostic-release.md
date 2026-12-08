@@ -15,4 +15,6 @@ Resume starts runners for the remaining work. Each runner builds and verifies it
 
 FAST and the mixed-input bootstrap use the same per-case selection. Fixtures and explicit dependencies needed by this run execute before their consumers. Summary JSON records the original commit, run, report digest and matching input fingerprint for each prior pass. The report lists the scheduled builds. PowerShell timing logs and CTest reports record time spent in executed phases.
 
+Resume records the catalog and build inputs separately from each case fingerprint. Case fingerprints bind their product inputs, harness, transitive fixtures, invocation, toolchain and runner environment. CI and diagnostic source changes affect the infrastructure cases that exercise them. The summary gives a reason and dependency list for each case scheduled again. Legacy passes can be compared with the current schema when their original catalog, source tree, run and case evidence can be verified.
+
 Diagnostics operate at the registered CTest row and Core binary boundaries. English and submission groups additionally collect independent subcase failures after cleanup. A failed prerequisite or unsafe cleanup may block dependent tests. Cancelled or timed-out runners may leave incomplete reports.
