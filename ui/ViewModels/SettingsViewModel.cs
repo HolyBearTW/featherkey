@@ -102,6 +102,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] public partial bool EnglishKeyOrder { get; set; }
     [ObservableProperty] public partial bool PunctuationKeepsReading { get; set; }
     [ObservableProperty] public partial int PunctuationLayout { get; set; }
+    [ObservableProperty] public partial bool SymbolsInComposition { get; set; }
     [ObservableProperty] public partial bool CjkSpacing { get; set; }
     [ObservableProperty] public partial bool UseContext { get; set; }
     [ObservableProperty] public partial bool Alphanumeric { get; set; }

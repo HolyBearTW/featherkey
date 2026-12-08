@@ -127,8 +127,11 @@ int wmain(int argc,wchar_t** argv) {
             for (auto ch : keys) { key.ch = ch; assert(engine.key(key,out)); }
             assert(out.preedit == L"看");
         }
-        // Scheme 1 keeps the keycap. [ stays [, and \ is not rewritten to 、.
+        // Scheme 1 gives an idle [ to the app (K8). With symbols_in_composition (bit 28) the keycap stays:
+        // [ stays [, and \ is not rewritten to 、.
         assert(engine.reset(true,out));
+        key.ch = '['; assert(engine.key(key,out)); assert(!out.handled && out.preedit.empty());
+        assert(sj_engine_options(engine.native(),1u<<28));
         key.ch = '['; assert(engine.key(key,out)); assert(out.handled && out.preedit == L"[");
         key.ch = '\\'; assert(engine.key(key,out)); assert(out.preedit.find(L"、") == std::wstring::npos);
     }

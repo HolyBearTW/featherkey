@@ -239,6 +239,13 @@ int wmain(int argc,wchar_t** argv) {
     }else if(scenario==L"fullwidth"){
         // Upstream scheme 1 passes Shift+letters and symbols on with nothing composed; full width types them full-width.
         require(!press('A',true,false,false)&&store->text.empty(),937);
+        // An IMM32 host such as Premiere loses a key OnTestKeyDown claims and OnKeyDown hands back (#226).
+        for(auto [vk,shift]:{std::pair<int,bool>{VK_OEM_COMMA,true},{'A',true},{'2',true},{VK_OEM_4,false}}){
+            BYTE keyboard[256]{};keyboard[VK_NUMLOCK]=1;if(shift)keyboard[VK_SHIFT]=keyboard[VK_LSHIFT]=0x80;
+            require(SetKeyboardState(keyboard),1090);BOOL test=TRUE;
+            LPARAM flags=LPARAM(1)|(LPARAM(MapVirtualKeyW(vk,MAPVK_VK_TO_VSC))<<16);
+            require(SUCCEEDED(keys->OnTestKeyDown(context.Get(),vk,flags,&test))&&!test&&store->text.empty(),1091);
+        }
         press(VK_SPACE,true);press('A',true);press('2',true);expect(L"Ａ＠",938);
         press('S');press('U');press('3');expect(L"Ａ＠你",939);
         press('B',true);expect(L"Ａ＠你Ｂ",940);
@@ -335,7 +342,11 @@ int wmain(int argc,wchar_t** argv) {
             require(current==target,933);
             press(VK_RETURN); // Upstream: Enter in the list only picks.
         }
-        press(VK_RETURN);auto before=store->text;
+        press(VK_RETURN);
+        // A host runs posted messages before the next key; after a partial commit the rest of the
+        // composition is drawn from one (#208).
+        {MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}}
+        auto before=store->text;
         press(VK_ESCAPE,false,false,false);
         if(scenario==L"whole")require(store->text==L"你你你你你",924);
         else if(scenario==L"candidate"){std::printf("Candidate prefix: before Esc %zu UTF-16, after %zu\n",before.size(),store->text.size());require(!store->text.empty()&&store->text.size()<before.size(),925);}

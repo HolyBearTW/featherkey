@@ -170,6 +170,11 @@ pub struct Data {
     pub(super) recovery: RefCell<super::recovery::Recovery>,
     pub(super) rebuild: RefCell<resident::Rebuild>,
     pub(super) application_written: Cell<bool>,
+    /// Changes with every apply; a composition drawn later is skipped once another apply ran.
+    pub(super) compose_ticket: Cell<u64>,
+    /// The preedit left after a partial commit, drawn once the commit's lock is released, and
+    /// whether its message was already posted again.
+    pub(super) later: RefCell<Option<(ITfContext, Snapshot, bool, u64, bool)>>,
     pub(super) retiring: RefCell<Vec<Rc<super::retirement::Retirement>>>,
     pub indicator: RefCell<Box<Indicator>>,
     pub(super) word_popup_revision: Cell<u64>,
@@ -219,6 +224,8 @@ pub fn new() -> ITfTextInputProcessorEx {
         recovery: RefCell::new(Default::default()),
         rebuild: RefCell::new(Default::default()),
         application_written: Cell::new(false),
+        compose_ticket: Cell::new(0),
+        later: RefCell::new(None),
         retiring: RefCell::new(Vec::new()),
         indicator: RefCell::new(Box::new(Indicator::default())),
         word_popup_revision: Cell::new(0),
@@ -422,8 +429,20 @@ impl Data {
             let final_text = if s.full_width { crate::input::full_width(&final_text) } else { final_text };
             (s.context.clone(), s.composition.take(), final_text)
         };
-        if let (Some(context), Some(composition)) = (context, composition) {
-            self.retire(context, composition, final_text);
+        let pending = self.later.borrow_mut().take();
+        match (context, composition, pending) {
+            (Some(context), Some(composition), _) => self.retire(context, composition, final_text),
+            // A partial commit ended the composition before the rest was drawn: send the rest as text.
+            (_, None, Some((context, ..))) if !final_text.is_empty() => {
+                let text: Vec<u16> = final_text.encode_utf16().collect();
+                let target = context.clone();
+                let _ = self.request(&context, TF_ES_READWRITE | TF_ES_ASYNCDONTCARE, move |cookie| unsafe {
+                    target.cast::<ITfInsertAtSelection>()?
+                        .InsertTextAtSelection(cookie, INSERT_TEXT_AT_SELECTION_FLAGS(0), &text)
+                        .map(|_| ())
+                });
+            }
+            _ => {}
         }
         let mut s = self.state.borrow_mut();
         s.context = None;
@@ -600,6 +619,7 @@ impl Data {
         selected: bool,
     ) -> Result<()> {
         self.diagnostic("apply.enter",Some(context),None,None);
+        self.compose_ticket.set(self.compose_ticket.get().wrapping_add(1));
         let learning_changed = self.state.borrow().snapshot.learning_unavailable != out.learning_unavailable;
         self.watch_rerank(out.rerank && !out.preedit.is_empty());
         self.watch_prediction(out.prediction_pending && !out.preedit.is_empty(), selected);
@@ -661,6 +681,11 @@ impl Data {
                 if !out.handled { s.spacing_prev = None; }
                 committed
             };
+            // Windows turns each lock into one IMM32 message for hosts without TSF. Some read only the
+            // composition string when that message also carries the result (Premiere's type tool,
+            // #208), so a prefix committed while a preedit remains ends this composition here and
+            // the next one starts after the host has read the commit.
+            let later = !out.commit.is_empty() && !out.preedit.is_empty() && composition.is_some();
             if !out.commit.is_empty() {
                 // Commit only the final prefix. A remaining preedit gets its
                 // own composition and must not be sent as committed text.
@@ -676,6 +701,9 @@ impl Data {
                     result?;
                 }
                 range.Collapse(cookie, TF_ANCHOR_END)?;
+            }
+            if later {
+                return self.compose_later(context, cookie, &range, out, selected);
             }
             if !out.preedit.is_empty() {
                 if composition.is_none() {
@@ -744,6 +772,49 @@ impl Data {
             self.present_candidates(context, cookie, &caret, out, selected, learning_changed)?;
             Ok(())
         }
+    }
+    /// Puts the caret after the text just committed and draws the remaining preedit once this
+    /// lock is released, unless another edit draws the composition first.
+    unsafe fn compose_later(
+        self: &Rc<Self>, context: &ITfContext, cookie: u32, caret: &ITfRange, out: Snapshot, selected: bool,
+    ) -> Result<()> {
+        self.application_written.set(true);
+        let selection = TF_SELECTION {
+            range: std::mem::ManuallyDrop::new(Some(caret.clone())),
+            style: TF_SELECTIONSTYLE { ase: TF_AE_NONE, fInterimChar: false.into() },
+        };
+        let mut selections = [selection];
+        let moved = context.SetSelection(cookie, &selections);
+        drop(std::mem::ManuallyDrop::take(&mut selections[0].range));
+        moved?;
+        let mut rest = out;
+        rest.commit.clear();
+        // An edit session requested now would still run inside this lock, so wait for a message.
+        *self.later.borrow_mut() = Some((context.clone(), rest, selected, self.compose_ticket.get(), false));
+        let posted = self.state.borrow().watcher.as_ref().is_some_and(|w| w.compose_later());
+        self.diagnostic("composition.later",Some(context),None,Some(posted as i32));
+        let unposted = if posted { None } else { self.later.borrow_mut().take() };
+        match unposted {
+            Some((_, rest, ..)) => self.apply(context, cookie, rest, selected),
+            None => Ok(()),
+        }
+    }
+    pub(super) fn compose_pending(self: &Rc<Self>) {
+        let Some((context, rest, selected, ticket, again)) = self.later.borrow_mut().take() else { return };
+        if self.compose_ticket.get() != ticket { return; }
+        // IMM32 queues the commit's messages when the key returns, after this message was posted,
+        // and the host reads the result string only when it handles them. Go behind them once.
+        if !again && self.state.borrow().watcher.as_ref().is_some_and(|w| w.compose_later()) {
+            *self.later.borrow_mut() = Some((context, rest, selected, ticket, true));
+            return;
+        }
+        let data = self.clone();
+        let target = context.clone();
+        let result = self.request_current(&context, TF_ES_READWRITE | TF_ES_ASYNCDONTCARE, move |cookie| {
+            if data.compose_ticket.get() != ticket { return Ok(()); }
+            data.apply(&target, cookie, rest, selected)
+        });
+        if let Err(e) = result { super::trace(format_args!("later composition: {e}")); }
     }
     pub(super) unsafe fn present_candidates(
         &self, context: &ITfContext, cookie: u32, caret: &ITfRange,
@@ -1213,6 +1284,7 @@ unsafe extern "C" fn changed(context: *mut c_void, kind: u32) {
             10 => data.poll_rerank(),
             11 => { let _ = data.poll_rebuild(); }
             12 => data.poll_prediction(),
+            13 => data.compose_pending(),
             _ => {
                 let _ = data.refresh();
             }

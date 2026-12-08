@@ -322,6 +322,11 @@ impl Data {
             {
                 return Ok(KeyAction::Ime);
             }
+            // Full width types a key the core passes on itself, so it keeps them.
+            let eten = crate::installation::layout(p.number("input", "keyboard", 0), s.profile_layout, crate::installation::available()) == 1;
+            if !s.full_width && shanjie_shell::input::IdleKeys::from_profile(p, eten).passes(key) {
+                return Ok(KeyAction::Pass);
+            }
             Ok(KeyAction::ime(key.kind == 1
                 && (key.modifiers & 30 == 0
                     || (p.flag("input", "caps_lock_english", false)
@@ -698,8 +703,9 @@ impl Data {
                 out
             };
             let mut out = out;
-            // Upstream scheme 1 passes Shift+letters on with nothing composed (K8). Windows keeps
-            // symbol keys in the composition; full width still types a passed-through letter full-width.
+            // Upstream scheme 1 passes Shift+letters and symbols on with nothing composed (K8); with
+            // symbols_in_composition the core keeps symbol keys instead. Full width still types a
+            // passed-through key full-width.
             if !out.handled && out.commit.is_empty() && out.preedit.is_empty() && key.kind == 1 && key.modifiers & 14 == 0
                 && self.state.borrow().full_width
             {

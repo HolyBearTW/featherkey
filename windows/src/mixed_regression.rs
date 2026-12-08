@@ -94,6 +94,11 @@ fn restored_symbol_candidates_enter_the_composition_from_an_idle_key() {
     let mut engine = Engine::with_lexicon(lex, Layout::Standard);
     engine.set_windows_input_options(0);
     engine.set_key_scheme(1).unwrap();
+    for key in [Key::ch('\\', 0), Key::ch('8', MOD_SHIFT), Key::ch('=', 0)] {
+        let passed = engine.key(key).unwrap();
+        assert!(!passed.handled && passed.preedit.is_empty() && passed.commit.is_empty(), "the switch is off by default, as upstream K8");
+    }
+    engine.set_windows_input_options(1 << 28);
 
     for (keycap, modifiers, mark, alternative) in [
         ('8', MOD_SHIFT, "*", "★"),
@@ -159,7 +164,7 @@ fn number_key_candidates_include_the_keys_zhuyin_and_symbol() {
     for (layout, label) in [(Layout::Standard, "standard"), (Layout::Eten, "eten")] {
         let zhuyin = layout.symbol_of('8').unwrap().1.to_string();
         let mut engine = Engine::with_lexicon(Arc::clone(&lex), layout);
-        engine.set_windows_input_options(1);
+        engine.set_windows_input_options(1 | 1 << 28); // Shift+8 below types * with nothing composed.
         engine.set_key_scheme(1).unwrap();
 
         let tone = engine.key(Key::ch(layout.key_of_tone('ˇ').unwrap(), 0)).unwrap();
@@ -231,6 +236,11 @@ fn mixed_number_row_down_lists_each_keys_reading_and_symbol() {
         let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
         let star = opened.candidates.iter().position(|word| word == "*").unwrap();
         assert_eq!(engine.pick(star).unwrap().unwrap().preedit, "*");
+        // A letter key is not on the number row: Down keeps its Zhuyin so the reading can be finished.
+        engine.reset(ResetMode::Discard);
+        let letter = layout.key_of_symbol('ㄧ').unwrap();
+        engine.key(Key::ch(letter, 0)).unwrap();
+        assert_eq!(engine.key(Key::new(KeyKind::Down)).unwrap().preedit, "ㄧ", "{name} {letter} stays Zhuyin on Down");
     }
 }
 
@@ -1534,6 +1544,43 @@ fn abbreviation_uses_r3_predictions_without_raw_key_mixing() {
             }
             engine.set_abbreviation(false).unwrap();
             engine.set_mixed_input(mixed);
+        }
+    }
+}
+
+#[test]
+fn keys_the_tip_leaves_to_the_app_are_the_ones_the_core_passes() {
+    use shanjie_core::ffi::ShanjieKey;
+    use shanjie_shell::input::IdleKeys;
+    let lex = Arc::new(Lexicon::parse("ㄋㄧˇ 你 -1\n").unwrap());
+    for (eten, layout) in [(false, Layout::Standard), (true, Layout::Eten)] {
+        for scheme1 in [false, true] {
+            for (mixed, english) in [(false, false), (true, false), (false, true)] {
+                for idle_symbols in [false, true] {
+                    for (half_mask, mcbopomofo) in [(0, false), (0, true), (0x0060_99FF, false), ((1 << 27) - 1, true)] {
+                        for zhuyin_only in [false, true] {
+                            let mut e = Engine::with_lexicon(Arc::clone(&lex), layout);
+                            e.set_windows_input_options((1 << 21) | (1 << 23) | (idle_symbols as u32) << 28
+                                | (scheme1 as u32) << 24 | (scheme1 as u32) << 30 | (zhuyin_only as u32) << 25);
+                            e.set_key_scheme(scheme1 as u32).unwrap();
+                            e.set_punct_layout(mcbopomofo as u32).unwrap();
+                            e.set_half_punct(half_mask).unwrap();
+                            e.set_mixed_input(mixed);
+                            e.set_upstream_english(english, false, true, true).unwrap();
+                            let idle = IdleKeys { scheme1, eten, idle_symbols, letters: mixed || (english && !eten), half_mask, mcbopomofo };
+                            for modifiers in [0, MOD_SHIFT] {
+                                for c in "abcdefghijklmnopqrstuvwxyz0123456789`-=[]\\;',./".chars() {
+                                    e.reset(ResetMode::Discard);
+                                    let out = e.key(Key::ch(c, modifiers)).unwrap();
+                                    let key = ShanjieKey { kind: 1, ch: c as u32, modifiers };
+                                    assert_eq!(idle.passes(key), !out.handled,
+                                        "{c:?} shift={} {idle:?} mixed={mixed} english={english} zhuyin_only={zhuyin_only}", modifiers != 0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

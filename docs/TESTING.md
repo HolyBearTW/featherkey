@@ -28,6 +28,8 @@ ctest --preset windows-x64 -R <名稱> --output-on-failure            # 單跑�
 
 x86 只確認 32 位元 DLL 能經 TSF 載入並打字（`release.tsf-smoke.{standard,cold}.x86`）；行為與架構無關，由 x64 覆蓋。
 
+上游核心測試（`full.core-suite`）在 AFFECTED 與 FULL 沿用同一份測試程式、資料與模型已通過的結果，報告會註明沿用；只改 TSF、UI 或文件時核心不變，不必重跑。RELEASE 一律重跑。
+
 每輪結果在 `build/reports/<run>/report.json`，含選中與未選的理由、JUnit 與日誌。只有登記、PlanOnly、跳過或 CiSafe 略過都不算通過。`-RetryFailures` 只重跑失敗項目一次並保留首次失敗紀錄。
 
 ## 隔離

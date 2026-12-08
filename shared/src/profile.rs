@@ -360,6 +360,7 @@ impl Document {
         flags |= (self.zhuyin_only() as u32) << 25;
         flags |= (self.mcbopomofo_punctuation() as u32) << 26;
         flags |= (self.vertical_candidates() as u32) << 27;
+        flags |= (self.flag("punctuation", "symbols_in_composition", false) as u32) << 28;
         flags |= (self.flag("candidates", "reading_item", false) as u32) << 29;
         // The Windows interaction sends the leading words at the composition limit, as Microsoft Bopomofo.
         flags |= (windows as u32) << 30;
@@ -522,7 +523,10 @@ mod tests {
         assert!(!windows.flag("punctuation", "half_punct", true), "scheme 1 already sends half-width marks");
         for text in [include_str!("../../profiles/windows.ini"), include_str!("../../profiles/upstream.ini")] {
             let mut doc = super::Document::parse(text).unwrap();
+            assert_eq!(doc.input_options() & 1 << 28, 0, "symbol keys go to the app by default, as upstream");
             doc.set("input", "standalone_tones", 1); doc.set("punctuation", "style", "mcbopomofo");
+            doc.set("punctuation", "symbols_in_composition", 1);
+            assert_ne!(doc.input_options() & 1 << 28, 0, "the switch reaches the core");
             let shell = 1 << 26 | 1 << 27;
             assert_eq!(doc.input_options() & !(shanjie_core::engine::WINDOWS_INPUT_OPTIONS | shell), 0, "every bit is one the core takes");
         }

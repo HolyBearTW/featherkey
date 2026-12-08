@@ -698,12 +698,13 @@ impl Engine {
         !self.run.is_empty() || self.cands.as_ref().is_some_and(|c| c.short.is_some() || c.zh.is_some())
     }
     /// One number-row key still shown as itself. Down turns it into a candidate list; the key alone does not.
+    /// A letter key keeps upstream's Down, which turns it into Zhuyin.
     fn lone_mixed_number_key(&self) -> Option<char> {
         if !self.mixed_input || self.mixed_latin || self.mixed_raw.chars().count() != 1 {
             return None;
         }
         let key = self.mixed_raw.chars().next()?;
-        (self.layout.symbol_of(key).is_some() || self.layout.key_tone_mark(key).is_some()).then_some(key)
+        (key.is_ascii_digit() && (self.layout.symbol_of(key).is_some() || self.layout.key_tone_mark(key).is_some())).then_some(key)
     }
     pub fn is_mixed_hint(&self) -> bool {
         self.mixed_input && !self.mixed_latin && !self.mixed_raw.is_empty() && !self.pending().is_empty()
@@ -1247,10 +1248,10 @@ impl Engine {
             if let Some(out) = self.commit_through_cursor()? { return Ok(self.mixed_view(out)); }
         }
         // Scheme 1 gives an idle symbol to the app (K8) and commits one typed over an unfinished
-        // reading (K9). Windows keeps the symbol in the composition so Down can open its candidates.
-        // Zhuyin, digit runs, English runs and an already open list stay on the upstream path.
-        // Upstream tests leave the Windows punctuation table off, so their K8 result is unchanged.
-        if self.windows_punct_enabled && !self.ascii && self.key_scheme == 1
+        // reading (K9). With option bit 28 Windows keeps the symbol in the composition so Down can
+        // open its candidates. Zhuyin, digit runs, English runs and an already open list stay on the
+        // upstream path. The option is off by default, so K8 and K9 stay as upstream.
+        if self.windows_idle_symbols && !self.ascii && self.key_scheme == 1
             && self.cands.is_none() && self.pred_sel.is_none()
             && self.syls.is_empty() && self.drun.is_none() && self.run.is_empty()
         {
