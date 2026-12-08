@@ -611,10 +611,12 @@ def summarize(control, reports, output, job_details=False):
                 number, part = int(match[1]), match[2]
                 if part not in latest or number > latest[part][0]:
                     latest[part] = number, directory
+        # The download action extracts a single artifact directly into reports.
+        fallback = reports / "__missing__" if latest else reports
         for part, assignment in parts.items():
             preset = "core" if assignment["phase"] == "Core" else "windows-" + assignment["architecture"]
             owner = assignment["architecture"] if plan.get("resume") and preset != "core" else part
-            number, folder = latest.get(owner, (0, reports / "__missing__"))
+            number, folder = latest.get(owner, (0, fallback))
             pattern = f"**/core/{part}/receipt.json" if preset == "core" else f"**/verify-{part}/report.json"
             candidates = list(folder.glob(pattern))
             observed = {}
@@ -627,12 +629,16 @@ def summarize(control, reports, output, job_details=False):
                 if report.get("commit") != commit or report.get("schema") != "diagnostic-1":
                     errors.append(f"{part}: report is not a current diagnostic result")
                 else:
+                    artifact = folder.name
+                    if folder == reports:
+                        number = int(report.get("run_attempt") or attempt)
+                        artifact = f"diagnostic-part-{run_id}-{number}-{owner}"
                     record_path = candidates[0]
                     env_path = record_path.with_name("ci-environment.json")
                     env = report.get("environment", {}) if preset == "core" else (
                         read_json(env_path) if env_path.is_file() else {})
                     environment = case_environment(env)
-                    proof = dict(artifact=folder.name, report=record_path.relative_to(folder).as_posix(),
+                    proof = dict(artifact=artifact, report=record_path.relative_to(folder).as_posix(),
                                  report_sha256=sha256(record_path.read_bytes()), run_attempt=number,
                                  snapshot_id=plan["source"].get("snapshot_id"))
                     for row in (core_rows(report) if preset == "core" else native_rows(report)):

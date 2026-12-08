@@ -148,6 +148,50 @@ class ProgressTests(unittest.TestCase):
             self.assertTrue((output / "diagnostic-summary.md").is_file())
             self.assertFalse(summary["release_acceptance"])
 
+    def test_resume_summary_reads_single_flat_and_multiple_wrapped_artifacts(self):
+        commit, snapshot = "a" * 40, "b" * 32
+        environment = {"environment": "runner", "toolchain": "compiler"}
+        with patch.dict(os.environ, {
+                "GITHUB_SHA": commit, "GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "2",
+                "JOB_RESULTS": '{"resume-tests":{"result":"success"}}', "GITHUB_STEP_SUMMARY": "",
+        }), patch.object(d, "case_environment", return_value=environment):
+            for wrapped in (False, True):
+                with self.subTest(wrapped=wrapped), tempfile.TemporaryDirectory() as tmp:
+                    control, reports, output = [pathlib.Path(tmp) / name for name in ("control", "reports", "output")]
+                    cases = [("bootstrap", "x64", "fast.infrastructure")]
+                    if wrapped:
+                        cases.append(("x86-1", "x86", "release.tsf-smoke.standard.x86"))
+                    plan = dict(source=dict(commit=commit, run_id="12", snapshot_id=snapshot), resume=True,
+                                native=[], core=[], matrix=[], rows=[], diagnostic_fingerprints={})
+                    for part, arch, name in cases:
+                        preset = f"windows-{arch}"
+                        artifact = f"diagnostic-part-12-1-{arch}"
+                        folder = reports / artifact if wrapped else reports
+                        partition = folder / f"diagnostic-{snapshot}/verify-{part}"
+                        plan["native"].append(dict(id=part, architecture=arch, phase="Verify", tests=[name]))
+                        plan["matrix"].append(dict(id=arch))
+                        plan["rows"].append(dict(preset=preset, name=name))
+                        plan["diagnostic_fingerprints"][f"{preset}::{name}"] = environment
+                        d.write_json(partition / "report.json", dict(
+                            schema="diagnostic-1", commit=commit, run_attempt=1, status="passed",
+                            worktree_dirty=False, subcases=[],
+                            release=dict(candidate_id=snapshot, snapshot_sha256="c" * 64),
+                            results=[dict(preset=preset, name=name, status="passed", attempts=[
+                                dict(status="passed", junit="junit.xml")])]))
+                        (partition / "junit.xml").write_text(
+                            f'<testsuite><testcase name="{name}" status="run"/></testsuite>', encoding="utf-8")
+                    d.write_json(control / "plan.json", plan)
+                    d.write_json(control / "prior.json", {"passed": []})
+                    self.assertEqual(d.summarize(control, reports, output), 0)
+                    summary = d.read_json(output / "diagnostic-summary.json")
+                    self.assertEqual(summary["counts"], {"passed": len(cases)})
+                    rows = {row["name"]: row for row in summary["rows"]}
+                    for part, arch, name in cases:
+                        evidence = rows[name]["evidence"]
+                        self.assertEqual(evidence["artifact"], f"diagnostic-part-12-1-{arch}")
+                        self.assertEqual(evidence["run_attempt"], 1)
+                        self.assertEqual(evidence["report"], f"diagnostic-{snapshot}/verify-{part}/report.json")
+
     def test_missing_part_and_failure_keep_summary_red(self):
         commit = "a" * 40
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
