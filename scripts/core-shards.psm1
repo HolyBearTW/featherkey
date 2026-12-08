@@ -1,8 +1,9 @@
 Import-Module "$PSScriptRoot/test-support.psm1" -ErrorAction Stop
 
-$script:CoreTestSummaryPattern = [regex]'(?m)^test result: (?<status>ok|FAILED)\. (?<passed>\d+) passed; (?<failed>\d+) failed; (?<ignored>\d+) ignored;'
+$script:CoreTestSummaryPattern = [regex]'(?m)^test result:(?: (?<status>ok|FAILED)\. (?<passed>\d+) passed; (?<failed>\d+) failed; (?<ignored>\d+) ignored; \d+ measured; \d+ filtered out(?:;[^\r\n]*)?\r?$|[^\r\n]*)'
 
 function Test-CoreTestSummary([Text.RegularExpressions.Match]$Summary, [int]$CaseCount) {
+    # The filtered --list inventory contains tests, excluding benchmarks and filtered cases.
     $null -ne $Summary -and $Summary.Groups['status'].Value -ceq 'ok' -and $Summary.Groups['failed'].Value -ceq '0' -and
         ([int]$Summary.Groups['passed'].Value + [int]$Summary.Groups['ignored'].Value) -eq $CaseCount
 }

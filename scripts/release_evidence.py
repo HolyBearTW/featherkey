@@ -16,7 +16,8 @@ def sha256(data):
 
 def validate_core_log(log, cases):
     summaries = list(re.finditer(
-        r'^test result: (?P<status>ok|FAILED)\. (?P<passed>\d+) passed; (?P<failed>\d+) failed; (?P<ignored>\d+) ignored;',
+        r'^test result:(?: (?P<status>ok|FAILED)\. (?P<passed>\d+) passed; (?P<failed>\d+) failed; '
+        r'(?P<ignored>\d+) ignored; \d+ measured; \d+ filtered out(?:;[^\r\n]*)?\r?$|[^\r\n]*)',
         log, re.MULTILINE))
     if not summaries:
         raise ValueError('Missing Core suite result')
@@ -26,7 +27,7 @@ def validate_core_log(log, cases):
         raise ValueError('Core suite result failed or has incomplete assertion coverage')
 
     # Subprocess output may interleave with the parent test lines.
-    child_cases = sum(int(child['passed']) + int(child['ignored']) for child in summaries[:-1])
+    child_cases = sum(int(child['passed']) + int(child['ignored']) for child in summaries[:-1] if child['status'])
     logged_cases = 0
     for case in cases:
         case_lines = list(re.finditer(

@@ -824,7 +824,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
         for shard in shards:
             rows = []
             for name in shard['tests']:
-                stdout = f'test {name}::case ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n'.encode()
+                stdout = f'test {name}::case ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'.encode()
                 self.files[f'{prefix}/core/{shard["id"]}/{name}.txt'] = stdout
                 self.files[f'{prefix}/core/{shard["id"]}/{name}.err'] = b''
                 threads = 1 if name.startswith(('engine_lm','engine_replay','engine_newword')) else 4
@@ -990,7 +990,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
                     elif case=='core_count':receipt['results']=[]
                     else:
                         log=key.rsplit('/',1)[0]+'/'+receipt['results'][0]['stdout']
-                        self.files[log]=b'test result: ok. 1 passed; 0 failed; 0 ignored;\n'
+                        self.files[log]=b'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
                         receipt['results'][0]['stdout_sha256']=ev.sha256(self.files[log])
                     self.files[key]=json.dumps(receipt).encode()
                 self.files[self.report_key]=json.dumps(report).encode();self.repack()
@@ -1187,12 +1187,15 @@ class PartitionedReleaseTests(unittest.TestCase):
             for name in part['tests']:
                 stdout=f'{name}.txt'
                 stderr=f'{name}.err'
-                log=b'test pass ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n'
+                log=b'test pass ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
                 if name == 'core':
                     log = (b'running 2 tests\ntest pass ... ok\n'
-                           b'running 1 test\ntest parent_case ... ok\ntest pass ... ok\n'
-                           b'test result: ok. 1 passed; 0 failed; 0 ignored;\n'
-                           b'test result: ok. 2 passed; 0 failed; 0 ignored;\n')
+                           b'running 1 test\ntest parent_case ... ok\n'
+                           b'running 1 test\ntest pass ... ok\n'
+                           b'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out\n'
+                           b'test pass ... ok\n'
+                           b'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out\n'
+                           b'test result: ok. 2 passed; 0 failed; 0 ignored; 1 measured; 1 filtered out\n')
                 (folder/stdout).write_bytes(log)
                 (folder/stderr).write_bytes(b'')
                 threads=1 if name in ci.LATENCY_ORDER else 4

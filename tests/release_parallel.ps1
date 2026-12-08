@@ -53,10 +53,13 @@ $binaries=@(foreach($name in $names){
             'echo test sample ... ok'
             'echo running 1 test'
             'echo test expected_panic - should panic ... ok'
+            'echo running 1 test'
+            'echo test sample ... ok'
+            'echo test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out'
             'echo test sample ... ok'
             'echo test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out'
             'echo test optional_case ... ignored, synthetic optional test'
-            'echo test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out'
+            'echo test result: ok. 2 passed; 0 failed; 1 ignored; 1 measured; 1 filtered out'
             ''
         ) -join "`r`n"
     }else{"echo running 1 test`r`necho test sample ... ok`r`necho test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`r`n"}
@@ -109,6 +112,7 @@ foreach($invalidLog in @(
     $coreLogOriginal.Replace('test expected_panic - should panic ... ok','test expected_panic - should panic ... FAILED'),
     $coreLogOriginal.Replace('test result: ok. 2 passed; 0 failed;', 'test result: FAILED. 1 passed; 1 failed;'),
     $coreLogOriginal.Replace('test result: ok. 2 passed; 0 failed;', 'test result: ok. 1 passed; 0 failed;'),
+    $coreLogOriginal.Replace('1 ignored; 1 measured; 1 filtered out', '1 ignored;'),
     $coreLogOriginal.Replace('test optional_case', "test sample ... ok`r`ntest optional_case"),
     ($coreLogOriginal+"test expected_panic - should panic ... ok`r`n")
 )){
