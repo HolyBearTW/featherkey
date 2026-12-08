@@ -1248,10 +1248,10 @@ impl Engine {
             if let Some(out) = self.commit_through_cursor()? { return Ok(self.mixed_view(out)); }
         }
         // Scheme 1 gives an idle symbol to the app (K8) and commits one typed over an unfinished
-        // reading (K9). Windows keeps the symbol in the composition so Down can open its candidates.
-        // Zhuyin, digit runs, English runs and an already open list stay on the upstream path.
-        // Upstream tests leave the Windows punctuation table off, so their K8 result is unchanged.
-        if self.windows_punct_enabled && !self.ascii && self.key_scheme == 1
+        // reading (K9). With option bit 28 Windows keeps the symbol in the composition so Down can
+        // open its candidates. Zhuyin, digit runs, English runs and an already open list stay on the
+        // upstream path. The option is off by default, so K8 and K9 stay as upstream.
+        if self.windows_idle_symbols && !self.ascii && self.key_scheme == 1
             && self.cands.is_none() && self.pred_sel.is_none()
             && self.syls.is_empty() && self.drun.is_none() && self.run.is_empty()
         {

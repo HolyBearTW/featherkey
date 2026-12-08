@@ -13,8 +13,8 @@ function Replace-Contract([string]$old, [string]$replacement, [int]$count = 1) {
     $script:content = $script:content.Replace($old,$replacement)
 }
 # Add the Windows default table only when the caller enables Windows input options.
-Replace-Contract '    punct: HashMap<char, Vec<String>>,' "    punct: HashMap<char, Vec<String>>,`n    windows_punct_enabled: bool,`n    windows_punct_custom: bool,"
-Replace-Contract '            punct: default_punct(),' "            punct: default_punct(),`n            windows_punct_enabled: false,`n            windows_punct_custom: false,"
+Replace-Contract '    punct: HashMap<char, Vec<String>>,' "    punct: HashMap<char, Vec<String>>,`n    windows_punct_enabled: bool,`n    windows_punct_custom: bool,`n    windows_idle_symbols: bool,"
+Replace-Contract '            punct: default_punct(),' "            punct: default_punct(),`n            windows_punct_enabled: false,`n            windows_punct_custom: false,`n            windows_idle_symbols: false,"
 Replace-Contract '        self.punct = map;' "        self.punct = map;`n        self.windows_punct_custom = true;"
 Replace-Contract @'
             let typed = self.syls[touching][PUNCT_PREFIX.len()..].to_string();

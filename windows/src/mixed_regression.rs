@@ -94,6 +94,11 @@ fn restored_symbol_candidates_enter_the_composition_from_an_idle_key() {
     let mut engine = Engine::with_lexicon(lex, Layout::Standard);
     engine.set_windows_input_options(0);
     engine.set_key_scheme(1).unwrap();
+    for key in [Key::ch('\\', 0), Key::ch('8', MOD_SHIFT), Key::ch('=', 0)] {
+        let passed = engine.key(key).unwrap();
+        assert!(!passed.handled && passed.preedit.is_empty() && passed.commit.is_empty(), "the switch is off by default, as upstream K8");
+    }
+    engine.set_windows_input_options(1 << 28);
 
     for (keycap, modifiers, mark, alternative) in [
         ('8', MOD_SHIFT, "*", "★"),
@@ -159,7 +164,7 @@ fn number_key_candidates_include_the_keys_zhuyin_and_symbol() {
     for (layout, label) in [(Layout::Standard, "standard"), (Layout::Eten, "eten")] {
         let zhuyin = layout.symbol_of('8').unwrap().1.to_string();
         let mut engine = Engine::with_lexicon(Arc::clone(&lex), layout);
-        engine.set_windows_input_options(1);
+        engine.set_windows_input_options(1 | 1 << 28); // Shift+8 below types * with nothing composed.
         engine.set_key_scheme(1).unwrap();
 
         let tone = engine.key(Key::ch(layout.key_of_tone('ˇ').unwrap(), 0)).unwrap();
