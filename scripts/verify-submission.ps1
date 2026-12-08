@@ -33,6 +33,8 @@ New-Item -ItemType Directory -Path "$taskProfileRoot/Featherkey" -Force | Out-Nu
 $content=(Get-Content "$root/profiles/windows.ini" -Raw) -replace '(?m)^mixed_input=.*','mixed_input=1' -replace '(?m)^upstream_english=.*','upstream_english=0' -replace '(?m)^learning=.*','learning=0' -replace '(?m)^prediction=.*','prediction=1' -replace '(?m)^caps_lock_english=.*','caps_lock_english=0' -replace '(?m)^shift_side=.*','shift_side=2' -replace '(?m)^escape=.*','escape=clear'
 $saved=@{};foreach($name in 'LOCALAPPDATA','SHANJIE_HEADLESS','SHANJIE_TEST_PROFILE','SHANJIE_CORE_LOCAL','SHANJIE_TEST_PRED_ASYNC'){$saved[$name]=[Environment]::GetEnvironmentVariable($name,'Process')}
 $results=@()
+$caseFailures=[Collections.Generic.List[string]]::new()
+$caseOrdinal=0
 try {
  $env:LOCALAPPDATA=$taskProfileRoot;$env:SHANJIE_HEADLESS='1';$env:SHANJIE_TEST_PROFILE='1';$env:SHANJIE_CORE_LOCAL='1'
  foreach($arch in $Architectures) {
@@ -93,7 +95,8 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
     }
     $pipe=$case[0] -in 'rebuild-pipe','abbreviation-pipe','candidate-options-pipe' -or ($case[0] -eq 'candidate-mouse' -and $arch -eq 'x86')
     $env:SHANJIE_CORE_LOCAL=if($pipe){$null}else{'1'}
-    $name="keyboard$keyboard-$($case[0])-$($case[1].Length)-$($results.Count)"
+    $indexForName=if($env:SHANJIE_DIAGNOSTIC_RUN -eq '1'){$caseOrdinal++}else{$results.Count}
+    $name="keyboard$keyboard-$($case[0])-$($case[1].Length)-$indexForName"
     $taskProfileRoot=Join-Path $out "$name/profile"
     New-Item -ItemType Directory -Path "$taskProfileRoot/Featherkey" -Force | Out-Null
     $env:LOCALAPPDATA=$taskProfileRoot
@@ -122,7 +125,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
      $caseStage=Start-TestStage -Name "Submission case $arch/$name" -Category 'submission.case' -Details ($identity+@{keys=$case[1];expected=$case[2]})
     }
     $timeoutMs=1000 * $(if($TimeoutSeconds -gt 0){$TimeoutSeconds}elseif($pipe){120}else{60})
-    $process=$null;$worker=$null
+    $process=$null;$worker=$null;$caseCleaned=$false
     try {
       try {
       if($pipe){
@@ -175,18 +178,29 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
        if((Get-FileHash "$taskProfileRoot/Featherkey/personal.tsv").Hash -ne $personalHash -or $learnedRow -notin (Get-Content "$taskProfileRoot/Featherkey/learning.tsv")) {throw 'Rebuild changed the personal dictionary or lost an existing learning row'}
       }
      } finally {
-      if($process){$process.Dispose()}
+      if($process){
+       if($env:SHANJIE_DIAGNOSTIC_RUN -eq '1' -and !$process.HasExited){$process.Kill($true);if(!$process.WaitForExit(5000)){throw 'Submission harness cleanup failed.'}}
+       $process.Dispose()
+      }
       if($worker){
        if(!$worker.HasExited){$worker.Kill();$worker.WaitForExit()}
        $worker.Dispose()
       }
+      $caseCleaned=$true
      }
      Complete-TestStage -Stage $caseStage -Details @{harness_pid=$harnessPid}
-    } catch { Complete-TestStage -Stage $caseStage -Status 'failed' -ErrorMessage $_.Exception.Message;throw }
+    } catch {
+     Complete-TestStage -Stage $caseStage -Status 'failed' -ErrorMessage $_.Exception.Message
+     if($env:SHANJIE_DIAGNOSTIC_RUN -ne '1' -or !$caseCleaned){throw}
+     $caseFailures.Add($_.Exception.Message)
+     Write-Warning $_.Exception.Message
+     continue
+    }
     foreach($entry in $group){$results += [pscustomobject]($identity+@{keys=$entry[1];expected=$entry[2];harness_pid=$harnessPid;passed=$true})}
    }
   }
  }
  $results | ConvertTo-Json -Depth 4 | Set-Content "$ResultRoot/results.json" -Encoding utf8NoBOM
  "Passed $($results.Count) submission and delayed-context cases: $ResultRoot"
+ if($caseFailures.Count){throw "$($caseFailures.Count) submission groups failed; see case logs and timings."}
 } finally {foreach($name in $saved.Keys){[Environment]::SetEnvironmentVariable($name,$saved[$name],'Process')}}

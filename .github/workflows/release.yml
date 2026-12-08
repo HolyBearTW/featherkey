@@ -7,10 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'verify: build and run RELEASE acceptance; publish: create or resume a same-source draft'
+        description: 'verify: acceptance; diagnose: collect failures; resume: skip historical passes; publish: release'
         type: choice
         default: verify
-        options: [verify, publish]
+        options: [verify, diagnose, resume, publish]
+      resume_from_run_id:
+        description: 'Required for resume: previous completed release Actions run ID (diagnostics only)'
+        type: string
+        default: ''
       cargo_diagnostics:
         description: 'Collect detailed Cargo build and fingerprint diagnostics on Windows'
         type: boolean
@@ -50,7 +54,18 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
           TARGET_BRANCH: ${{ github.ref_name }}
+          MANUAL_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || '' }}
+          RESUME_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_from_run_id || '' }}
         run: |
+          if [ "$MANUAL_MODE" = resume ]; then
+            if ! [[ "$RESUME_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::resume requires a numeric previous run ID"
+              exit 1
+            fi
+          elif [ -n "$RESUME_RUN_ID" ]; then
+            echo "::error::resume_from_run_id is only valid in resume mode"
+            exit 1
+          fi
           flags=(--event-name "$EVENT_NAME")
           if [ -n "$EVENT_BEFORE" ]; then flags+=(--before "$EVENT_BEFORE"); fi
           if [ -n "$TARGET_BRANCH" ]; then flags+=(--branch "$TARGET_BRANCH"); fi
@@ -67,6 +82,8 @@ jobs:
       actions: read
     with:
       cargo_diagnostics: ${{ github.event_name == 'workflow_dispatch' && inputs.cargo_diagnostics }}
+      diagnose: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'diagnose' || inputs.mode == 'resume') }}
+      resume_from_run_id: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'resume' && inputs.resume_from_run_id || '' }}
       run_release: ${{ needs.release.outputs.run_release == 'true' }}
       run_full_tests: ${{ needs.release.outputs.run_full_tests == 'true' }}
       reuse_source_commit: ${{ needs.release.outputs.reuse_source_commit }}
