@@ -15,9 +15,14 @@ param(
     [string]$SnapshotId,
     [string]$SnapshotHash,
     [string]$ReportDirectory,
-    [string]$CiPartition
+    [string]$CiPartition,
+    [switch]$DiagnosticRun,
+    [string]$DiagnosticPrior
 )
 $ErrorActionPreference='Stop'
+if($DiagnosticRun -and (!$CiPartition -or !$ReleaseVerify -or !$CiSafe -or $FailurePolicy -ne 'continue' -or $env:GITHUB_ACTIONS -ne 'true')){throw 'DiagnosticRun requires CI partition verification with continue policy.'}
+if($DiagnosticPrior -and !$DiagnosticRun){throw 'Prior diagnostic progress cannot be used for release acceptance.'}
+$diagnosticSkipped=@()
 if($ReleaseVerify -and ($Level -ne 'RELEASE' -or !$SnapshotId -or !$SnapshotHash -or !$ReportDirectory)){throw 'ReleaseVerify requires RELEASE, a sealed snapshot and a separate report directory.'}
 if($CiPartition -and (!$ReleaseVerify -or !$CiSafe -or $env:GITHUB_ACTIONS -ne 'true' -or $RetryFailures -or $DiagnosticTests.Count)){
     throw 'A CI partition requires GitHub Actions and CI-safe RELEASE verification without replays.'
@@ -53,6 +58,8 @@ $previousSnapshotId=$env:SHANJIE_RELEASE_SNAPSHOT_ID
 $previousSnapshotHash=$env:SHANJIE_RELEASE_SNAPSHOT_SHA256
 $previousPermit=$env:SHANJIE_RELEASE_PACKAGING_PERMIT
 $previousStopOnFailure=$env:SHANJIE_TEST_STOP_ON_FAILURE
+$previousDiagnosticRun=$env:SHANJIE_DIAGNOSTIC_RUN
+$env:SHANJIE_DIAGNOSTIC_RUN=if($DiagnosticRun){'1'}else{$null}
 # A nested test invocation must not inherit another run's sealed inputs/permit.
 $env:SHANJIE_RELEASE_SNAPSHOT_ID=$null
 $env:SHANJIE_RELEASE_SNAPSHOT_SHA256=$null
@@ -664,6 +671,22 @@ try {
                 throw 'The CI partition includes tests outside the authorized RELEASE selection.'
             }
             $selection.Selected=@($selection.Selected | Where-Object name -In $ciSelection.selected)
+            if($DiagnosticRun -and $DiagnosticPrior -and $CiPartition -ne 'bootstrap'){
+                $prior=Get-Content -LiteralPath $DiagnosticPrior -Raw | ConvertFrom-Json -AsHashtable
+                $priorRows=@($prior.passed | Where-Object preset -CEQ $preset)
+                $catalog=Get-Content "$($snapshot.root)/ci-plan.json" -Raw | ConvertFrom-Json -AsHashtable
+                $metadata=@{}
+                foreach($row in $catalog.rows | Where-Object preset -CEQ $preset){$metadata[$row.name]=$row}
+                $dependencies=@(foreach($row in $selection.Selected){$metadata[$row.name].depends})
+                $selection.Selected=@(foreach($row in $selection.Selected){
+                    $meta=$metadata[$row.name]
+                    $historical=@($priorRows | Where-Object name -CEQ $row.name)
+                    if($historical.Count -eq 1 -and $meta -and !$meta.setup.Count -and !$meta.cleanup.Count -and $row.name -cnotin $dependencies){
+                        $diagnosticSkipped+=,[pscustomobject]@{name=$row.name;preset=$preset;status='prior-pass';origin=$historical[0]}
+                        Write-Host "DIAGNOSTIC prior pass: $preset/$($row.name) (not executed on current commit)"
+                    }else{$row}
+                })
+            }
         }
         if($Level -eq 'CI'){Assert-FixedCiSelection $selection.Selected}
         $selectedByPreset[$preset]=$selection.Selected
@@ -703,7 +726,9 @@ try {
             Invoke-CmakeBuild $preset $selected
             $binaryDirectory=Join-Path $root "build/cmake/$preset"
             $costDataPath=Get-CtestCostDataPath $binaryDirectory
-            $waves=@(Get-CtestExecutionWaves $inventoryByPreset[$preset] $selected)
+            # Diagnostics use one CTest invocation per partition. CTest itself keeps fixture,
+            # resource-lock and processor semantics; no later wave is lost after a failed row.
+            $waves=if($DiagnosticRun){@([pscustomobject]@{tag='diagnose';tests=$selected;exclude_setup_fixtures=@();reason='Collect independent failures without a wave gate.'})}else{@(Get-CtestExecutionWaves $inventoryByPreset[$preset] $selected)}
             $schedulingByPreset[$preset]=[ordered]@{
                 cost_data_path=$costDataPath
                 cost_data_existed_before=(Test-Path -LiteralPath $costDataPath)
@@ -775,7 +800,7 @@ try {
     $observed=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach($result in $testResults){[void]$observed.Add("$($result.preset)::$($result.name)")}
     $executedCount=$testResults.Count
-    if($CiPartition){
+    if($CiPartition -and !$DiagnosticRun){
         foreach($name in $ciSelection.reused.Keys){
             $testResults+=,[pscustomobject]@{name=$name;preset="windows-$Architecture";status='passed';evidence_mode='reused';
                 duration_seconds=0;attempts=@();source=$ciSelection.reused[$name]}
@@ -834,7 +859,10 @@ try {
         }catch{$overallStatus='failed';$failureMessage=$_.Exception.Message}
     }
     $report=[ordered]@{
-        schema=if($CiPartition){6}elseif($Level -eq 'RELEASE'){4}else{3}
+        schema=if($DiagnosticRun){'diagnostic-1'}elseif($CiPartition){6}elseif($Level -eq 'RELEASE'){4}else{3}
+        diagnostic=[bool]$DiagnosticRun
+        diagnostic_partition=if($DiagnosticRun){$CiPartition}else{$null}
+        diagnostic_skipped=$diagnosticSkipped
         version=$version
         commit=if($sourceEnd){$sourceEnd.commit}else{(& git -C $root rev-parse HEAD)}
         worktree_dirty=if($sourceEnd){!$sourceEnd.clean}else{[bool](@(& git -C $root status --porcelain --untracked-files=normal).Count)}
@@ -862,7 +890,7 @@ try {
         ctest=$ctestReports
         retry_failures=[bool]$RetryFailures
         ci_safe=[bool]$CiSafe
-        release_verify=[bool]$ReleaseVerify
+        release_verify=([bool]$ReleaseVerify -and !$DiagnosticRun)
         failure_handling=[ordered]@{
             policy=$FailurePolicy
             stop_on_failure=($FailurePolicy -eq 'fail-fast')
@@ -893,7 +921,7 @@ try {
     Write-Host "Verification scope: $($report.verification_summary.status); follow-up required=$($report.verification_summary.follow_up_required)"
     Write-Host "Selected CTest rows: $($allSelected.Count); not selected: $($allOmitted.Count); elapsed: $($whole.Elapsed.TotalSeconds.ToString('F3'))s"
     Stop-Transcript | Out-Null
-    if($ReleaseVerify){
+    if($ReleaseVerify -and !$DiagnosticRun){
         if($CiPartition -and $overallStatus -eq 'passed'){
             Complete-CiTestReport $snapshot $reportRoot $CiPartition
         }
@@ -911,6 +939,7 @@ try {
     $env:SHANJIE_RELEASE_SNAPSHOT_SHA256=$previousSnapshotHash
     $env:SHANJIE_RELEASE_PACKAGING_PERMIT=$previousPermit
     $env:SHANJIE_TEST_STOP_ON_FAILURE=$previousStopOnFailure
+    $env:SHANJIE_DIAGNOSTIC_RUN=$previousDiagnosticRun
 }
 if($overallStatus -ne 'passed'){throw $failureMessage}
 if($Level -eq 'RELEASE' -and !$ReleaseVerify -and $CiSafe -and $env:GITHUB_ACTIONS -eq 'true'){

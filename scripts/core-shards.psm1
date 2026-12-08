@@ -91,7 +91,9 @@ function Assert-CoreTestBundle([string]$ProjectRoot,[string]$BundleRoot) {
     $record
 }
 
-function Invoke-CoreTestShard([string]$ProjectRoot,$Snapshot,[string]$Shard,[string]$OutputDirectory,[string[]]$CiTests) {
+function Invoke-CoreTestShard([string]$ProjectRoot,$Snapshot,[string]$Shard,[string]$OutputDirectory,[string[]]$CiTests,[switch]$DiagnosticRun,[string[]]$PriorPassed=@()) {
+    if($DiagnosticRun -and (!$CiTests -or $env:GITHUB_ACTIONS -ne 'true')){throw 'Core diagnostics require a sealed CI assignment.'}
+    if($PriorPassed.Count -and !$DiagnosticRun){throw 'Diagnostic progress cannot authorize release evidence.'}
     $bundleRoot=Join-Path $Snapshot.root 'core-tests'
     $bundle=Assert-CoreTestBundle $ProjectRoot $bundleRoot
     # Upstream uses compile-time env!(CARGO_MANIFEST_DIR). Actions checkouts have
@@ -116,6 +118,11 @@ function Invoke-CoreTestShard([string]$ProjectRoot,$Snapshot,[string]$Shard,[str
     $status='failed'
     try {
         foreach($name in $plan[0].tests){
+            if($DiagnosticRun -and $name -cin $PriorPassed){
+                $rows.Add(@{name=$name;status='prior-pass';executed=$false;reused=$false;evidence_mode='diagnostic-prior'})
+                Write-Host "DIAGNOSTIC prior pass: Core/$name (not executed on current commit)"
+                continue
+            }
             $binary=$bundle.binaries | Where-Object name -ceq $name
             $relative=$binary.executable.Substring('test/'.Length)
             $exe=Join-Path "$ProjectRoot/build/test" $relative
@@ -139,11 +146,12 @@ function Invoke-CoreTestShard([string]$ProjectRoot,$Snapshot,[string]$Shard,[str
                 duration_seconds=$watch.Elapsed.TotalSeconds;threads=$threads;processes=1;arguments=$arguments;executable_sha256=$bundle.files[$binary.executable];
                 stdout=[IO.Path]::GetFileName($stdout);stderr=[IO.Path]::GetFileName($stderr);stdout_sha256=(Get-FileHash $stdout).Hash.ToLowerInvariant();stderr_sha256=(Get-FileHash $stderr).Hash.ToLowerInvariant()})
             Write-Host ("{0} {1} ({2:F1}s, {3} threads)" -f $rows[-1].status,$name,$watch.Elapsed.TotalSeconds,$threads)
-            if(!$passed){Write-Host $log;Get-Content $stderr;throw "Core shard failed: $name"}
+            if(!$passed){Write-Host $log;Get-Content $stderr;if(!$DiagnosticRun){throw "Core shard failed: $name"}}
         }
+        if(@($rows | Where-Object {$_.status -eq 'failed'}).Count){throw "One or more Core binaries failed in $Shard"}
         $status='passed'
     } finally {
-        @{schema=if($CiTests){6}else{1};shard=$Shard;status=$status;commit=$Snapshot.source.commit;snapshot_id=$Snapshot.id;snapshot_sha256=$Snapshot.sha256;
+        @{schema=if($DiagnosticRun){'diagnostic-1'}elseif($CiTests){6}else{1};shard=$Shard;status=$status;commit=$Snapshot.source.commit;snapshot_id=$Snapshot.id;snapshot_sha256=$Snapshot.sha256;
             bundle_sha256=(Get-FileHash "$bundleRoot/bundle.json").Hash.ToLowerInvariant();run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;
             environment=$environment;
             results=@($rows)} | ConvertTo-Json -Depth 10 | Set-Content "$OutputDirectory/receipt.json" -Encoding utf8NoBOM

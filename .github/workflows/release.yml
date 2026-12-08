@@ -7,10 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'verify: build and run RELEASE acceptance; publish: create or resume a same-source draft'
+        description: 'verify: acceptance; diagnose: collect failures; resume: skip historical passes; publish: release'
         type: choice
         default: verify
-        options: [verify, publish]
+        options: [verify, diagnose, resume, publish]
+      resume_from_run_id:
+        description: 'Optional for resume: previous run ID; blank selects the latest completed run with reports on this branch'
+        type: string
+        default: ''
       cargo_diagnostics:
         description: 'Collect detailed Cargo build and fingerprint diagnostics on Windows'
         type: boolean
@@ -20,7 +24,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: release
+  # Diagnostics never publish and may run alongside one another and release acceptance.
+  group: ${{ (github.event_name == 'workflow_dispatch' && inputs.mode == 'diagnose' && 'release-diagnose') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'resume' && 'release-resume') || 'release' }}
   cancel-in-progress: false
 
 jobs:
@@ -38,6 +43,7 @@ jobs:
       reuse_source_commit: ${{ steps.release.outputs.reuse_source_commit }}
       publish: ${{ steps.release.outputs.publish }}
       reason: ${{ steps.release.outputs.reason }}
+      resume_from_run_id: ${{ steps.release.outputs.resume_from_run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
         with:
@@ -50,7 +56,17 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
           TARGET_BRANCH: ${{ github.ref_name }}
+          MANUAL_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || '' }}
+          RESUME_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_from_run_id || '' }}
         run: |
+          if [ "$MANUAL_MODE" = resume ]; then
+            resolved_run_id=$(python3 scripts/diagnostic_progress.py resolve --branch "$TARGET_BRANCH" --run-id "$RESUME_RUN_ID")
+            echo "Resume source run: $resolved_run_id"
+            echo "resume_from_run_id=$resolved_run_id" >> "$GITHUB_OUTPUT"
+          elif [ -n "$RESUME_RUN_ID" ]; then
+            echo "::error::resume_from_run_id is only valid in resume mode"
+            exit 1
+          fi
           flags=(--event-name "$EVENT_NAME")
           if [ -n "$EVENT_BEFORE" ]; then flags+=(--before "$EVENT_BEFORE"); fi
           if [ -n "$TARGET_BRANCH" ]; then flags+=(--branch "$TARGET_BRANCH"); fi
@@ -67,6 +83,8 @@ jobs:
       actions: read
     with:
       cargo_diagnostics: ${{ github.event_name == 'workflow_dispatch' && inputs.cargo_diagnostics }}
+      diagnose: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'diagnose' || inputs.mode == 'resume') }}
+      resume_from_run_id: ${{ needs.release.outputs.resume_from_run_id }}
       run_release: ${{ needs.release.outputs.run_release == 'true' }}
       run_full_tests: ${{ needs.release.outputs.run_full_tests == 'true' }}
       reuse_source_commit: ${{ needs.release.outputs.reuse_source_commit }}
