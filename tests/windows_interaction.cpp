@@ -13,9 +13,10 @@ int wmain(int argc,wchar_t** argv) {
     Preferences preferences;
     shanjie::Snapshot frame; frame.candidates = {L"你",L"妳"}; frame.selected = 0;
     ShanjieKey down{}; down.kind = 10;
-    assert(shanjie::windowsKey(down,frame,preferences).kind == 8);
+    // Scheme 1 is vertical: Down moves, and Tab stays for the core. Neither is rewritten as Right.
+    assert(shanjie::windowsKey(down,frame,preferences).kind == 10);
     ShanjieKey tab{}; tab.kind = 13;
-    assert(shanjie::windowsKey(tab,frame,preferences).kind == 8);
+    assert(shanjie::windowsKey(tab,frame,preferences).kind == 13);
     frame.prediction = true; frame.selected = -1; assert(shanjie::windowsKey(tab,frame,preferences).kind == 13);
     frame.prediction = false; frame.selected = 0;
     SpecialInput special;
@@ -126,9 +127,12 @@ int wmain(int argc,wchar_t** argv) {
             for (auto ch : keys) { key.ch = ch; assert(engine.key(key,out)); }
             assert(out.preedit == L"看");
         }
-        // Per-key switches: plain [ alone must not also turn \ into 、.
-        assert(engine.reset(true,out)); assert(sj_engine_options(engine.native(),1u<<14));
-        key.ch = '['; assert(engine.key(key,out)); assert(out.handled && out.preedit == L"「");
+        // Scheme 1 gives an idle [ to the app (K8). With symbols_in_composition (bit 28) the keycap stays:
+        // [ stays [, and \ is not rewritten to 、.
+        assert(engine.reset(true,out));
+        key.ch = '['; assert(engine.key(key,out)); assert(!out.handled && out.preedit.empty());
+        assert(sj_engine_options(engine.native(),1u<<28));
+        key.ch = '['; assert(engine.key(key,out)); assert(out.handled && out.preedit == L"[");
         key.ch = '\\'; assert(engine.key(key,out)); assert(out.preedit.find(L"、") == std::wstring::npos);
     }
     auto modelRoot = std::filesystem::path(argv[1]) / L"models";
@@ -159,6 +163,7 @@ int wmain(int argc,wchar_t** argv) {
     for (auto& file : std::filesystem::directory_iterator(argv[1])) if (file.is_regular_file()) std::filesystem::create_hard_link(file.path(),wrongData / file.path().filename());
     auto wrongModel = wrongData / L"models/builtin"; std::filesystem::create_directories(wrongModel);
     std::filesystem::create_hard_link(modelRoot / L"builtin/bigram.sjlm",wrongModel / L"bigram.sjlm");
+    {
     shanjie::Engine wrong; assert(!wrong.open(wrongData,0,0,true));
     std::ofstream(wrongModel / L"classes.sjc") << "wrong class pairing";
     assert(!wrong.open(wrongData,0,0,true));
@@ -166,7 +171,12 @@ int wmain(int argc,wchar_t** argv) {
     // The release snapshot is read-only and copy_file keeps that attribute; the next rewrite must land.
     std::filesystem::permissions(wrongModel / L"classes.sjc",std::filesystem::perms::owner_write,std::filesystem::perm_options::add);
     assert(wrong.open(wrongData,0,0,true));
-    std::ofstream(wrongModel / L"classes.sjc") << "changed after cache warmup";
+    }
+    // The warmed engine maps classes.sjc. Release that map before replacing the file.
+    {
+        std::ofstream replaced(wrongModel / L"classes.sjc",std::ios::binary | std::ios::trunc);
+        assert(replaced << "changed after cache warmup");
+    }
     shanjie::Engine invalidCached; assert(!invalidCached.open(wrongData,0,0,true));
     std::filesystem::copy_file(modelRoot / L"builtin/classes.sjc",wrongModel / L"classes.sjc",std::filesystem::copy_options::overwrite_existing);
     assert(invalidCached.open(wrongData,0,0,true));

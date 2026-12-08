@@ -1,4 +1,82 @@
 // Appended to the pinned engine.rs in the Windows build; no changes to its scorer.
+// Keep the pinned core's defaults and add the Windows symbol families on top.
+fn windows_default_punct() -> HashMap<char, Vec<String>> {
+    let upstream = default_punct();
+    let mut table = upstream.clone();
+    for (marks, alternatives) in [
+        ("-－", &["→", "←", "…", "⋯", "－－", "——", "──"][..]),
+        ("/／", &["↗", "↙"]),
+        ("\\＼", &["↖", "↘"]),
+        ("*＊", &["※", "★", "☆"]),
+        ("。", &["……", "⋯⋯", "·", "‧", "﹒", "…", "・", "•"]),
+        ("、", &["——", "‘", "’", "‚", "↖", "↘", "—", "＇", "'"]),
+        ("～", &["——", "—"]),
+    ] {
+        for mark in marks.chars() {
+            table.entry(mark).or_default().extend(alternatives.iter().map(|&s| s.to_owned()));
+        }
+    }
+    // Keep the earlier Windows families in order. Add related symbols from the user's
+    // symbol keyboard and the pinned McBopomofo _punctuation_list (MIT).
+    for (family, additional) in [
+        ("［「『【《〈〔〖（｛[({", "︵︻︷︹﹁﹃﹙﹛﹝｢⟨⟦⌈⌊"),
+        ("］」』】》〉〕〗）｝])}", "︶︼︸︺﹂﹄﹚﹜﹞｣⟩⟧⌉⌋"),
+        ("，,、", "､﹐﹑︐︑"),
+        ("。．.⋯…", "‥｡﹒︒"),
+        ("；：;:", "︰﹔﹕︓︔"),
+        ("／＼/\\、÷", "∕⁄∖﹨╱╲⊘"),
+        ("‘’＇'", "‚‛′"),
+        ("“”＂\"", "„‟″"),
+        ("！!", "﹗¡‼"),
+        ("？?", "﹖¿⁇⁈⁉"),
+        ("％%‰", "‱°℃℉′″㎜㎝㎞㎡㎥㎎㎏㏄㏕㏎ℓ㎖㎗㎘"),
+        ("＋+±", "﹢∓⊕"),
+        ("－-—–―─→←", "−‐‑‒﹣⁻━═"),
+        ("＊*×", "∗✱⊗✦✧○●◎◉◇◆□■△▲▽▼♀♂"),
+        ("＝=≠≈≒", "≡≦≧≢≃≅≐≔≕∼∝"),
+        ("＄$€£¥￥", "￡￠￦¢₩₹₽฿₫₱₪₴₿"),
+        ("＠@", "⊕⊙㊣©®™℠℡℅"),
+        ("＃#", "§¶№〒†‡〃㊣①②③④⑤⑥⑦⑧⑨⑩〡〢〣〤〥〦〧〨〩十卄卅ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ"),
+        ("＆&", "§¶"),
+        ("＿_﹏￣", "︴︳﹉﹊﹋﹌▔▁▂▃▄▅▆▇█▏▎▍▌▋▊▉　"),
+        ("～~〜", "∼∽˜"),
+        ("＾^︿︽↑", "《〈＜⇧⇑√∛∜∠⊥∟⊿∧∨∩∪∅∴∵∫∑∏∂∇∞ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψω"),
+        ("｜|︱↑↓↕←→↔↖↗↘↙‖¦", "∥│┃┌┬┐├┼┤└┴┘═╞╪╡╱╲╳╭╮╰╯⇐⇒⇑⇓⇔⇕⟵⟶⟷"),
+        ("＜<〈《‹«←≤", "≦≮≪≲"),
+        ("＞>〉》›»→≥", "≧≯≫≳"),
+        ("｀`ˋˊ´", "¨¯˘˚¸"),
+        ("·‧・•", "◦‣⁃○●◎◉"),
+    ] {
+        for mark in family.chars() {
+            let alternatives = table.entry(mark).or_default();
+            for related in family.chars().chain(additional.chars()).filter(|&c| c != mark) {
+                alternatives.push(related.to_string());
+                if let Some(items) = upstream.get(&related) {
+                    alternatives.extend(items.iter().cloned());
+                }
+            }
+        }
+    }
+    // Some suggestions are emoji. Keep each sequence as one item and append it
+    // after the existing symbols so the earlier choices keep their positions.
+    for (marks, alternatives) in [
+        ("＊*×", &["✳", "✴"][..]),
+        ("＊*", &["⭐", "🌟", "✨"]),
+        ("！!", &["❗", "❕", "⚠️", "‼️"]),
+        ("？?", &["❓", "❔", "🤔"]),
+        ("｜|", &["⬆️", "⬇️", "⬅️", "➡️", "↔️", "↕️"]),
+        ("＄$", &["💰", "💵", "💴", "💶", "💷"]),
+        ("％%", &["🌡️"]),
+        ("＃#", &["🔢", "#️⃣"]),
+        ("·‧・•", &["🔹", "🔸", "🔺", "🔻"]),
+    ] {
+        for mark in marks.chars() {
+            table.entry(mark).or_default().extend(alternatives.iter().map(|&s| s.to_owned()));
+        }
+    }
+    table
+}
+
 impl Engine {
     pub fn windows_pause_learning(&mut self) {
         self.set_learning(false);
@@ -104,19 +182,13 @@ impl Engine {
         let commit = self.display.chars().take(before).collect::<String>() + &reading + &self.display.chars().skip(after).collect::<String>();
         self.clear_all(); self.view(true,commit)
     }
-    /// Key scheme 1 lists a punctuation mark by itself (Microsoft Bopomofo). A full-width mark no scheme 1 key types
-    /// (the backquote table, Windows literals) keeps the alternatives it has under scheme 0, so its list stays reachable.
-    /// Rule 1m's six Ctrl marks and the tone marks keep upstream's single item.
-    fn windows_mark_alternatives(&self, anchor_start: Option<usize>) -> bool {
-        if self.key_scheme != 1 || self.avail_for(anchor_start) != 0 {
-            return false;
-        }
-        let touching = anchor_start.unwrap_or_else(|| self.cursor.saturating_sub(1));
-        if touching >= self.syls.len() || !self.is_punct(touching) {
-            return false;
-        }
-        let mut mark = self.syls[touching][PUNCT_PREFIX.len()..].chars();
-        matches!((mark.next(), mark.next()), (Some(c), None) if !c.is_ascii() && !"，。；、【】ˇˋˊ˙".contains(c))
+    /// Let editable full-width punctuation use the upstream table in scheme 1.
+    /// The six Ctrl marks gain alternatives once Windows input options are enabled.
+    fn windows_mark_alternatives(&self, typed: &str) -> bool {
+        let mut mark = typed.chars();
+        matches!((mark.next(), mark.next()), (Some(c), None)
+            if !c.is_ascii() && !"ˇˋˊ˙".contains(c)
+            && (self.windows_punct_enabled || !"，。；、【】".contains(c)))
     }
     /// Windows items on a lexicon window upstream just opened: the typed reading as the last item (a lexicon row
     /// that is only the reading is then left out) and, with raw-key mixing, the original letters after the
@@ -133,7 +205,31 @@ impl Engine {
         });
         let length = cands.list.get(usize::from(preferred)).or(cands.list.first()).map_or(0, |item| item.1);
         let (start,end) = self.cand_span(cands.anchor_start, length);
-        if !plain || end > self.syls.len() || start >= end || (start..end).any(|index| self.is_punct(index)) {
+        if !plain || end > self.syls.len() || start >= end {
+            self.add_number_key_outputs(&mut cands);
+            self.cands = Some(cands);
+            return;
+        }
+        if (start..end).any(|index| self.is_punct(index)) {
+            // Upstream has already placed the literal and any width alternative.
+            // Add our table only to a plain, explicitly opened punctuation list.
+            let alternatives = if self.key_scheme == 1 && self.windows_punct_enabled && end == start + 1 {
+                match self.syls[start].strip_prefix(PUNCT_PREFIX).map(str::as_bytes) {
+                    Some([mark]) if mark.is_ascii_punctuation() => self.punct.get(&char::from(*mark)),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(alternatives) = alternatives {
+                let mut listed: HashSet<_> = cands.list.iter().map(|(word, _)| word.as_str()).collect();
+                let additional: Vec<_> = alternatives.iter()
+                    .filter(|word| listed.insert(word.as_str()))
+                    .map(|word| (word.clone(), 1))
+                    .collect();
+                cands.list.extend(additional);
+            }
+            self.add_number_key_outputs(&mut cands);
             self.cands = Some(cands);
             return;
         }
@@ -157,8 +253,98 @@ impl Engine {
             insert_with_alt(&mut cands, index, (text.clone(),length));
             cands.literals.insert(index,WindowsLiteralCandidate { text,start,end });
         }
+        self.add_number_key_outputs(&mut cands);
         self.cands = (!cands.list.is_empty()).then_some(cands);
     }
+
+    /// A number-row key's digit, Zhuyin or tone, and Shift symbol belong in the same one-unit list.
+    fn add_number_key_outputs(&self, cands: &mut Cands) {
+        if self.ascii || self.key_scheme != 1 || !self.windows_punct_enabled {
+            return;
+        }
+        let Some(shown) = self.candidate_number_key_char(cands) else { return };
+        let Some(key) = self.number_key_of_char(shown) else { return };
+        for word in self.number_key_outputs(key) {
+            if cands.list.iter().any(|(listed, _)| *listed == word) {
+                continue;
+            }
+            let at = cands.list.len();
+            insert_with_alt(cands, at, (word, 1));
+        }
+    }
+
+    /// The one character this candidate list edits, when it is a number-row key's digit, Zhuyin, tone or Shift symbol.
+    fn candidate_number_key_char(&self, cands: &Cands) -> Option<char> {
+        let rest = cands.rows.len().min(cands.list.len());
+        if cands.list[rest..].iter().any(|(_, length)| *length != 1) {
+            return None;
+        }
+        if self.syls.is_empty() {
+            if self.drun.is_some() {
+                return None;
+            }
+            let pending = self.pending();
+            let ch = single_char(&pending)?;
+            return self.number_key_of_char(ch).map(|_| ch);
+        }
+        // Scheme 1 highlights the character at the cursor. Left moves onto that
+        // character before Down, so the list belongs to the anchor, not the
+        // character that happens to sit immediately before the cursor.
+        let index = cands.anchor_start.unwrap_or_else(|| self.cursor.saturating_sub(1));
+        let ch = self.one_char_token(index)?;
+        self.number_key_of_char(ch).map(|_| ch)
+    }
+
+    fn one_char_token(&self, index: usize) -> Option<char> {
+        let text = if self.is_punct(index) {
+            self.syls[index].strip_prefix(PUNCT_PREFIX)?
+        } else {
+            self.syls[index].as_str()
+        };
+        single_char(text)
+    }
+
+    fn number_key_of_char(&self, ch: char) -> Option<char> {
+        if ch.is_ascii_digit() {
+            return Some(ch);
+        }
+        if ('０'..='９').contains(&ch) {
+            return char::from_u32(u32::from(b'0') + (u32::from(ch) - u32::from('０')));
+        }
+        for key in ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] {
+            if self.layout.symbol_of(key).is_some_and(|(_, symbol)| symbol == ch) || self.layout.key_tone_mark(key) == Some(ch) {
+                return Some(key);
+            }
+            if let Some(entry) = HALF_PUNCT_SHIFT.iter().find(|entry| entry.keycap == key) {
+                let full = if self.punct_layout == 1 { entry.full1 } else { entry.full0 };
+                if entry.ascii == ch || full == ch {
+                    return Some(key);
+                }
+            }
+        }
+        None
+    }
+
+    fn number_key_outputs(&self, key: char) -> Vec<String> {
+        let mut outputs = vec![key.to_string()];
+        if let Some((_, symbol)) = self.layout.symbol_of(key) {
+            outputs.push(symbol.to_string());
+        }
+        if let Some(mark) = self.layout.key_tone_mark(key) {
+            outputs.push(mark.to_string());
+        }
+        if let Some(entry) = HALF_PUNCT_SHIFT.iter().find(|entry| entry.keycap == key) {
+            outputs.push(entry.ascii.to_string());
+            let full = if self.punct_layout == 1 { entry.full1 } else { entry.full0 };
+            outputs.push(full.to_string());
+        }
+        outputs
+    }
+}
+fn single_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let ch = chars.next()?;
+    chars.next().is_none().then_some(ch)
 }
 fn retain_with_alt(cands: &mut Cands, keep: &[bool]) {
     let mut alt = HashMap::new();

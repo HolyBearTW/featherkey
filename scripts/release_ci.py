@@ -5,8 +5,11 @@ import xml.etree.ElementTree as ET
 import release_evidence as evidence
 
 SCHEMA = 6
-CORE_TEST_COUNT = 41
 COSTS = json.loads(pathlib.Path(__file__).with_name('release-costs.json').read_bytes())
+
+def core_suite_names():
+    tests = pathlib.Path(__file__).resolve().parents[1] / 'upstream' / 'shanjie' / 'core' / 'tests'
+    return {path.stem for path in tests.glob('*.rs')} | {'core'}
 TIMING_CORE = frozenset({'engine_fuzzy', 'engine_learn', 'engine_lm', 'engine_mixed',
                          'engine_newword', 'engine_predict', 'engine_replay', 'engine_rerank'})
 LATENCY_ORDER = ('engine_lm', 'engine_replay', 'engine_newword')
@@ -133,8 +136,8 @@ def make_plan(inventories, identity, bundle, reused_core=None):
     rows=rows_from_inventories(inventories);reused_core=reused_core or {}
     names=[b['name'] for b in bundle['binaries']]
     name_set=set(names)
-    if len(names)!=CORE_TEST_COUNT or len(name_set)!=CORE_TEST_COUNT or 'word_boost' not in name_set or not set(reused_core)<=name_set:
-        raise ValueError(f'All {CORE_TEST_COUNT} unique Core binaries, including word_boost, are required')
+    if len(names)!=len(name_set) or name_set!=core_suite_names() or not set(reused_core)<=name_set:
+        raise ValueError('Core binaries must match the pinned upstream suite')
     native=native_partitions(rows)
     core=core_partitions([n for n in names if n not in reused_core])
     return dict(schema=SCHEMA,source=identity,rows=rows,native=native,core=core,reused_core=reused_core,
@@ -410,8 +413,8 @@ def validate_core_results(plan, bundle, receipts, snapshot_hash, bundle_hash, so
             if row['arguments']!=bundle['skip_arguments']+[f"--test-threads={row['threads']}"] or row['threads']<1 or (name in LATENCY_ORDER and row['threads']!=1):
                 raise ValueError('Core parameters or isolated thread count changed')
             found[name]=row
-    if len(found)!=CORE_TEST_COUNT or 'word_boost' not in found or set(found)!=set(expected):
-        raise ValueError(f'All {CORE_TEST_COUNT} Core binaries, including word_boost, must be executed or proven reused exactly once')
+    if set(expected)!=core_suite_names() or len(found)!=len(expected) or set(found)!=set(expected):
+        raise ValueError('Every pinned Core binary must be executed or proven reused exactly once')
     return found
 
 def validate_coverage(plan, report, read, bundle, snapshot_hash, bundle_hash, source=None, before_package=False, bind_current=None):

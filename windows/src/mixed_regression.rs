@@ -11,6 +11,287 @@ use shanjie_core::{engine::{Engine,Layout,Key,KeyKind,ResetMode,MOD_SHIFT},lm::P
 use std::sync::Arc;
 
 #[test]
+fn restored_symbol_candidates_are_editable_in_both_schemes() {
+    use shanjie_core::ffi::ShanjieKey;
+    use shanjie_shell::{input::Special, profile::Document};
+
+    let prefs = Document::parse("[shortcuts]\nbackquote_symbols=1\n").unwrap();
+    let lex = Arc::new(Lexicon::parse("ㄋㄧˇ 你 -1\n").unwrap());
+    for layout in [Layout::Standard, Layout::Eten] {
+        for scheme in [0, 1] {
+            let mut engine = Engine::with_lexicon(Arc::clone(&lex), layout);
+            engine.set_windows_input_options(0);
+            engine.set_key_scheme(scheme).unwrap();
+
+            for (keycap, modifiers, mark, alternative) in [
+                ('\\', MOD_SHIFT, "｜", "↕"),
+                ('8', MOD_SHIFT, "＊", "※"),
+                ('8', MOD_SHIFT, "＊", "★"),
+                ('8', MOD_SHIFT, "＊", "☆"),
+                ('-', 0, "－", "→"),
+                ('/', 0, "／", "↙"),
+                ('\\', 0, "、", "↖"),
+                ('.', 0, "。", "……"),
+                ('[', 0, "「", "［"),
+                ('9', 0, "（", "｛"),
+                ('/', MOD_SHIFT, "？", "﹖"),
+                ('1', MOD_SHIFT, "！", "﹗"),
+                ('1', MOD_SHIFT, "！", "⚠️"),
+                ('2', MOD_SHIFT, "＠", "⊙"),
+                ('=', MOD_SHIFT, "＋", "﹢"),
+                ('4', MOD_SHIFT, "＄", "￡"),
+                ('5', MOD_SHIFT, "％", "℃"),
+            ] {
+                // Use the same backquote mapping and editable insertion as the Windows shell.
+                let mut special = Special::default();
+                special.key(ShanjieKey { kind: 1, ch: 96, modifiers: 0 }, &prefs);
+                let symbol = special.key(ShanjieKey { kind: 1, ch: keycap as u32, modifiers }, &prefs);
+                assert_eq!(symbol.preedit, mark);
+                let inserted = engine.insert_windows_punctuation(&symbol.preedit).unwrap();
+                assert_eq!(inserted.preedit, mark);
+                assert!(inserted.commit.is_empty());
+
+                let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+                assert_eq!(opened.candidates.first().map(String::as_str), Some(mark));
+                if alternative == "⚠️" {
+                    assert_eq!(opened.candidates, ["！", "!", "﹗", "¡", "‼", "❗", "❕", "⚠️", "‼️"]);
+                }
+                let index = opened.candidates.iter().position(|item| item == alternative)
+                    .unwrap_or_else(|| panic!("scheme {scheme}, {mark}: missing {alternative} in {:?}", opened.candidates));
+                assert_eq!(engine.pick(index).unwrap().unwrap().preedit, alternative);
+                assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, alternative);
+            }
+
+            engine.insert_windows_punctuation("｜").unwrap();
+            let first_page = engine.key(Key::new(KeyKind::Down)).unwrap();
+            assert_eq!(first_page.candidates.iter().filter(|item| *item == "｜").count(), 1);
+            let second_page = engine.page(1).unwrap().unwrap();
+            assert!(second_page.candidates.iter().any(|item| item == "↘"));
+            assert_eq!(engine.page(-1).unwrap().unwrap().candidates, first_page.candidates);
+            engine.reset(ResetMode::Discard);
+
+            engine.insert_windows_punctuation("。").unwrap();
+            let cjk_period = engine.key(Key::new(KeyKind::Down)).unwrap();
+            assert!(cjk_period.candidates.iter().any(|item| item == "·"));
+            engine.reset(ResetMode::Discard);
+
+            assert!(engine.set_punctuation("｜\t║"));
+            engine.set_windows_input_options(0);
+            engine.insert_windows_punctuation("｜").unwrap();
+            assert_eq!(engine.key(Key::new(KeyKind::Down)).unwrap().candidates, ["｜", "║"]);
+        }
+    }
+}
+
+#[test]
+fn restored_symbol_candidates_enter_the_composition_from_an_idle_key() {
+    let lex = Arc::new(Lexicon::parse("ㄋㄧˇ 你 -1\n").unwrap());
+    let mut upstream = Engine::with_lexicon(Arc::clone(&lex), Layout::Standard);
+    upstream.set_key_scheme(1).unwrap();
+    let passed = upstream.key(Key::ch('\\', 0)).unwrap();
+    assert!(!passed.handled && passed.preedit.is_empty() && passed.commit.is_empty(), "upstream K8 still passes the key on");
+
+    let mut engine = Engine::with_lexicon(lex, Layout::Standard);
+    engine.set_windows_input_options(0);
+    engine.set_key_scheme(1).unwrap();
+    for key in [Key::ch('\\', 0), Key::ch('8', MOD_SHIFT), Key::ch('=', 0)] {
+        let passed = engine.key(key).unwrap();
+        assert!(!passed.handled && passed.preedit.is_empty() && passed.commit.is_empty(), "the switch is off by default, as upstream K8");
+    }
+    engine.set_windows_input_options(1 << 28);
+
+    for (keycap, modifiers, mark, alternative) in [
+        ('8', MOD_SHIFT, "*", "★"),
+        ('\\', MOD_SHIFT, "|", "↕"),
+        ('\\', 0, "\\", "↖"),
+        ('=', 0, "=", "≠"),
+        ('[', 0, "[", "「"),
+        (']', 0, "]", "」"),
+        ('=', MOD_SHIFT, "+", "±"),
+        ('4', MOD_SHIFT, "$", "€"),
+    ] {
+        engine.reset(ResetMode::Discard);
+        let key = Key::ch(keycap, modifiers);
+        let inserted = engine.key(key).unwrap();
+        assert!(inserted.handled && inserted.commit.is_empty(), "{mark} stays in the composition");
+        assert_eq!(inserted.preedit, mark);
+        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        assert_eq!(opened.candidates[0], mark);
+        let index = opened.candidates.iter().position(|word| word == alternative)
+            .unwrap_or_else(|| panic!("{mark} candidates: {:?}", opened.candidates));
+        assert_eq!(engine.pick(index).unwrap().unwrap().preedit, alternative);
+        assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, alternative);
+
+        engine.reset(ResetMode::Discard);
+        engine.insert_windows_punctuation("。").unwrap();
+        let inserted = engine.key(key).unwrap();
+        assert_eq!(inserted.preedit, format!("。{mark}"));
+        assert!(inserted.commit.is_empty());
+
+        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        assert_eq!(opened.candidates[0], mark);
+        if mark == "*" {
+            assert!(opened.candidates.iter().any(|word| word == "☆"), "star page: {:?}", opened.candidates);
+            assert!(!opened.candidates.iter().any(|word| word == "✳" || word == "✴"));
+        }
+        let index = opened.candidates.iter().position(|word| word == alternative)
+            .unwrap_or_else(|| panic!("{mark} candidates: {:?}", opened.candidates));
+        assert_eq!(engine.pick(index).unwrap().unwrap().preedit, format!("。{alternative}"));
+        assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, format!("。{alternative}"));
+    }
+
+    engine.reset(ResetMode::Discard);
+    assert_eq!(engine.key(Key::ch('-', 0)).unwrap().preedit, "ㄦ", "the main-keyboard minus stays Zhuyin");
+
+    for (mark, full, alternative) in [("-", "－", "→"), ("/", "／", "↗")] {
+        engine.reset(ResetMode::Discard);
+        engine.insert_windows_punctuation("。").unwrap();
+        assert_eq!(engine.insert_windows_punctuation(mark).unwrap().preedit, format!("。{mark}"));
+        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        assert_eq!(opened.candidates[..2], [mark, full]);
+        let index = opened.candidates.iter().position(|word| word == alternative)
+            .unwrap_or_else(|| panic!("{mark} keypad candidates: {:?}", opened.candidates));
+        assert_eq!(engine.pick(index).unwrap().unwrap().preedit, format!("。{alternative}"));
+        assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, format!("。{alternative}"));
+    }
+}
+
+#[test]
+fn number_key_candidates_include_the_keys_zhuyin_and_symbol() {
+    let standard = Layout::Standard.symbol_of('8').unwrap().1;
+    let eten = Layout::Eten.symbol_of('8').unwrap().1;
+    let lex = Arc::new(Lexicon::parse(&format!("{standard} 啊 -1\n{eten} 啊 -1\n")).unwrap());
+    for (layout, label) in [(Layout::Standard, "standard"), (Layout::Eten, "eten")] {
+        let zhuyin = layout.symbol_of('8').unwrap().1.to_string();
+        let mut engine = Engine::with_lexicon(Arc::clone(&lex), layout);
+        engine.set_windows_input_options(1 | 1 << 28); // Shift+8 below types * with nothing composed.
+        engine.set_key_scheme(1).unwrap();
+
+        let tone = engine.key(Key::ch(layout.key_of_tone('ˇ').unwrap(), 0)).unwrap();
+        assert_eq!(tone.preedit, "ˇ", "{label}");
+        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        for want in ["ˇ", "3", "#"] {
+            assert!(opened.candidates.iter().any(|word| word == want), "{label} ˇ missing {want} in {:?}", opened.candidates);
+        }
+        engine.reset(ResetMode::Discard);
+
+        let digit = engine.insert_windows_punctuation("8").unwrap();
+        assert_eq!(digit.preedit, "8", "{label}");
+        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        for want in ["8", zhuyin.as_str(), "*"] {
+            assert!(opened.candidates.iter().any(|word| word == want), "{label} 8 missing {want} in {:?}", opened.candidates);
+        }
+        engine.reset(ResetMode::Discard);
+
+        let star = engine.key(Key::ch('8', MOD_SHIFT)).unwrap();
+        assert_eq!(star.preedit, "*", "{label}");
+        let mut opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        let mut listed = opened.candidates.clone();
+        while (opened.first as usize + opened.candidates.len()) < opened.total as usize {
+            opened = engine.page(1).unwrap().unwrap();
+            listed.extend(opened.candidates.iter().cloned());
+        }
+        for want in ["*", "8", zhuyin.as_str()] {
+            assert!(listed.iter().any(|word| word == want), "{label} * missing {want} in {listed:?}");
+        }
+    }
+}
+
+#[test]
+fn mixed_number_row_down_lists_each_keys_reading_and_symbol() {
+    let shift = [('1', '!'), ('2', '@'), ('3', '#'), ('4', '$'), ('5', '%'), ('6', '^'), ('7', '&'), ('8', '*'), ('9', '('), ('0', ')')];
+    let full = ['！', '＠', '＃', '＄', '％', '＾', '＆', '＊', '（', '）'];
+    let lex = Arc::new(Lexicon::parse("ㄅ ㄅ -1\nㄉ ㄉ -1\nㄓ 之 -1\nㄚ 啊 -1\nㄞ 哀 -1\nㄢ 安 -1\nㄣ 恩 -1\nㄦ 二 -1\nㄆ ㄆ -1\nㄊ ㄊ -1\nㄍ ㄍ -1\nㄐ ㄐ -1\nㄔ ㄔ -1\nㄗ ㄗ -1\nㄧ ㄧ -1\nㄨ ㄨ -1\nㄩ ㄩ -1\nㄛ ㄛ -1\nㄜ ㄜ -1\nㄝ ㄝ -1\nㄟ ㄟ -1\nㄠ ㄠ -1\nㄡ ㄡ -1\nㄤ ㄤ -1\nㄥ ㄥ -1\n").unwrap());
+    for (layout, name) in [(Layout::Standard, "standard"), (Layout::Eten, "eten")] {
+        let mut engine = Engine::with_lexicon(Arc::clone(&lex), layout);
+        engine.set_mixed_input(true);
+        engine.set_windows_input_options((1 << 23) | (1 << 24));
+        engine.set_key_scheme(1).unwrap();
+        for ((key, symbol), full) in shift.into_iter().zip(full) {
+            engine.reset(ResetMode::Discard);
+            let typed = engine.key(Key::ch(key, 0)).unwrap();
+            let reading = layout.symbol_of(key).map(|(_, s)| s.to_string()).or_else(|| {
+                ['ˊ', 'ˇ', 'ˋ', '˙'].into_iter().find(|mark| layout.key_of_tone(*mark) == Some(key)).map(|mark| mark.to_string())
+            });
+            if layout.symbol_of(key).is_some() {
+                assert!(engine.is_mixed_hint(), "{name} {key} opened a candidate window before Down: {:?}", typed.candidates);
+            }
+            let mut opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+            let mut listed = opened.candidates.clone();
+            while (opened.first as usize + opened.candidates.len()) < opened.total as usize {
+                opened = engine.page(1).unwrap().unwrap();
+                listed.extend(opened.candidates.iter().cloned());
+            }
+            let label = format!("{name} {key} preedit={} down={listed:?}", typed.preedit);
+            for want in [key.to_string(), reading.unwrap_or_default(), symbol.to_string(), full.to_string()] {
+                if want.is_empty() { continue; }
+                assert!(listed.iter().any(|word| word == &want), "{label} missing {want}");
+            }
+        }
+        engine.reset(ResetMode::Discard);
+        engine.key(Key::ch('8', 0)).unwrap();
+        assert_eq!(engine.key(Key::ch('u', 0)).unwrap().preedit, "8u", "{name} keeps composing");
+        engine.reset(ResetMode::Discard);
+        engine.key(Key::ch('8', 0)).unwrap();
+        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        let star = opened.candidates.iter().position(|word| word == "*").unwrap();
+        assert_eq!(engine.pick(star).unwrap().unwrap().preedit, "*");
+        // A letter key is not on the number row: Down keeps its Zhuyin so the reading can be finished.
+        engine.reset(ResetMode::Discard);
+        let letter = layout.key_of_symbol('ㄧ').unwrap();
+        engine.key(Key::ch(letter, 0)).unwrap();
+        assert_eq!(engine.key(Key::new(KeyKind::Down)).unwrap().preedit, "ㄧ", "{name} {letter} stays Zhuyin on Down");
+    }
+}
+
+#[test]
+fn mixed_number_row_left_then_down_lists_the_highlighted_keys_outputs() {
+    let shift = [('1', '!'), ('2', '@'), ('3', '#'), ('4', '$'), ('5', '%'), ('6', '^'), ('7', '&'), ('8', '*'), ('9', '('), ('0', ')')];
+    let full = ['！', '＠', '＃', '＄', '％', '＾', '＆', '＊', '（', '）'];
+    let lex = Arc::new(Lexicon::parse("ㄅ ㄅ -1\nㄉ ㄉ -1\nㄓ 之 -1\nㄚ 啊 -1\nㄞ 哀 -1\nㄢ 安 -1\nㄣ 恩 -1\nㄦ 二 -1\nㄆ ㄆ -1\nㄊ ㄊ -1\nㄍ ㄍ -1\nㄐ ㄐ -1\nㄔ ㄔ -1\nㄗ ㄗ -1\nㄧ ㄧ -1\nㄨ ㄨ -1\nㄩ ㄩ -1\nㄛ ㄛ -1\nㄜ ㄜ -1\nㄝ ㄝ -1\nㄟ ㄟ -1\nㄠ ㄠ -1\nㄡ ㄡ -1\nㄤ ㄤ -1\nㄥ ㄥ -1\n").unwrap());
+    for (layout, name) in [(Layout::Standard, "standard"), (Layout::Eten, "eten")] {
+        let mut engine = Engine::with_lexicon(Arc::clone(&lex), layout);
+        engine.set_mixed_input(true);
+        engine.set_windows_input_options((1 << 23) | (1 << 24));
+        engine.set_key_scheme(1).unwrap();
+        for ((key, symbol), full) in shift.into_iter().zip(full) {
+            engine.reset(ResetMode::Discard);
+            engine.key(Key::ch(key, 0)).unwrap();
+            let highlighted = engine.key(Key::new(KeyKind::Left)).unwrap();
+            assert_eq!(highlighted.cursor_utf16, 0, "{name} {key} moves onto the character");
+            assert!(highlighted.candidates.is_empty() || engine.is_mixed_hint(), "{name} {key} opened a window on Left: {:?}", highlighted.candidates);
+            let mut opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+            let mut listed = opened.candidates.clone();
+            while (opened.first as usize + opened.candidates.len()) < opened.total as usize {
+                opened = engine.page(1).unwrap().unwrap();
+                listed.extend(opened.candidates.iter().cloned());
+            }
+            let reading = layout.symbol_of(key).map(|(_, s)| s.to_string()).or_else(|| {
+                ['ˊ', 'ˇ', 'ˋ', '˙'].into_iter().find(|mark| layout.key_of_tone(*mark) == Some(key)).map(|mark| mark.to_string())
+            });
+            let label = format!("{name} {key} highlighted down={listed:?}");
+            for want in [key.to_string(), reading.unwrap_or_default(), symbol.to_string(), full.to_string()] {
+                if want.is_empty() { continue; }
+                assert!(listed.iter().any(|word| word == &want), "{label} missing {want}");
+            }
+        }
+        engine.reset(ResetMode::Discard);
+        engine.key(Key::ch('8', 0)).unwrap();
+        engine.key(Key::new(KeyKind::Left)).unwrap();
+        engine.key(Key::new(KeyKind::End)).unwrap();
+        engine.insert_windows_punctuation("你").unwrap();
+        engine.key(Key::new(KeyKind::Left)).unwrap();
+        let highlighted = engine.key(Key::new(KeyKind::Left)).unwrap();
+        assert_eq!(highlighted.cursor_utf16, 0, "{name} highlights 8 with 你 after it");
+        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+        let reading = layout.symbol_of('8').unwrap().1.to_string();
+        for want in ["8", "８", reading.as_str(), "*", "＊"] {
+            assert!(opened.candidates.iter().any(|word| word == want), "{name} middle highlight {:?} missing {want}", opened.candidates);
+        }
+    }
+}
+
+#[test]
 #[ignore = "Reads shipping F32 models; the mixed-input CTest delegate runs Windows model regressions"]
 fn school_word_boost_reaches_windows_models_without_changing_general_phrases() {
     let data = test_data_root();

@@ -715,8 +715,13 @@ impl Data {
                 }
                 s.snapshot = out.clone();
             }
-            if let (Some(atom), Some(segment)) = (self.active_word_atom.get(), out.active_segment) {
-                let _ = super::composition_style::mark(context, cookie, &range, atom, segment);
+            // Reverse video stays inside the underlined composition: the word before the caret,
+            // or one character there when that span would cover the whole composition.
+            // Committed text has no composition and is left alone.
+            if !out.preedit.is_empty() {
+                if let (Some(atom), Some(segment)) = (self.active_word_atom.get(), out.active_segment) {
+                    let _ = super::composition_style::mark(context, cookie, &range, atom, segment);
+                }
             }
             let caret = range.Clone()?;
             caret.Collapse(cookie, TF_ANCHOR_START)?;

@@ -220,12 +220,50 @@ fn rerank_worker(runner: Runner) {
 /// Shell bits of `Op::Options` beside the core's Windows options (`shanjie_shell::profile::Document::input_options`).
 pub const OPTION_MCBOPOMOFO: u32 = 1 << 26;
 pub const OPTION_VERTICAL: u32 = 1 << 27;
-/// The word being edited inside the sentence, `[start, end)` in UTF-16 units: upstream's active span, shown only
-/// while the caret is inside the sentence, and never for the whole composition.
+/// The text shown in reverse inside an underlined composition, `[start, end)` in UTF-16 units.
+/// No composition means no underline, and then nothing is highlighted. The caret at the end of the
+/// composition is still typing, so nothing is reversed. Upstream's span is the word before that caret
+/// and is kept when it is only part of the composition. A span covering the whole composition becomes
+/// the one character at the caret.
+fn composition_highlight(
+    preedit: &str,
+    cursor_utf16: u32,
+    engine_start: u32,
+    engine_len: u32,
+) -> Option<[u32; 2]> {
+    if preedit.is_empty() {
+        return None;
+    }
+    let whole = preedit.encode_utf16().count() as u32;
+    if cursor_utf16 >= whole {
+        return None;
+    }
+    let end = engine_start.saturating_add(engine_len);
+    if engine_len != 0 && end <= whole && !(engine_start == 0 && engine_len == whole) {
+        return Some([engine_start, end]);
+    }
+    let mut passed = 0u32;
+    for ch in preedit.chars() {
+        let len = ch.len_utf16() as u32;
+        if passed == cursor_utf16 {
+            return Some([cursor_utf16, cursor_utf16 + len]);
+        }
+        if passed > cursor_utf16 {
+            return None;
+        }
+        passed += len;
+    }
+    None
+}
+/// The word being edited inside the sentence, `[start, end)` in UTF-16 units.
 unsafe fn active_segment(r: &ShanjieOutput) -> Option<[u32; 2]> {
-    let (start, len) = (r.active_span_utf16_start, r.active_span_utf16_len);
-    let whole = CStr::from_ptr(r.preedit).to_str().map_or(0, |p| p.encode_utf16().count()) as u32;
-    (len != 0 && r.cursor_utf16 < whole && !(start == 0 && len == whole)).then_some([start, start + len])
+    let preedit = CStr::from_ptr(r.preedit).to_str().unwrap_or("");
+    composition_highlight(
+        preedit,
+        r.cursor_utf16,
+        r.active_span_utf16_start,
+        r.active_span_utf16_len,
+    )
 }
 /// The candidate window's grid shape: upstream reports the vertical 3-column window as `candidate_columns` 3
 /// with `candidate_vertical` 1; the window draws that column by column, which it marks as 1.
@@ -1180,6 +1218,19 @@ impl shanjie_shell::input::Core for Engine {
 mod tests {
     use super::*;
 
+    #[test]
+    fn composition_highlight_stays_inside_an_active_composition() {
+        assert_eq!(composition_highlight("", 0, 0, 1), None);
+        assert_eq!(composition_highlight("", 3, 0, 1), None);
+        assert_eq!(composition_highlight("你", 1, 0, 1), None, "the caret at the end is still typing");
+        assert_eq!(composition_highlight("8你", 2, 0, 2), None);
+        assert_eq!(composition_highlight("8你", 0, 0, 2), Some([0, 1]));
+        assert_eq!(composition_highlight("8你", 1, 0, 2), Some([1, 2]));
+        assert_eq!(composition_highlight("你", 0, 0, 1), Some([0, 1]));
+        assert_eq!(composition_highlight("該修的", 0, 0, 3), Some([0, 1]), "a span of the whole composition is one character at the caret");
+        assert_eq!(composition_highlight("該修的", 1, 0, 2), Some([0, 2]));
+        assert_eq!(composition_highlight("你你你你", 3, 2, 1), Some([2, 3]), "the word before the caret stays marked");
+    }
     #[test]
     fn enter_rerank_timeout_leaves_the_current_output_available() {
         let mut engine = Engine::default();
