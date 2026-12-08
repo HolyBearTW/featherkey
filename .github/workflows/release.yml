@@ -76,19 +76,30 @@ jobs:
   windows:
     name: Windows Release
     needs: release
-    if: needs.release.outputs.run_release == 'true'
+    if: needs.release.outputs.run_release == 'true' && needs.release.outputs.resume_from_run_id == ''
     uses: ./.github/workflows/release-windows.yml
     permissions:
       contents: read
       actions: read
     with:
       cargo_diagnostics: ${{ github.event_name == 'workflow_dispatch' && inputs.cargo_diagnostics }}
-      diagnose: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'diagnose' || inputs.mode == 'resume') }}
-      resume_from_run_id: ${{ needs.release.outputs.resume_from_run_id }}
+      diagnose: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'diagnose' }}
       run_release: ${{ needs.release.outputs.run_release == 'true' }}
       run_full_tests: ${{ needs.release.outputs.run_full_tests == 'true' }}
       reuse_source_commit: ${{ needs.release.outputs.reuse_source_commit }}
       publish: ${{ needs.release.outputs.publish == 'true' }}
+
+  resume:
+    name: Windows Resume
+    needs: release
+    if: needs.release.outputs.run_release == 'true' && needs.release.outputs.resume_from_run_id != ''
+    uses: ./.github/workflows/release-resume.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      cargo_diagnostics: ${{ inputs.cargo_diagnostics }}
+      resume_from_run_id: ${{ needs.release.outputs.resume_from_run_id }}
 
   publish:
     name: Publish

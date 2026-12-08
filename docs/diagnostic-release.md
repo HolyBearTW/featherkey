@@ -2,6 +2,8 @@
 
 Open the existing **release** workflow and select your working branch.
 
+The run graph shows **Windows Resume** for resume and **Windows Release** for the other modes. Resume follows its own plan, test jobs, and diagnostic summary.
+
 - **verify**: unchanged normal RELEASE acceptance, fail-fast.
 - **diagnose**: build a fresh snapshot, run all eligible native CTest rows and Core binaries, retain failures. Packaging and publishing are disabled.
 - **resume**: leave `resume_from_run_id` blank to use the latest completed release run on this branch with available reports, or specify a completed run in the same repository. Run diagnose first if no source is available. The Windows plan validates the checkout and CTest catalog, then decides which tests to run. A historical pass becomes **prior-pass** only when its test and build inputs, invocation, fixtures, and runner fingerprints match. Cases with missing or different fingerprints execute.

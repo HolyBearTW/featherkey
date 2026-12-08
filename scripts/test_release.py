@@ -209,7 +209,12 @@ class ReleaseTests(unittest.TestCase):
         windows = (r.ROOT / '.github/workflows/release-windows.yml').read_text(encoding='utf-8')
         self.assertRegex(parent, r'(?m)^      cargo_diagnostics:\n        description: [^\n]+\n        type: boolean\n        default: false$')
         self.assertRegex(windows, r'(?m)^      cargo_diagnostics:\n        description: [^\n]+\n        type: boolean\n        default: false$')
-        call = parent.split('\n  windows:\n', 1)[1].split('\n  publish:\n', 1)[0]
+        call, resume = parent.split('\n  windows:\n', 1)[1].split('\n  resume:\n', 1)
+        resume, publication = resume.split('\n  publish:\n', 1)
+        self.assertIn("needs.release.outputs.resume_from_run_id == ''", call)
+        self.assertIn("needs.release.outputs.resume_from_run_id != ''", resume)
+        self.assertIn("uses: ./.github/workflows/release-resume.yml", resume)
+        self.assertIn("needs: [windows]", publication)
         forwarded = re.search(r"(?m)^      cargo_diagnostics: \$\{\{ github\.event_name == '([^']+)' && inputs\.cargo_diagnostics \}\}$", call)
         self.assertIsNotNone(forwarded)
         build_sections = re.split(r'^  ([a-zA-Z][\w-]*):\n', windows.split('\njobs:\n', 1)[1], flags=re.M)
@@ -300,21 +305,25 @@ class ReleaseTests(unittest.TestCase):
             r.main()
         parsed = dict(line.split('=', 1) for line in output_file.read_text(encoding='utf-8').splitlines() if '=' in line)
         return parsed, gh_cls
-    def _eval_parent_workflow(self, run_release, publish_requested, windows_result=None):
+    def _eval_parent_workflow(self, run_release, publish_requested, windows_result=None, resume_run_id=''):
         parent = (r.ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         sections = re.split(r'^  ([A-Za-z][A-Za-z0-9-]*):\n', parent.split('\njobs:\n', 1)[1], flags=re.M)
         callers = dict(zip(sections[1::2], sections[2::2]))
         def eval_expr(raw, values):
             expr = ' '.join(raw.removeprefix('${{').removesuffix('}}').split())
             expr = expr.replace('always()', 'True')
-            expr = expr.replace('&&', ' and ').replace('||', ' or ').replace('!', ' not ')
+            expr = re.sub(r'!(?!=)', ' not ', expr.replace('&&', ' and ').replace('||', ' or '))
             for key, token in values:
                 expr = expr.replace(key, token)
-            return bool(eval(expr, {'__builtins__': {}}, {}))
+            return bool(eval(expr.strip(), {'__builtins__': {}}, {}))
         win_if = re.search(r'^    if: (.+)$', callers['windows'], re.M)[1].strip()
+        resume_if = re.search(r'^    if: (.+)$', callers['resume'], re.M)[1].strip()
         pub_if = callers['publish'].split('    if: >-\n', 1)[1].split('\n    runs-on:', 1)[0].strip()
         run_str = "'true'" if run_release else "'false'"
-        win_runs = eval_expr(win_if, [("needs.release.outputs.run_release", run_str)])
+        planned = [("needs.release.outputs.run_release", run_str),
+                   ("needs.release.outputs.resume_from_run_id", repr(resume_run_id))]
+        win_runs = eval_expr(win_if, planned)
+        resume_runs = eval_expr(resume_if, planned)
         actual_win_result = windows_result if windows_result is not None else ('success' if win_runs else 'skipped')
         # Skipped reusable workflows emit empty strings for all outputs in GitHub Actions.
         win_out_run = ("'true'" if run_release else "'false'") if actual_win_result == 'success' else "''"
@@ -324,7 +333,7 @@ class ReleaseTests(unittest.TestCase):
             ("needs.windows.outputs.publish", win_out_pub),
             ("needs.windows.result", repr(actual_win_result)),
         ])
-        return {'windows': win_runs, 'publish': pub_runs}
+        return {'windows': win_runs, 'resume': resume_runs, 'publish': pub_runs}
     def test_check_assets_does_not_construct_a_github_client(self):
         with mock.patch.object(sys, 'argv', ['release.py', 'check', '--folder', str(self.folder)]), \
              mock.patch.object(r, 'configuration', return_value=self.config), \
@@ -369,6 +378,10 @@ class ReleaseTests(unittest.TestCase):
                     with self.subTest(run_release=run_release, publish=publish_requested, windows=windows_result):
                         flow = self._eval_parent_workflow(run_release, publish_requested, windows_result=windows_result)
                         self.assertEqual(flow['publish'], run_release and publish_requested and windows_result == 'success')
+        self.assertEqual(self._eval_parent_workflow(True, True, resume_run_id='12'),
+                         {'windows': False, 'resume': True, 'publish': False})
+        self.assertEqual(self._eval_parent_workflow(False, False, resume_run_id='12'),
+                         {'windows': False, 'resume': False, 'publish': False})
         windows = (r.ROOT / '.github/workflows/release-windows.yml').read_text(encoding='utf-8').split('\njobs:\n', 1)[0]
         self.assertIn('jobs.package.outputs.artifact_name', windows)
         self.assertIn('jobs.package.outputs.run_release', windows)
@@ -553,7 +566,7 @@ class ReleaseTests(unittest.TestCase):
         })
         self.assertEqual(
             self._eval_parent_workflow(True, True),
-            {'windows': True, 'publish': True},
+            {'windows': True, 'resume': False, 'publish': True},
         )
     def test_new_version_direct_push_cannot_publish_without_merged_pr_source(self):
         before='6'*40
@@ -597,7 +610,7 @@ class ReleaseTests(unittest.TestCase):
         })
         self.assertEqual(
             self._eval_parent_workflow(True, False),
-            {'windows': True, 'publish': False},
+            {'windows': True, 'resume': False, 'publish': False},
         )
     def test_manual_publish_on_published_tag_does_not_rerun_release(self):
         repo = self.folder / 'manual-publish-existing'

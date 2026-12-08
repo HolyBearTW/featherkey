@@ -72,7 +72,8 @@ $prepared=Assert-CoreTestBundle $FixtureRoot $bundle
 if($prepared.binaries.Count -ne $names.Count -or !$prepared.files.ContainsKey('test/core/target/release/deps/core-test-fixture.dll') -or
     (Get-FileHash "$bundle/test/core/target/release/deps/core-test-fixture.dll").Hash -cne (Get-FileHash "$compiled/core-test-fixture.dll").Hash){throw 'Prepared bundle lost Cargo-discovered executables or runtime dependencies.'}
 $partialId=[guid]::NewGuid().ToString('N')
-$partialPath=Join-Path $FixtureRoot "build/release-snapshots/$partialId"
+$partialProject=Join-Path $FixtureRoot 'build/diagnostic-fixture'
+$partialPath=Join-Path $partialProject "build/release-snapshots/$partialId"
 $partialCore=Join-Path $partialPath 'core-tests'
 New-CoreTestBundle $FixtureRoot $partialCore @($binaries | Where-Object Name -eq 'core') $resources $models ('a'*64) @() -DiagnosticNames core
 $null=Assert-CoreTestBundle $FixtureRoot $partialCore -DiagnosticNames core
@@ -83,9 +84,9 @@ $partialManifest=Join-Path $partialPath 'snapshot.json'
 @{schema='diagnostic-1';id=$partialId;source=$identity;files=(Get-RelativeFileEntries -Root $partialPath -Paths @('.') -RequirePaths)} |
     ConvertTo-Json -Depth 12 | Set-Content $partialManifest -Encoding utf8NoBOM
 $partialHash=(Get-FileHash -LiteralPath $partialManifest).Hash.ToLowerInvariant()
-$null=Get-ReleaseSnapshot $FixtureRoot $partialId $partialHash -VerifyFiles -AllowDiagnostic
+$null=Get-ReleaseSnapshot $partialProject $partialId $partialHash -VerifyFiles -AllowDiagnostic
 $rejected=$false
-try{Get-ReleaseSnapshot $FixtureRoot $partialId $partialHash -VerifyFiles *> $null}catch{$rejected=$true}
+try{Get-ReleaseSnapshot $partialProject $partialId $partialHash -VerifyFiles *> $null}catch{$rejected=$true}
 if(!$rejected){throw 'A diagnostic snapshot was accepted as formal release input.'}
 foreach($triple in 'x86_64-pc-windows-msvc','i686-pc-windows-msvc'){
     [IO.File]::WriteAllText("$FixtureRoot/windows/target/$triple/release/shanjie-reliability-check.exe",'synthetic probe')
