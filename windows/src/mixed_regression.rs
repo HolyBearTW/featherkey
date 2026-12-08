@@ -231,6 +231,11 @@ fn mixed_number_row_down_lists_each_keys_reading_and_symbol() {
         let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
         let star = opened.candidates.iter().position(|word| word == "*").unwrap();
         assert_eq!(engine.pick(star).unwrap().unwrap().preedit, "*");
+        // A letter key is not on the number row: Down keeps its Zhuyin so the reading can be finished.
+        engine.reset(ResetMode::Discard);
+        let letter = layout.key_of_symbol('ㄧ').unwrap();
+        engine.key(Key::ch(letter, 0)).unwrap();
+        assert_eq!(engine.key(Key::new(KeyKind::Down)).unwrap().preedit, "ㄧ", "{name} {letter} stays Zhuyin on Down");
     }
 }
 

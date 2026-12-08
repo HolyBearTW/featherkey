@@ -698,12 +698,13 @@ impl Engine {
         !self.run.is_empty() || self.cands.as_ref().is_some_and(|c| c.short.is_some() || c.zh.is_some())
     }
     /// One number-row key still shown as itself. Down turns it into a candidate list; the key alone does not.
+    /// A letter key keeps upstream's Down, which turns it into Zhuyin.
     fn lone_mixed_number_key(&self) -> Option<char> {
         if !self.mixed_input || self.mixed_latin || self.mixed_raw.chars().count() != 1 {
             return None;
         }
         let key = self.mixed_raw.chars().next()?;
-        (self.layout.symbol_of(key).is_some() || self.layout.key_tone_mark(key).is_some()).then_some(key)
+        (key.is_ascii_digit() && (self.layout.symbol_of(key).is_some() || self.layout.key_tone_mark(key).is_some())).then_some(key)
     }
     pub fn is_mixed_hint(&self) -> bool {
         self.mixed_input && !self.mixed_latin && !self.mixed_raw.is_empty() && !self.pending().is_empty()
