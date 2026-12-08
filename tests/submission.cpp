@@ -36,9 +36,11 @@ class Store final : public ITextStoreACP, public ITfContextOwnerCompositionSink 
     bool scopeRequested_ = false;
 public:
     bool composing=false; unsigned earlyWrites=0,starts=0,ends=0; std::wstring endedText;
-    HRESULT STDMETHODCALLTYPE OnStartComposition(ITfCompositionView* view,BOOL* accepted) override { composing=true; ++starts; *accepted=TRUE; GUID owner{}; view->GetOwnerClsid(&owner); std::printf("EVENT composition_start owner=%08lx\n",owner.Data1); return S_OK; }
+    // Lock grants so far, and the grant in which the last composition started or ended.
+    unsigned locks=0,startLock=0,endLock=0;
+    HRESULT STDMETHODCALLTYPE OnStartComposition(ITfCompositionView* view,BOOL* accepted) override { composing=true; ++starts; startLock=locks; *accepted=TRUE; GUID owner{}; view->GetOwnerClsid(&owner); std::printf("EVENT composition_start owner=%08lx\n",owner.Data1); return S_OK; }
     HRESULT STDMETHODCALLTYPE OnUpdateComposition(ITfCompositionView*,ITfRange*) override { std::puts("EVENT composition_update"); return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnEndComposition(ITfCompositionView* view) override { composing=false; ++ends; ComPtr<ITfRange> range; ComPtr<ITfRangeACP> acp; LONG at=0,length=0; GUID owner{}; view->GetOwnerClsid(&owner); if(SUCCEEDED(view->GetRange(&range)) && SUCCEEDED(range.As(&acp)) && SUCCEEDED(acp->GetExtent(&at,&length)) && at>=0 && length>=0 && at+length<=(LONG)text.size()) { auto part=text.substr(at,length); endedText+=part; std::printf("EVENT composition_end owner=%08lx at=%ld length=%ld text=%s\n",owner.Data1,at,length,utf8(part).c_str()); } else std::puts("EVENT composition_end range_unavailable"); return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnEndComposition(ITfCompositionView* view) override { composing=false; ++ends; endLock=locks; ComPtr<ITfRange> range; ComPtr<ITfRangeACP> acp; LONG at=0,length=0; GUID owner{}; view->GetOwnerClsid(&owner); if(SUCCEEDED(view->GetRange(&range)) && SUCCEEDED(range.As(&acp)) && SUCCEEDED(acp->GetExtent(&at,&length)) && at>=0 && length>=0 && at+length<=(LONG)text.size()) { auto part=text.substr(at,length); endedText+=part; std::printf("EVENT composition_end owner=%08lx at=%ld length=%ld text=%s\n",owner.Data1,at,length,utf8(part).c_str()); } else std::puts("EVENT composition_end range_unavailable"); return S_OK; }
     std::wstring text;
     HWND window = nullptr;
     RECT screenBounds{};
@@ -48,7 +50,7 @@ public:
     unsigned refusedSync=0, deferredWrites=0, refusedContext=0, refusedWindow=0, hostTabs=0;
     std::deque<DWORD> delayedLocks;
     void grantDelayed() { deferAsync=false; while(!delayedLocks.empty()) {DWORD flags=delayedLocks.front();delayedLocks.pop_front();requireGrant(flags);} }
-    void requireGrant(DWORD flags) {if(!sink_ || FAILED(sink_->OnLockGranted(flags))) {std::puts("DELAYED_LOCK_FAILED");ExitProcess(120);} }
+    void requireGrant(DWORD flags) {++locks;if(!sink_ || FAILED(sink_->OnLockGranted(flags))) {std::puts("DELAYED_LOCK_FAILED");ExitProcess(120);} }
     void layoutChanged() { if (sink_) sink_->OnLayoutChange(TS_LC_CHANGE,1); }
     void externalCaret(LONG at) { selection.acpStart = selection.acpEnd = at; if (sink_) sink_->OnSelectionChange(); }
     TS_SELECTION_ACP selection{0,0,{TS_AE_NONE,FALSE}};
@@ -62,7 +64,7 @@ public:
         if (rejectSync && (flags&TS_LF_SYNC) && (flags&TS_LF_READWRITE)==TS_LF_READWRITE) { ++refusedSync; *result=TS_E_SYNCHRONOUS; }
         else if (rejectNextAsync && !(flags&TS_LF_SYNC)) { rejectNextAsync=false; *result=E_FAIL; }
         else if (deferAsync && !(flags&TS_LF_SYNC)) { deferredWrites+=(flags&TS_LF_READWRITE)==TS_LF_READWRITE; delayedLocks.push_back(flags); *result=TS_S_ASYNC; }
-        else { *result=sink_->OnLockGranted(flags); }
+        else { ++locks; *result=sink_->OnLockGranted(flags); }
         if (traceLocks) std::printf("STORE lock_flags=%08lx outer=00000000 session=%08lx\n",flags,(unsigned long)*result);
         return S_OK;
     }
@@ -615,8 +617,12 @@ int wmain(int argc,wchar_t** argv) {
    const auto before=first->text;
    const auto boundary=first->selection.acpStart;
    require(!ranges().empty(),249);
-   press(VK_RETURN);
+   const auto starts=first->starts,ends=first->ends;
+   press(VK_RETURN);pump();
    require(first->text==before && first->endedText==before.substr(offset,boundary-offset)&&first->composing,250);
+   // #208: Windows gives an IMM32 host one message per lock. With the commit and the next
+   // composition in one, Premiere's type tool kept only the composition and dropped the prefix.
+   require(first->starts==starts+1 && first->ends==ends+1 && first->startLock>first->endLock,301);
    press(VK_ESCAPE);
    require(first->text==before.substr(0,boundary)&&!first->composing&&ranges().empty(),251);
    for(auto i=0;i<2;++i) {

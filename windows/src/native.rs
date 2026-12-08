@@ -7,6 +7,7 @@ use windows::{
     },
 };
 pub(crate) const WORD_CLOSED_MESSAGE:u32=WM_APP+94;
+const COMPOSE_MESSAGE:u32=WM_APP+95;
 pub struct ControlChannel {
     window: HWND,
     callback: unsafe extern "C" fn(*mut std::ffi::c_void, u32),
@@ -75,6 +76,8 @@ impl ControlChannel {
         if pending { SetTimer(Some(self.window),43,100,None); }
         else { let _=KillTimer(Some(self.window),43); }
     } }
+    /// Runs after the current TSF lock is released: posted messages come before the next input.
+    pub fn compose_later(&self) -> bool { unsafe { PostMessageW(Some(self.window),COMPOSE_MESSAGE,WPARAM(0),LPARAM(0)).is_ok() } }
     pub fn word_read(&self) { unsafe { let _=PostMessageW(Some(self.window),WM_APP+92,WPARAM(0),LPARAM(0)); } }
     pub fn word_target(&self)->HWND {self.window}
     pub fn take_word_closed(&self)->usize {self.word_closed.replace(0)}
@@ -143,6 +146,7 @@ unsafe extern "system" fn watcher_proc(
     }
     if !p.is_null() && message == WM_APP+92 { ((*p).callback)((*p).context,6); return LRESULT(0); }
     if !p.is_null() && message == WM_APP+93 { ((*p).callback)((*p).context,7); return LRESULT(0); }
+    if !p.is_null() && message == COMPOSE_MESSAGE { ((*p).callback)((*p).context,13); return LRESULT(0); }
     if !p.is_null() && message == WORD_CLOSED_MESSAGE { (*p).word_closed.set(wp.0); ((*p).callback)((*p).context,9); return LRESULT(0); }
     if !p.is_null() && message == WM_TIMER && wp.0 == 44 { ((*p).callback)((*p).context,8); return LRESULT(0); }
     if !p.is_null() && message == WM_TIMER && wp.0 == 45 { ((*p).callback)((*p).context,10); return LRESULT(0); }
