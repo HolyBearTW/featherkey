@@ -12,7 +12,7 @@ on:
         default: verify
         options: [verify, diagnose, resume, publish]
       resume_from_run_id:
-        description: 'Required for resume: previous completed release Actions run ID (diagnostics only)'
+        description: 'Optional for resume: previous run ID; blank selects the latest completed run with reports on this branch'
         type: string
         default: ''
       cargo_diagnostics:
@@ -43,6 +43,7 @@ jobs:
       reuse_source_commit: ${{ steps.release.outputs.reuse_source_commit }}
       publish: ${{ steps.release.outputs.publish }}
       reason: ${{ steps.release.outputs.reason }}
+      resume_from_run_id: ${{ steps.release.outputs.resume_from_run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
         with:
@@ -59,10 +60,9 @@ jobs:
           RESUME_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_from_run_id || '' }}
         run: |
           if [ "$MANUAL_MODE" = resume ]; then
-            if ! [[ "$RESUME_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
-              echo "::error::resume requires a numeric previous run ID"
-              exit 1
-            fi
+            resolved_run_id=$(python3 scripts/diagnostic_progress.py resolve --branch "$TARGET_BRANCH" --run-id "$RESUME_RUN_ID")
+            echo "Resume source run: $resolved_run_id"
+            echo "resume_from_run_id=$resolved_run_id" >> "$GITHUB_OUTPUT"
           elif [ -n "$RESUME_RUN_ID" ]; then
             echo "::error::resume_from_run_id is only valid in resume mode"
             exit 1
@@ -84,7 +84,7 @@ jobs:
     with:
       cargo_diagnostics: ${{ github.event_name == 'workflow_dispatch' && inputs.cargo_diagnostics }}
       diagnose: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'diagnose' || inputs.mode == 'resume') }}
-      resume_from_run_id: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'resume' && inputs.resume_from_run_id || '' }}
+      resume_from_run_id: ${{ needs.release.outputs.resume_from_run_id }}
       run_release: ${{ needs.release.outputs.run_release == 'true' }}
       run_full_tests: ${{ needs.release.outputs.run_full_tests == 'true' }}
       reuse_source_commit: ${{ needs.release.outputs.reuse_source_commit }}

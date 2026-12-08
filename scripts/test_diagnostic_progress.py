@@ -6,12 +6,45 @@ import pathlib
 import tempfile
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import diagnostic_progress as d
 
 
 class ProgressTests(unittest.TestCase):
+    def test_auto_resume_skips_empty_plan_runs_and_other_branches(self):
+        def run(id, branch="feature", status="completed", path=".github/workflows/release.yml"):
+            return {"id": id, "head_branch": branch, "status": status, "path": path}
+        api = Mock()
+        def request(method, path):
+            if path.startswith("/actions/runs?"):
+                return {"workflow_runs": [run(25), run(24, "other"), run(23, status="in_progress"),
+                    run(22, path=".github/workflows/ci.yml"), run(21), run(20), run(19), run(18)]}
+            artifacts = {
+                "21": [],
+                "20": [{"name": "release-build-x64-20-1", "size_in_bytes": 10, "expired": False}],
+                "19": [{"name": "diagnostic-summary-19-1", "size_in_bytes": 10, "expired": True}],
+                "18": [{"name": "diagnostic-summary-18-1", "size_in_bytes": 10, "expired": False}],
+            }
+            return {"artifacts": artifacts[path.split("/")[3]]}
+        api.request.side_effect = request
+        self.assertEqual(d.resolve_resume_run(api, "feature", "25"), "18")
+
+    def test_explicit_run_overrides_automatic_selection(self):
+        api = Mock()
+        api.request.return_value = {"status": "completed", "path": ".github/workflows/release.yml"}
+        self.assertEqual(d.resolve_resume_run(api, "feature", "25", " 18 "), "18")
+        api.request.assert_called_once_with("GET", "/actions/runs/18")
+        for invalid in ("25", "abc"):
+            with self.assertRaises(ValueError):
+                d.resolve_resume_run(api, "feature", "25", invalid)
+
+    def test_auto_resume_without_reports_fails_before_building(self):
+        api = Mock()
+        api.request.return_value = {"workflow_runs": []}
+        with self.assertRaisesRegex(ValueError, "Run diagnose first"):
+            d.resolve_resume_run(api, "feature", "25")
+
     def test_partial_release_results(self):
         commit = "a" * 40
         report = {"schema": 6, "commit": commit, "results": [

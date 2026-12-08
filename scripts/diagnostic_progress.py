@@ -10,6 +10,7 @@ import pathlib
 import re
 import sys
 import tarfile
+import urllib.parse
 import zipfile
 
 MAX_ARTIFACT = 64 * 1024 * 1024
@@ -134,6 +135,60 @@ def extract_passes(documents, run_id, commit):
     return passed
 
 
+def progress_artifact(item):
+    name = item.get("name", "")
+    return (not item.get("expired")
+            and 0 < item.get("size_in_bytes", 0) <= MAX_ARTIFACT
+            and (name.startswith(("release-ci-", "diagnostic-part-", "diagnostic-summary-"))
+                 or re.match(r"failed-(?:release-prerequisites|x(?:64|86)-[1-3]|core-[1-6])-", name)))
+
+
+def release_run(run):
+    return (run and run.get("status") == "completed"
+            and run.get("path", "").split("@")[0] == ".github/workflows/release.yml")
+
+
+def run_artifacts(api, run_id):
+    for page in range(1, 101):
+        payload = api.request("GET", f"/actions/runs/{run_id}/artifacts?per_page=100&page={page}")
+        artifacts = (payload or {}).get("artifacts", [])
+        yield from artifacts
+        if len(artifacts) < 100:
+            break
+
+
+def resolve_resume_run(api, branch, current_run_id, requested=""):
+    """Choose an explicit run or the latest completed same-branch run with reports.
+
+    Metadata only here: prior() still validates and reads the actual historical
+    results. Never use a build/snapshot artifact or an empty Plan failure as progress.
+    """
+    requested = requested.strip()
+    if requested:
+        if not re.fullmatch(r"[1-9][0-9]*", requested) or requested == str(current_run_id):
+            raise ValueError("Resume requires a different, numeric previous run ID")
+        if not release_run(api.request("GET", f"/actions/runs/{requested}")):
+            raise ValueError("Resume source must be a completed release workflow in this repository")
+        return requested
+    if not branch:
+        raise ValueError("Automatic resume requires the current branch")
+    for page in range(1, 4):
+        query = urllib.parse.urlencode({"branch": branch, "status": "completed", "per_page": 100, "page": page})
+        payload = api.request("GET", f"/actions/runs?{query}")
+        runs = (payload or {}).get("workflow_runs", [])
+        for run in runs:
+            run_id = str(run.get("id", ""))
+            if (not re.fullmatch(r"[1-9][0-9]*", run_id)
+                    or run_id == str(current_run_id) or run.get("head_branch") != branch
+                    or not release_run(run)):
+                continue
+            if any(progress_artifact(item) for item in run_artifacts(api, run_id)):
+                return run_id
+        if len(runs) < 100:
+            break
+    raise ValueError("No recent completed release run with available reports on this branch. Run diagnose first or supply an explicit run ID.")
+
+
 def prior(run_id):
     progress = {"schema": "diagnostic-prior-1", "source_run_id": run_id, "passed": [], "warnings": []}
     if not run_id:
@@ -143,7 +198,7 @@ def prior(run_id):
         raise ValueError("Resume needs a different, completed numeric run ID")
     api = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"])
     run = api.request("GET", f"/actions/runs/{run_id}")
-    if not run or run.get("status") != "completed" or run.get("path", "").split("@")[0] != ".github/workflows/release.yml":
+    if not release_run(run):
         raise ValueError("Resume source must be a completed release workflow in this repository")
     commit = run["head_sha"]
     progress["source_commit"] = commit
@@ -278,6 +333,9 @@ def summarize(control, reports, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    resolve = sub.add_parser("resolve")
+    resolve.add_argument("--branch", required=True)
+    resolve.add_argument("--run-id", default="")
     load = sub.add_parser("prior")
     load.add_argument("--run-id")
     load.add_argument("--output", type=pathlib.Path, required=True)
@@ -286,6 +344,15 @@ def main():
     report.add_argument("--reports", type=pathlib.Path, required=True)
     report.add_argument("--output", type=pathlib.Path, required=True)
     args = parser.parse_args()
+    if args.command == "resolve":
+        from release import GitHub
+        api = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"])
+        try:
+            print(resolve_resume_run(api, args.branch, os.environ["GITHUB_RUN_ID"], args.run_id))
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        return 0
     if args.command == "prior":
         write_json(args.output, prior(args.run_id))
         return 0
