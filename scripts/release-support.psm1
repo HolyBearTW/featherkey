@@ -53,21 +53,25 @@ function Assert-ReleaseFileMap($Expected,$Actual,[string]$Context) {
     }
 }
 
-function Get-ReleaseSnapshot([string]$ProjectRoot,[string]$SnapshotId,[string]$ManifestHash,[switch]$VerifyFiles) {
+function Get-ReleaseSnapshot([string]$ProjectRoot,[string]$SnapshotId,[string]$ManifestHash,[switch]$VerifyFiles,[switch]$AllowDiagnostic) {
     if($SnapshotId -notmatch '^[0-9a-f]{32}$' -or $ManifestHash -notmatch '^[0-9a-f]{64}$'){throw 'A sealed release snapshot identifier and SHA-256 are required.'}
     $path=Join-Path $ProjectRoot "build/release-snapshots/$SnapshotId"
     $manifest=Join-Path $path 'snapshot.json'
     if((Get-FileHash -LiteralPath $manifest).Hash.ToLowerInvariant() -cne $ManifestHash){throw 'Release snapshot manifest changed.'}
     $record=Get-Content -LiteralPath $manifest -Raw|ConvertFrom-Json -AsHashtable
-    if($record.schema -ne 1 -or $record.id -cne $SnapshotId){throw 'Invalid release snapshot manifest.'}
+    $diagnostic=$record.schema -ceq 'diagnostic-1'
+    if(($record.schema -ne 1 -and !($diagnostic -and $AllowDiagnostic)) -or $record.id -cne $SnapshotId){throw 'Invalid release snapshot manifest.'}
     if($VerifyFiles){
         # Copy rejects links; checking again prevents replacement with a junction.
         foreach($item in Get-ChildItem -LiteralPath $path -Recurse -Force){if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Linked snapshot input: $($item.FullName)"}}
-        $paths=@('payload','packaging','native')+@(if($record.files.ContainsKey('core-tests/bundle.json')){'core-tests'})+@(if($record.files.ContainsKey('ci-reuse/source.json')){'ci-reuse'})+@(if($record.files.ContainsKey('ci-plan.json')){'ci-plan.json'})
+        $paths=if($diagnostic){@('.')}else{
+            @('payload','packaging','native')+@(if($record.files.ContainsKey('core-tests/bundle.json')){'core-tests'})+@(if($record.files.ContainsKey('ci-reuse/source.json')){'ci-reuse'})+@(if($record.files.ContainsKey('ci-plan.json')){'ci-plan.json'})
+        }
         $files=Get-RelativeFileEntries -Root $path -Paths $paths -RequirePaths
+        if($diagnostic){[void]$files.Remove('snapshot.json')}
         Assert-ReleaseFileMap $record.files $files 'Release snapshot'
     }
-    [pscustomobject]@{id=$SnapshotId;sha256=$ManifestHash;root=$path;runtime_root=(Join-Path $path 'payload');source=$record.source;files=$record.files}
+    [pscustomobject]@{id=$SnapshotId;sha256=$ManifestHash;root=$path;runtime_root=(Join-Path $path 'payload');source=$record.source;files=$record.files;diagnostic=$diagnostic}
 }
 
 function New-ReleaseSnapshot([string]$ProjectRoot,[string]$SnapshotId,$Identity,[string]$CoreBundleRoot,[string]$CiReuseRoot,[string]$CiPlanPath) {

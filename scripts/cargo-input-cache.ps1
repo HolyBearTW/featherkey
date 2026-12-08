@@ -12,29 +12,30 @@ $manifest=Join-Path $Root "build/cargo-inputs/$Architecture.json"
 if($Operation -eq 'Restore'){
     if(!(Test-Path -LiteralPath $manifest)){Write-Host '[CARGO INPUT CACHE] MISS: no input metadata';return}
     $saved=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json -AsHashtable
-    if($saved.schema -ne 1 -or $saved.context -cne $Context){Write-Host '[CARGO INPUT CACHE] MISS: compilation context changed';return}
+    # The last digest names the source set. The prefix binds the compiler,
+    # architecture and profile and must match even on a compatible restore.
+    if($saved.schema -ne 1 -or ($saved.context -replace '-[0-9a-f]{64}$') -cne ($Context -replace '-[0-9a-f]{64}$')){
+        Write-Host '[CARGO INPUT CACHE] MISS: compilation context changed'
+        return
+    }
 }
 $paths=@('windows/src','windows/build.rs','windows/Cargo.toml','windows/Cargo.lock',
     'shared/src','shared/Cargo.toml','platform','build/core/src','build/core/Cargo.toml',
     '.cargo/config.toml','.cargo/windows-release-x64.toml','profiles/windows.ini','profiles/upstream.ini',
     'ui/Themes/Sj.xaml','assets/mode/chinese.png','assets/mode/english.png','data/model-v6-classes-v4.json')
 $inputs=Get-RelativeFileEntries -Root $Root -Paths $paths
-if($Operation -eq 'Restore'){
-    if($inputs.Count -ne $saved.inputs.Count){Write-Host '[CARGO INPUT CACHE] MISS: input inventory changed';return}
-    foreach($entry in $inputs.GetEnumerator()){
-        if($saved.inputs[$entry.Key] -cne $entry.Value){Write-Host "[CARGO INPUT CACHE] MISS: input changed: $($entry.Key)";return}
-    }
-}
 $artifacts=Get-RelativeFileEntries -Root $Root -Paths @('windows/target','shared/target',"build/native-$Architecture")
 if($Operation -eq 'Restore'){
     if($artifacts.Count -ne $saved.artifacts.Count){throw 'Restored Cargo artifact inventory differs from its content receipt.'}
     foreach($entry in $artifacts.GetEnumerator()){
         if($saved.artifacts[$entry.Key] -cne $entry.Value){throw "Restored Cargo artifact hash differs: $($entry.Key)"}
     }
-    foreach($path in $inputs.Keys){
+    $unchanged=@($inputs.Keys | Where-Object {$saved.inputs[$_] -ceq $inputs[$_]})
+    foreach($path in $unchanged){
         [IO.File]::SetLastWriteTimeUtc((Join-Path $Root $path),[DateTime]::new([long]$saved.times[$path],[DateTimeKind]::Utc))
     }
-    Write-Host "[CARGO INPUT CACHE] HIT: verified $($inputs.Count) inputs and $($artifacts.Count) artifacts; restored source timestamps; $([Math]::Round($watch.Elapsed.TotalSeconds,3))s"
+    $kind=if($unchanged.Count -eq $inputs.Count -and $unchanged.Count -eq $saved.inputs.Count){'HIT'}else{'PARTIAL'}
+    Write-Host "[CARGO INPUT CACHE] $($kind): restored $($unchanged.Count)/$($inputs.Count) verified input timestamps and validated $($artifacts.Count) artifacts in $([Math]::Round($watch.Elapsed.TotalSeconds,3))s. Cargo determines which units compile."
     return
 }
 $times=[ordered]@{}

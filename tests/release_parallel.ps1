@@ -48,7 +48,20 @@ foreach($file in 'Cargo.toml','Cargo.lock','src/lib.rs','tests/fixture.rs'){[IO.
 $binaries=@(foreach($name in $names){
     $exe=Join-Path $compiled "$name.cmd"
     $output=if($name -eq 'core'){
-        "echo running 3 tests`r`necho test sample ... ok`r`necho test expected_panic - should panic ... ok`r`necho test optional_case ... ignored, synthetic optional test`r`necho test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out`r`n"
+        @(
+            'echo running 3 tests'
+            'echo test sample ... ok'
+            'echo running 1 test'
+            'echo test expected_panic - should panic ... ok'
+            'echo running 1 test'
+            'echo test sample ... ok'
+            'echo test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out'
+            'echo test sample ... ok'
+            'echo test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out'
+            'echo test optional_case ... ignored, synthetic optional test'
+            'echo test result: ok. 2 passed; 0 failed; 1 ignored; 1 measured; 1 filtered out'
+            ''
+        ) -join "`r`n"
     }else{"echo running 1 test`r`necho test sample ... ok`r`necho test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`r`n"}
     $listing="echo sample: test`r`n"+$(if($name -eq 'core'){"echo expected_panic: test`r`necho optional_case: test`r`n"})
     [IO.File]::WriteAllText($exe,"@echo off`r`nif `"%1`"==`"--list`" goto list`r`nif `"%SHANJIE_SYNTHETIC_CORE_FAIL%`"==`"$name`" exit /b 1`r`n${output}exit /b 0`r`n:list`r`n${listing}exit /b 0`r`n")
@@ -58,6 +71,23 @@ New-CoreTestBundle $FixtureRoot $bundle $binaries $resources $models ('a'*64) @(
 $prepared=Assert-CoreTestBundle $FixtureRoot $bundle
 if($prepared.binaries.Count -ne $names.Count -or !$prepared.files.ContainsKey('test/core/target/release/deps/core-test-fixture.dll') -or
     (Get-FileHash "$bundle/test/core/target/release/deps/core-test-fixture.dll").Hash -cne (Get-FileHash "$compiled/core-test-fixture.dll").Hash){throw 'Prepared bundle lost Cargo-discovered executables or runtime dependencies.'}
+$partialId=[guid]::NewGuid().ToString('N')
+$partialProject=Join-Path $FixtureRoot 'build/diagnostic-fixture'
+$partialPath=Join-Path $partialProject "build/release-snapshots/$partialId"
+$partialCore=Join-Path $partialPath 'core-tests'
+New-CoreTestBundle $FixtureRoot $partialCore @($binaries | Where-Object Name -eq 'core') $resources $models ('a'*64) @() -DiagnosticNames core
+$null=Assert-CoreTestBundle $FixtureRoot $partialCore -DiagnosticNames core
+$rejected=$false
+try{Assert-CoreTestBundle $FixtureRoot $partialCore *> $null}catch{$rejected=$true}
+if(!$rejected){throw 'A diagnostic bundle was accepted as the complete Core suite.'}
+$partialManifest=Join-Path $partialPath 'snapshot.json'
+@{schema='diagnostic-1';id=$partialId;source=$identity;files=(Get-RelativeFileEntries -Root $partialPath -Paths @('.') -RequirePaths)} |
+    ConvertTo-Json -Depth 12 | Set-Content $partialManifest -Encoding utf8NoBOM
+$partialHash=(Get-FileHash -LiteralPath $partialManifest).Hash.ToLowerInvariant()
+$null=Get-ReleaseSnapshot $partialProject $partialId $partialHash -VerifyFiles -AllowDiagnostic
+$rejected=$false
+try{Get-ReleaseSnapshot $partialProject $partialId $partialHash -VerifyFiles *> $null}catch{$rejected=$true}
+if(!$rejected){throw 'A diagnostic snapshot was accepted as formal release input.'}
 foreach($triple in 'x86_64-pc-windows-msvc','i686-pc-windows-msvc'){
     [IO.File]::WriteAllText("$FixtureRoot/windows/target/$triple/release/shanjie-reliability-check.exe",'synthetic probe')
 }
@@ -97,6 +127,10 @@ $coreLogOriginal=[IO.File]::ReadAllText($coreLogPath)
 foreach($invalidLog in @(
     $coreLogOriginal.Replace("test expected_panic - should panic ... ok`r`n",''),
     $coreLogOriginal.Replace('test expected_panic - should panic ... ok','test expected_panic - should panic ... FAILED'),
+    $coreLogOriginal.Replace('test result: ok. 2 passed; 0 failed;', 'test result: FAILED. 1 passed; 1 failed;'),
+    $coreLogOriginal.Replace('test result: ok. 2 passed; 0 failed;', 'test result: ok. 1 passed; 0 failed;'),
+    $coreLogOriginal.Replace('1 ignored; 1 measured; 1 filtered out', '1 ignored;'),
+    $coreLogOriginal.Replace('test optional_case', "test sample ... ok`r`ntest optional_case"),
     ($coreLogOriginal+"test expected_panic - should panic ... ok`r`n")
 )){
     try{
@@ -105,7 +139,7 @@ foreach($invalidLog in @(
         $shareReceipt | ConvertTo-Json -Depth 12 | Set-Content $shareReceiptPath -Encoding utf8NoBOM
         $rejected=$false
         try{Assert-CoreShardEvidence $FixtureRoot $snapshot $coreEvidence *> $null}catch{$rejected=$true}
-        if(!$rejected){throw 'Missing, failed or duplicated expected-panic assertions must reject shard evidence.'}
+        if(!$rejected){throw 'Invalid Core assertion logs must reject shard evidence.'}
     }finally{
         [IO.File]::WriteAllText($coreLogPath,$coreLogOriginal)
         [IO.File]::WriteAllText($shareReceiptPath,$shareReceiptOriginal)

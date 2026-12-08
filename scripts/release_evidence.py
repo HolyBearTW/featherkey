@@ -14,6 +14,31 @@ MAX_ARTIFACT_BYTES = 128 * 1024 * 1024
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
+def validate_core_log(log, cases):
+    summaries = list(re.finditer(
+        r'^test result:(?: (?P<status>ok|FAILED)\. (?P<passed>\d+) passed; (?P<failed>\d+) failed; '
+        r'(?P<ignored>\d+) ignored; \d+ measured; \d+ filtered out(?:;[^\r\n]*)?\r?$|[^\r\n]*)',
+        log, re.MULTILINE))
+    if not summaries:
+        raise ValueError('Missing Core suite result')
+    summary = summaries[-1]
+    if (summary['status'] != 'ok' or summary['failed'] != '0'
+            or int(summary['passed']) + int(summary['ignored']) != len(cases)):
+        raise ValueError('Core suite result failed or has incomplete assertion coverage')
+
+    # Subprocess output may interleave with the parent test lines.
+    child_cases = sum(int(child['passed']) + int(child['ignored']) for child in summaries[:-1] if child['status'])
+    logged_cases = 0
+    for case in cases:
+        case_lines = list(re.finditer(
+            r'^test ' + re.escape(case) + r'(?: - should panic)? \.\.\. (?:ok|ignored(?:, [^\r\n]*)?)\r?$',
+            log, re.MULTILINE))
+        if not case_lines or case_lines[-1].start() > summary.start():
+            raise ValueError(f'Missing or out-of-order Core assertion log: {case}')
+        logged_cases += len(case_lines)
+    if logged_cases > len(cases) + child_cases:
+        raise ValueError('Duplicate Core assertions exceed child test results')
+
 def approved_notes(path):
     return path == 'Changelog.md' or bool(re.fullmatch(r'docs/releases/RELEASE-NOTES-\d+\.\d+\.\d+(?:-beta\.\d+)?\.md', path))
 
@@ -88,6 +113,8 @@ def environment():
                        'cmake': ['cmake', '--version'],
                        'pwsh': ['pwsh', '-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()']}.items():
         identity[name] = subprocess.check_output(args, text=True).strip()
+    if os.name == 'nt' and shutil.which('dotnet'):
+        identity['dotnet_sdk'] = subprocess.check_output(['dotnet', '--version'], text=True).strip()
     if os.name=='nt':
         probe='$c=Get-CimInstance Win32_Processor|Select-Object -First 1;$o=Get-CimInstance Win32_OperatingSystem;@{cpu_id=$c.ProcessorId;cpu_name=$c.Name;cpu_max_clock_mhz=$c.MaxClockSpeed;memory_total_bytes=([long]$o.TotalVisibleMemorySize*1024);memory_available_bytes=([long]$o.FreePhysicalMemory*1024);background_cpu_percent=$c.LoadPercentage}|ConvertTo-Json -Compress'
         identity.update(json.loads(subprocess.check_output(['pwsh','-NoProfile','-Command',probe],text=True)))
@@ -206,12 +233,7 @@ def validate_archive(raw):
                     raise ValueError('Original Core log digest mismatch')
                 logs[stream] = data
             log = logs['stdout'].decode('utf-8-sig')
-            summary = re.search(r'test result: ok\. (\d+) passed; 0 failed; (\d+) ignored;', log)
-            if not summary or int(summary[1]) + int(summary[2]) != len(binary['cases']):
-                raise ValueError('Original Core assertion count differs')
-            for case in binary['cases']:
-                if len(re.findall(r'(?m)^test ' + re.escape(case) + r'(?: - should panic)? \.\.\. (?:ok|ignored(?:, [^\r\n]*)?)\r?$', log)) != 1:
-                    raise ValueError('Missing or duplicate original Core assertion')
+            validate_core_log(log, binary['cases'])
             seen.add(name)
             core_results[name] = (row, receipt, key, logs)
     # Schema 1 archives used the original pre-WORD_BOOST suite.

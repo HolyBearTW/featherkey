@@ -1,6 +1,9 @@
 #Requires -Version 7
-param([ValidateSet('all','x64','x86')][string]$Architecture = 'all', [switch]$UseExistingCore, [switch]$SkipSettings, [switch]$UseCurrentToolchain, [switch]$CargoVerbose, [switch]$PackageTargetsOnly,[switch]$SkipSharedData,[switch]$RefreshContributors)
+param([ValidateSet('all','x64','x86')][string]$Architecture = 'all', [switch]$UseExistingCore, [switch]$SkipSettings, [switch]$UseCurrentToolchain, [switch]$CargoVerbose, [switch]$PackageTargetsOnly,[switch]$SkipSharedData,[switch]$RefreshContributors,
+    [ValidateSet('runtime','broker')][string]$DiagnosticTargets)
 $ErrorActionPreference = 'Stop'
+if($DiagnosticTargets -and ($env:GITHUB_ACTIONS -ne 'true' -or !$PackageTargetsOnly -or $Architecture -eq 'all' -or
+    ($DiagnosticTargets -eq 'broker' -and ($Architecture -ne 'x64' -or !$SkipSettings)))){throw 'Diagnostic builds require a single CI architecture and its runtime targets.'}
 if($SkipSharedData -and $Architecture -ne 'x86'){throw 'Only the separate x86 build may defer shared data to the x64 build.'}
 # Default builds both: x86 is the DLL that 32-bit apps on 64-bit Windows load.
 if ($Architecture -eq 'all') {
@@ -73,11 +76,16 @@ rc /nologo /I"$root/ui/Assets" /fo "$objects/setup.res.tmp" "$root/windows/setup
         # Match every DLL/tool copy and the CMake staticlib path, even with CARGO_TARGET_DIR set.
         $cargoArguments=@('build') + @(Get-WindowsCargoReleaseArgs $Architecture) +
             @('--manifest-path','windows/Cargo.toml','--target',$target,'--target-dir',"$root/windows/target")
-        if($PackageTargetsOnly){
+        if($DiagnosticTargets -eq 'broker'){
+            $cargoArguments+=@('--bin','featherkey-core')
+        } elseif($PackageTargetsOnly){
             # RELEASE core-recovery cases run this probe; it is never packaged.
-            $cargoArguments+=@('--lib','--bin','shanjie-reliability-check')
+            $cargoArguments+='--lib'
+            if(!$DiagnosticTargets -or $Architecture -eq 'x64'){$cargoArguments+=@('--bin','shanjie-reliability-check')}
             if($Architecture -eq 'x64'){
-                foreach($tool in 'featherkey-manager','featherkey-core','featherkey-word-helper','featherkey-setup','shanjie-pack'){
+                $tools=@('featherkey-manager','featherkey-core','featherkey-word-helper')
+                if(!$DiagnosticTargets){$tools+=@('featherkey-setup','shanjie-pack')}
+                foreach($tool in $tools){
                     $cargoArguments+=@('--bin',$tool)
                 }
             }
@@ -86,7 +94,7 @@ rc /nologo /I"$root/ui/Assets" /fo "$objects/setup.res.tmp" "$root/windows/setup
         & cargo @cargoArguments
         if ($LASTEXITCODE) { throw 'Rust Windows build failed.' }
     }
-    Copy-Item "$root/windows/target/$target/release/featherkey_windows.dll" "$output/Featherkey.dll" -Force
+    if($DiagnosticTargets -ne 'broker'){Copy-Item "$root/windows/target/$target/release/featherkey_windows.dll" "$output/Featherkey.dll" -Force}
     if ($Architecture -eq 'x64' -and !$SkipSettings) {
         $uiOutput = [IO.Path]::GetFullPath((Join-Path $root 'dist/ui'))
         if ($uiOutput -ne [IO.Path]::Combine([IO.Path]::GetFullPath($root),'dist','ui')) { throw 'Unexpected UI output path.' }
@@ -124,21 +132,24 @@ rc /nologo /I"$root/ui/Assets" /fo "$objects/setup.res.tmp" "$root/windows/setup
         }
     }
     if ($Architecture -eq 'x64') {
-        if (Test-Path "$root/dist/ui") { Copy-Item "$root/windows/target/$target/release/featherkey_windows.dll" "$root/dist/ui" -Force }
+        if ($DiagnosticTargets -ne 'broker' -and (Test-Path "$root/dist/ui")) { Copy-Item "$root/windows/target/$target/release/featherkey_windows.dll" "$root/dist/ui" -Force }
         if (!$SkipSettings -and $uiPublishMiss) {
             $publishedPaths = @(Get-ChildItem -LiteralPath "$root/dist/ui" -File -Recurse | Where-Object Name -ne 'featherkey_windows.dll' | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) })
             Save-ContentCache -Root $root -ManifestPath $uiCacheManifest -Key $uiKey -Paths $publishedPaths
         }
         New-Item -ItemType Directory "$root/dist/tools" -Force | Out-Null
-        Copy-Item "$root/windows/target/$target/release/featherkey-manager.exe" "$root/dist/tools" -Force
         Preserve-Output "$root/dist/tools/featherkey-core.exe"
         Copy-Item "$root/windows/target/$target/release/featherkey-core.exe" "$root/dist/tools" -Force
-        Copy-Item "$root/windows/target/$target/release/featherkey-word-helper.exe" "$root/dist/tools" -Force
-        # Package-root launcher for the WinUI setup window.
-        New-Item -ItemType Directory "$root/dist/setup" -Force | Out-Null
-        Copy-Item "$root/windows/target/$target/release/featherkey-setup.exe" "$root/dist/setup/安裝輕羽注音.exe" -Force
-        # Build-time only: appends the package to the setup stub for the single-file installer.
-        Copy-Item "$root/windows/target/$target/release/shanjie-pack.exe" "$root/dist/setup" -Force
+        if($DiagnosticTargets -ne 'broker'){
+            Copy-Item "$root/windows/target/$target/release/featherkey-manager.exe" "$root/dist/tools" -Force
+            Copy-Item "$root/windows/target/$target/release/featherkey-word-helper.exe" "$root/dist/tools" -Force
+        }
+        if(!$DiagnosticTargets){
+            # Package-root launcher and build-time installer bundling tool.
+            New-Item -ItemType Directory "$root/dist/setup" -Force | Out-Null
+            Copy-Item "$root/windows/target/$target/release/featherkey-setup.exe" "$root/dist/setup/安裝輕羽注音.exe" -Force
+            Copy-Item "$root/windows/target/$target/release/shanjie-pack.exe" "$root/dist/setup" -Force
+        }
     }
     # The data is the same for both architectures; the x64 pass (first in an 'all' build) prepares it.
     if (!$SkipSharedData -and ($Architecture -eq 'x64' -or !(Test-Path "$root/dist/data/models/builtin/bigram.sjlm") -or

@@ -27,7 +27,7 @@ if ($LASTEXITCODE) { throw 'Cannot identify the MSVC tools and Windows SDK for t
 $profiles = & python -c 'import json, sys, tomllib; p = tomllib.load(open(sys.argv[1], "rb")).get("profile", {}); print(json.dumps({k: p.get(k, {}) for k in (("dev", "test") if sys.argv[2] == "test" else ("release",))}, sort_keys=True))' "$root/windows/Cargo.toml" $Profile
 if ($LASTEXITCODE) { throw 'Cannot identify the Cargo compilation profile.' }
 $overrides = Get-ChildItem Env: |
-    Where-Object Name -Match '^CARGO_(PROFILE_(DEV|TEST|RELEASE)_|BUILD_RUSTFLAGS$|TARGET_.*_(RUSTFLAGS|LINKER)$)' |
+    Where-Object Name -Match '^CARGO_(PROFILE_(DEV|TEST|RELEASE)_|INCREMENTAL$|BUILD_(RUSTFLAGS|INCREMENTAL)$|TARGET_.*_(RUSTFLAGS|LINKER)$)' |
     Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }
 $parts = [ordered]@{
     toolchain = @($rust, $cargo, $env:RUSTFLAGS, $env:CARGO_ENCODED_RUSTFLAGS)
