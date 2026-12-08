@@ -335,7 +335,11 @@ int wmain(int argc,wchar_t** argv) {
             require(current==target,933);
             press(VK_RETURN); // Upstream: Enter in the list only picks.
         }
-        press(VK_RETURN);auto before=store->text;
+        press(VK_RETURN);
+        // A host runs posted messages before the next key; after a partial commit the rest of the
+        // composition is drawn from one (#208).
+        {MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}}
+        auto before=store->text;
         press(VK_ESCAPE,false,false,false);
         if(scenario==L"whole")require(store->text==L"你你你你你",924);
         else if(scenario==L"candidate"){std::printf("Candidate prefix: before Esc %zu UTF-16, after %zu\n",before.size(),store->text.size());require(!store->text.empty()&&store->text.size()<before.size(),925);}
