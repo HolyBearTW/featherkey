@@ -371,7 +371,7 @@ def prior(run_id):
     return progress
 
 
-def summarize(control, reports, output):
+def summarize(control, reports, output, job_details=False):
     from release_evidence import sha256
 
     commit = os.environ["GITHUB_SHA"]
@@ -383,6 +383,25 @@ def summarize(control, reports, output):
     subcases = []
     warnings = []
     build = []
+    if job_details:
+        from release import GitHub
+        api = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"])
+        try:
+            response = api.request("GET", f"/actions/runs/{run_id}/jobs?filter=latest&per_page=100") or {}
+            jobs.update({job["name"]: {"result": job["conclusion"]} for job in response.get("jobs", [])
+                         if job["name"].startswith(("Windows Release / ", "Windows Resume / "))
+                         and job["conclusion"] not in (None, "skipped")
+                         and job["name"].rsplit(" / ", 1)[-1] not in ("Diagnostic Summary", "CTest Merge", "Package")})
+        except OSError as error:
+            warnings.append(f"Could not read detailed GitHub job results: {error}")
+    if not (control / "plan.json").is_file():
+        prefix = f"diagnostic-control-{run_id}-"
+        candidates = [
+            (int(path.name.removeprefix(prefix)), path)
+            for path in control.glob(prefix + "*")
+            if path.name.removeprefix(prefix).isdigit() and (path / "plan.json").is_file()
+        ]
+        control = max((item for item in candidates if item[0] <= int(attempt)), default=(0, control))[1]
     plan_path = control / "plan.json"
     if not plan_path.is_file():
         errors.append("No sealed diagnostic plan: build, setup or snapshot creation did not complete.")
@@ -391,7 +410,7 @@ def summarize(control, reports, output):
         if plan["source"]["commit"] != commit or str(plan["source"]["run_id"]) != run_id:
             raise ValueError("Diagnostic plan does not match this run")
         progress = read_json(control / "prior.json")
-        warnings = progress.get("warnings", [])
+        warnings.extend(progress.get("warnings", []))
         historical = {key(row): row for row in progress.get("passed", [])}
         fingerprints = plan.get("diagnostic_fingerprints", {})
         if plan.get("resume"):
@@ -515,6 +534,7 @@ def main():
     report.add_argument("--control", type=pathlib.Path, required=True)
     report.add_argument("--reports", type=pathlib.Path, required=True)
     report.add_argument("--output", type=pathlib.Path, required=True)
+    report.add_argument("--job-details", action="store_true")
     args = parser.parse_args()
     if args.command == "resolve":
         from release import GitHub
@@ -536,7 +556,7 @@ def main():
         write_json(args.control / "plan.json", plan)
         write_json(args.control / "prior.json", progress)
         return 0
-    return summarize(args.control, args.reports, args.output)
+    return summarize(args.control, args.reports, args.output, args.job_details)
 
 
 if __name__ == "__main__":

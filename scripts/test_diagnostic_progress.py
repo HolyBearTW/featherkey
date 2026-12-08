@@ -123,10 +123,12 @@ class ProgressTests(unittest.TestCase):
                 "JOB_RESULTS": "{}", "GITHUB_STEP_SUMMARY": ""}):
             root = pathlib.Path(tmp)
             control, reports, output = [root / n for n in ("control", "reports", "output")]
-            d.write_json(control / "plan.json", {"source": {"commit": commit, "run_id": "12"},
+            current = control / "diagnostic-control-12-1"
+            d.write_json(control / "diagnostic-control-12-2/plan.json", {"source": {"commit": "future"}})
+            d.write_json(current / "plan.json", {"source": {"commit": commit, "run_id": "12"},
                 "native": [{"id": "x64-1", "phase": "Verify", "architecture": "x64", "tests": ["a", "b", "c"]}],
                 "core": [{"id": "core-1", "phase": "Core", "tests": ["core_a"]}]})
-            d.write_json(control / "prior.json", {"passed": [{"preset": "windows-x64", "name": "b",
+            d.write_json(current / "prior.json", {"passed": [{"preset": "windows-x64", "name": "b",
                 "run_id": "10", "commit": "b" * 40}]})
             d.write_json(reports / "diagnostic-part-12-1-x64-1/verify-x64-1/report.json", {
                 "schema": "diagnostic-1", "commit": commit, "status": "failed",

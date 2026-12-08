@@ -2,7 +2,7 @@
 
 Open the existing **release** workflow and select your working branch.
 
-The run graph shows **Windows Resume** for resume and **Windows Release** for the other modes. Resume follows its own plan, test jobs, and diagnostic summary.
+**Windows Resume** handles resume. **Windows Release** handles the other modes. The diagnostic summary in each path follows its test jobs and reads the run's artifacts.
 
 - **verify**: unchanged normal RELEASE acceptance, fail-fast.
 - **diagnose**: build a fresh snapshot, run all eligible native CTest rows and Core binaries, retain failures. Packaging and publishing are disabled.

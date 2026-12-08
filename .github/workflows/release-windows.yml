@@ -143,7 +143,6 @@ jobs:
       snapshot_id: ${{ steps.seal.outputs.snapshot_id }}
       snapshot_sha256: ${{ steps.seal.outputs.snapshot_sha256 }}
       matrix: ${{ steps.seal.outputs.matrix }}
-      diagnostic_control: diagnostic-control-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -253,12 +252,6 @@ jobs:
       - uses: ./.github/actions/release-snapshot
         with:
           id: ${{ needs.seal.outputs.snapshot_id }}
-      - name: Download diagnostic progress
-        if: ${{ inputs.diagnose }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ${{ needs.seal.outputs.diagnostic_control }}
-          path: build/parallel/diagnostic-control
       - name: Verify assigned tests
         env:
           PARTITION: ${{ matrix.id }}
@@ -298,7 +291,7 @@ jobs:
 
   diagnostic-summary:
     name: Diagnostic Summary
-    needs: [build-x64, build-x86, prepare-core, seal, CTest]
+    needs: CTest
     if: ${{ always() && inputs.diagnose }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -307,10 +300,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Download diagnostic control
-        if: ${{ needs.seal.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: ${{ needs.seal.outputs.diagnostic_control }}
+          pattern: diagnostic-control-${{ github.run_id }}-*
           path: diagnostic-control
       - name: Download available diagnostic reports
         if: always()
@@ -321,8 +313,9 @@ jobs:
       - name: Summarize current failures and historical progress
         if: always()
         env:
+          GH_TOKEN: ${{ github.token }}
           JOB_RESULTS: ${{ toJSON(needs) }}
-        run: python3 scripts/diagnostic_progress.py summarize --control diagnostic-control --reports diagnostic-download --output diagnostic-summary
+        run: python3 scripts/diagnostic_progress.py summarize --control diagnostic-control --reports diagnostic-download --output diagnostic-summary --job-details
       - name: Upload diagnostic summary
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
