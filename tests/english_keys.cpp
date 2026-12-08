@@ -130,13 +130,14 @@ int wmain(int argc,wchar_t** argv) {
             }
         }
     }else if(scenario==L"english-symbol-order"){
+        const bool upstream = GetEnvironmentVariableW(L"SHANJIE_TEST_UPSTREAM_ENGLISH", nullptr, 0) > 0;
         std::wstring expected;
         for(auto mark:{std::pair{VK_ADD,L"+"},std::pair{VK_SPACE,L" "}}){
             for(auto ch:std::wstring(L"ABC"))press(ch,true);
             require(store->text==expected+L"ABC",960);
             press(mark.first);expected+=std::wstring(L"ABC")+mark.second;
             // Upstream English mixing ends the run on the first Space; the second types the space.
-            if(mark.first==VK_SPACE&&GetEnvironmentVariableW(L"SHANJIE_TEST_UPSTREAM_ENGLISH",nullptr,0)>0)press(VK_SPACE);
+            if(mark.first==VK_SPACE&&upstream)press(VK_SPACE);
             expect(expected,961);
             press(VK_RETURN,false,false,false);require(store->text==expected,962);
         }
@@ -164,6 +165,53 @@ int wmain(int argc,wchar_t** argv) {
         expect(expected, 1011);
         press(VK_RETURN, false, false, false);
         expect(expected, 1012);
+        if (!upstream) {
+            ComPtr<ITfContextComposition> contextComposition;
+            require(SUCCEEDED(context.As(&contextComposition)), 1300);
+            auto composing = [&] {
+                ComPtr<IEnumITfCompositionView> compositions;
+                require(SUCCEEDED(contextComposition->EnumCompositions(&compositions)), 1301);
+                ComPtr<ITfCompositionView> composition;
+                ULONG count = 0;
+                require(SUCCEEDED(compositions->Next(1, &composition, &count)), 1310);
+                return count == 1;
+            };
+            require(!composing(), 1311);
+            const struct {
+                std::wstring_view keys;
+                int symbolKey;
+                bool shift;
+                const wchar_t* text;
+            } cases[] = {
+                {L"ABC", '2', true, L"abc@"},
+                {L"ABC", VK_OEM_PLUS, false, L"abc="},
+                {L"3.14", '2', true, L"3.14@"},
+            };
+            for (const auto& sample : cases) {
+                for (const auto key : sample.keys) press(key == L'.' ? VK_OEM_PERIOD : key);
+                press(sample.symbolKey, sample.shift);
+                expected += sample.text;
+                expect(expected, 1302);
+                require(composing(), 1303);
+                press(VK_RETURN);
+                expect(expected, 1304);
+                require(!composing(), 1305);
+                std::printf("Mixed symbol order: %ls composed and committed\n", sample.text);
+            }
+            press('2', true);
+            expect(expected + L"@", 1306);
+            press(VK_DOWN);
+            ComPtr<ITfUIElementMgr> ui;
+            ComPtr<IEnumTfUIElements> elements;
+            require(SUCCEEDED(thread.As(&ui)) && SUCCEEDED(ui->EnumUIElements(&elements)), 1307);
+            ComPtr<ITfUIElement> element;
+            ULONG fetched = 0;
+            require(elements->Next(1, &element, &fetched) == S_OK && fetched == 1, 1308);
+            ComPtr<ITfCandidateListUIElement> candidates;
+            UINT count = 0;
+            require(SUCCEEDED(element.As(&candidates)) && SUCCEEDED(candidates->GetCount(&count)) && count > 1, 1309);
+            std::puts("Mixed symbol order: Shift+2 and Down opened candidates from an empty composition");
+        }
     }else if(scenario==L"standalone-tones"){
         for(int key:{'3','4','6','7'}){press(key);press(VK_RETURN,false,false,false);}
         require(store->text==L"ˇˋˊ˙",948);
