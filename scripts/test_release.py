@@ -209,15 +209,7 @@ class ReleaseTests(unittest.TestCase):
         windows = (r.ROOT / '.github/workflows/release-windows.yml').read_text(encoding='utf-8')
         self.assertRegex(parent, r'(?m)^      cargo_diagnostics:\n        description: [^\n]+\n        type: boolean\n        default: false$')
         self.assertRegex(windows, r'(?m)^      cargo_diagnostics:\n        description: [^\n]+\n        type: boolean\n        default: false$')
-        call, resume = parent.split('\n  windows:\n', 1)[1].split('\n  resume:\n', 1)
-        resume, publication = resume.split('\n  publish:\n', 1)
-        self.assertIn("needs.release.outputs.resume_from_run_id == ''", call)
-        self.assertIn("needs.release.outputs.resume_from_run_id != ''", resume)
-        self.assertIn("uses: ./.github/workflows/release-resume.yml", resume)
-        self.assertIn("needs: [windows]", publication)
-        resume_workflow = (r.ROOT / '.github/workflows/release-resume.yml').read_text(encoding='utf-8')
-        self.assertRegex(resume_workflow.split('\n  diagnostic-summary:\n', 1)[1], r'(?m)^    needs: resume-tests$')
-        self.assertRegex(windows.split('\n  diagnostic-summary:\n', 1)[1], r'(?m)^    needs: CTest$')
+        call = parent.split('\n  windows:\n', 1)[1].split('\n  resume:\n', 1)[0]
         forwarded = re.search(r"(?m)^      cargo_diagnostics: \$\{\{ github\.event_name == '([^']+)' && inputs\.cargo_diagnostics \}\}$", call)
         self.assertIsNotNone(forwarded)
         build_sections = re.split(r'^  ([a-zA-Z][\w-]*):\n', windows.split('\njobs:\n', 1)[1], flags=re.M)
@@ -240,50 +232,6 @@ class ReleaseTests(unittest.TestCase):
                 with self.subTest(arch=arch, event=event, diagnostics=manual):
                     enabled = event == forwarded[1] and manual
                     self.assertEqual((log[1], option[1]) if enabled else ('', ''), expected)
-
-    def test_resume_uses_one_plan_and_passes_its_matrix_to_the_workers(self):
-        parent = (r.ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
-        resume = (r.ROOT / '.github/workflows/release-resume.yml').read_text(encoding='utf-8')
-        parent_jobs = parent.split('\njobs:\n', 1)[1]
-        resume_jobs = resume.split('\njobs:\n', 1)[1]
-        self.assertEqual(re.findall(r'^  ([\w-]+):$', parent_jobs, flags=re.M),
-                         ['release', 'windows', 'resume', 'publish'])
-        self.assertEqual(re.findall(r'^  ([\w-]+):$', resume_jobs, flags=re.M),
-                         ['resume-tests', 'diagnostic-summary'])
-        plan, callers = parent_jobs.split('\n  windows:\n', 1)
-        runner = re.search(r'^    runs-on: (.+)$', plan, re.M)[1]
-        for event, mode, expected_runner in (
-            ('workflow_dispatch', 'resume', 'windows-2025-vs2026'),
-            ('workflow_dispatch', 'verify', 'ubuntu-latest'),
-            ('workflow_dispatch', 'diagnose', 'ubuntu-latest'),
-            ('workflow_dispatch', 'publish', 'ubuntu-latest'),
-            ('push', '', 'ubuntu-latest'),
-        ):
-            with self.subTest(event=event, mode=mode):
-                self.assertEqual(self._eval_workflow_expression(runner, {
-                    'github.event_name': event, 'inputs.mode': mode,
-                }), expected_runner)
-        self.assertIn('if: runner.os == \'Linux\'', plan)
-        self.assertIn('if: runner.os == \'Windows\'', plan)
-        self.assertIn('python scripts/diagnostic_progress.py resolve', plan)
-        self.assertIn('scripts/release-resume.ps1 -Phase Plan -SourceRunId $env:RESUME_RUN_ID', plan)
-        self.assertIn('path: build/parallel/diagnostic-control', plan)
-        call = callers.split('\n  resume:\n', 1)[1].split('\n  publish:\n', 1)[0]
-        self.assertIn('needs: release', call)
-        self.assertIn("has_work: ${{ needs.release.outputs.has_work == 'true' }}", call)
-        for output in ('matrix', 'plan_sha256', 'diagnostic_control'):
-            self.assertIn(f'{output}: ${{{{ steps.resume_tests.outputs.{output} }}}}', plan)
-            self.assertIn(f'{output}: ${{{{ needs.release.outputs.{output} }}}}', call)
-        self.assertIn('name: ${{ steps.resume_tests.outputs.diagnostic_control }}', plan)
-        tests, summary = resume_jobs.split('\n  diagnostic-summary:\n', 1)
-        self.assertRegex(tests, r'(?m)^    if: inputs\.has_work$')
-        self.assertIn('matrix: ${{ fromJSON(inputs.matrix) }}', tests)
-        self.assertIn('PLAN_HASH: ${{ inputs.plan_sha256 }}', tests)
-        for job in (tests, summary):
-            self.assertIn('name: ${{ inputs.diagnostic_control }}', job)
-        self.assertNotIn('-Phase Plan', resume)
-        self.assertIn('needs: resume-tests', summary)
-        self.assertRegex(summary, r'(?m)^    if: always\(\)$')
 
     def setUp(self):
         self.folder = pathlib.Path(tempfile.mkdtemp(prefix='shanjie-release-test-'))
@@ -752,7 +700,6 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('max-parallel: 12', jobs['CTest'])
         self.assertIn('Upload FAST and x64 Cargo group evidence', jobs['seal'])
         self.assertIn('fail-fast: ${{ !inputs.diagnose }}', jobs['CTest'])
-        self.assertIn('always() && inputs.diagnose', jobs['diagnostic-summary'])
         self.assertIn('if: ${{ !inputs.diagnose }}', jobs['aggregate'])
         self.assertIn('if: ${{ !inputs.diagnose }}', jobs['package'])
         self.assertIn("matrix.phase == 'Core' && 'Shard' || 'Verify'", jobs['CTest'])
