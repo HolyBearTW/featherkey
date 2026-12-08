@@ -16,13 +16,10 @@ param(
     [string]$SnapshotHash,
     [string]$ReportDirectory,
     [string]$CiPartition,
-    [switch]$DiagnosticRun,
-    [string]$DiagnosticPrior
+    [switch]$DiagnosticRun
 )
 $ErrorActionPreference='Stop'
 if($DiagnosticRun -and (!$CiPartition -or !$ReleaseVerify -or !$CiSafe -or $FailurePolicy -ne 'continue' -or $env:GITHUB_ACTIONS -ne 'true')){throw 'DiagnosticRun requires CI partition verification with continue policy.'}
-if($DiagnosticPrior -and !$DiagnosticRun){throw 'Prior diagnostic progress cannot be used for release acceptance.'}
-$diagnosticSkipped=@()
 if($ReleaseVerify -and ($Level -ne 'RELEASE' -or !$SnapshotId -or !$SnapshotHash -or !$ReportDirectory)){throw 'ReleaseVerify requires RELEASE, a sealed snapshot and a separate report directory.'}
 if($CiPartition -and (!$ReleaseVerify -or !$CiSafe -or $env:GITHUB_ACTIONS -ne 'true' -or $RetryFailures -or $DiagnosticTests.Count)){
     throw 'A CI partition requires GitHub Actions and CI-safe RELEASE verification without replays.'
@@ -634,7 +631,7 @@ try {
     if($Level -eq 'RELEASE'){
         # Build both architectures before freezing any input or linking harnesses.
         if($ReleaseVerify){
-            $snapshot=Get-ReleaseSnapshot $root $SnapshotId $SnapshotHash -VerifyFiles
+            $snapshot=Get-ReleaseSnapshot $root $SnapshotId $SnapshotHash -VerifyFiles -AllowDiagnostic:$DiagnosticRun
             if($snapshot.source.commit -cne $sourceStart.commit -or $snapshot.source.version -cne $sourceStart.version){throw 'Verification snapshot belongs to another source.'}
         }else{
             Invoke-Timed -Name 'Build both release architectures' -Category 'build.product' -Details @{architecture='all'} -Action {
@@ -671,22 +668,6 @@ try {
                 throw 'The CI partition includes tests outside the authorized RELEASE selection.'
             }
             $selection.Selected=@($selection.Selected | Where-Object name -In $ciSelection.selected)
-            if($DiagnosticRun -and $DiagnosticPrior -and $CiPartition -ne 'bootstrap'){
-                $prior=Get-Content -LiteralPath $DiagnosticPrior -Raw | ConvertFrom-Json -AsHashtable
-                $priorRows=@($prior.passed | Where-Object preset -CEQ $preset)
-                $catalog=Get-Content "$($snapshot.root)/ci-plan.json" -Raw | ConvertFrom-Json -AsHashtable
-                $metadata=@{}
-                foreach($row in $catalog.rows | Where-Object preset -CEQ $preset){$metadata[$row.name]=$row}
-                $dependencies=@(foreach($row in $selection.Selected){$metadata[$row.name].depends})
-                $selection.Selected=@(foreach($row in $selection.Selected){
-                    $meta=$metadata[$row.name]
-                    $historical=@($priorRows | Where-Object name -CEQ $row.name)
-                    if($historical.Count -eq 1 -and $meta -and !$meta.setup.Count -and !$meta.cleanup.Count -and $row.name -cnotin $dependencies){
-                        $diagnosticSkipped+=,[pscustomobject]@{name=$row.name;preset=$preset;status='prior-pass';origin=$historical[0]}
-                        Write-Host "DIAGNOSTIC prior pass: $preset/$($row.name) (not executed on current commit)"
-                    }else{$row}
-                })
-            }
         }
         if($Level -eq 'CI'){Assert-FixedCiSelection $selection.Selected}
         $selectedByPreset[$preset]=$selection.Selected
@@ -701,7 +682,9 @@ try {
         if ($skipSettingsBuild) { $notes.Add('AFFECTED product prerequisites omit WinUI publish because no changed path or selected interactive UI case needs it; FULL and RELEASE still include WinUI publish.') }
     }
 
-    if($Level -eq 'RELEASE'){
+    if($snapshot.diagnostic){
+        $notes.Add('Resume uses a sealed snapshot of the selected tests and their current build inputs.')
+    } elseif($Level -eq 'RELEASE'){
         $notes.Add('Both product architectures were built and sealed before CMake configuration. All release tests and packaging use that snapshot.')
     } elseif($Level -eq 'FULL' -or ($Level -eq 'AFFECTED' -and $forceFull)) {
         $buildArchitecture='x64'
@@ -722,7 +705,7 @@ try {
             $selected=@($selectedByPreset[$preset]|Where-Object name -NE 'release.package')
             if($CiPartition){$selected=@($selected|Where-Object name -NotIn @($ciSelection.reused.Keys))}
             if(!$selected.Count){continue}
-            if($snapshot){$null=Get-ReleaseSnapshot $root $snapshot.id $snapshot.sha256 -VerifyFiles}
+            if($snapshot){$null=Get-ReleaseSnapshot $root $snapshot.id $snapshot.sha256 -VerifyFiles -AllowDiagnostic:$DiagnosticRun}
             Invoke-CmakeBuild $preset $selected
             $binaryDirectory=Join-Path $root "build/cmake/$preset"
             $costDataPath=Get-CtestCostDataPath $binaryDirectory
@@ -749,7 +732,7 @@ try {
             }
             $schedulingByPreset[$preset]['cost_data_exists_after']=(Test-Path -LiteralPath $costDataPath)
             if($snapshot){
-                $null=Get-ReleaseSnapshot $root $snapshot.id $snapshot.sha256 -VerifyFiles
+                $null=Get-ReleaseSnapshot $root $snapshot.id $snapshot.sha256 -VerifyFiles -AllowDiagnostic:$DiagnosticRun
                 if(!$CiPartition -or 'RuntimePayload' -in $ciSelection.fixtures){
                     Assert-ReleaseRuntimeFixture $snapshot (Join-Path $root "build/cmake/$preset/test-payload-$($snapshot.id)") $preset.Substring(8)
                 }
@@ -852,7 +835,7 @@ try {
             if($overallStatus -eq 'passed' -and (!$sourceStart.clean -or !$sourceEnd.clean -or $sourceStart.commit -cne $sourceEnd.commit -or $sourceStart.version -cne $sourceEnd.version)){throw 'Release source changed during acceptance.'}
             $releaseData=[ordered]@{source_start=$sourceStart;source_end=$sourceEnd;architectures=@('x64','x86');candidate_id=$runId;snapshot_sha256=$snapshot.sha256;packaging_permit=$packagingPermit.path;artifacts=$null}
             if($overallStatus -eq 'passed' -and !$ReleaseVerify){
-                $null=Get-ReleaseSnapshot $root $snapshot.id $snapshot.sha256 -VerifyFiles
+                $null=Get-ReleaseSnapshot $root $snapshot.id $snapshot.sha256 -VerifyFiles -AllowDiagnostic:$DiagnosticRun
                 Assert-ReleasePackageCopy $snapshot (Join-Path $root "build/release-candidates/$runId/package")
                 $releaseData.artifacts=Get-ReleaseArtifacts $root $runId $ctestReports $packagingPermit.path
             }
@@ -862,7 +845,6 @@ try {
         schema=if($DiagnosticRun){'diagnostic-1'}elseif($CiPartition){6}elseif($Level -eq 'RELEASE'){4}else{3}
         diagnostic=[bool]$DiagnosticRun
         diagnostic_partition=if($DiagnosticRun){$CiPartition}else{$null}
-        diagnostic_skipped=$diagnosticSkipped
         version=$version
         commit=if($sourceEnd){$sourceEnd.commit}else{(& git -C $root rev-parse HEAD)}
         worktree_dirty=if($sourceEnd){!$sourceEnd.clean}else{[bool](@(& git -C $root status --porcelain --untracked-files=normal).Count)}

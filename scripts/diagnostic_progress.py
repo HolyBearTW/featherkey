@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import tarfile
 import urllib.parse
@@ -17,6 +18,21 @@ MAX_ARTIFACT = 64 * 1024 * 1024
 MAX_REPORT = 16 * 1024 * 1024
 REPORT = re.compile(r"(?:^|/)verify-(bootstrap|x(?:64|86)-[1-3])/report\.json$")
 CORE = re.compile(r"(?:^|/)core/(core-[1-6])/receipt\.json$")
+HARNESS = {
+    "tsf-smoke-standard": "tsf_smoke.cpp", "tsf-smoke-cold": "tsf_smoke.cpp",
+    "add-word": "add_word_popup.cpp", "english-keys": "english_keys.cpp",
+    "submission": "submission.cpp", "private-tsf": "tsf_compat.cpp",
+    "private-popup": "popup_lifecycle.cpp", "mode-smoke": "mode_button_smoke.cpp",
+    "interaction": "windows_interaction.cpp", "candidate-host": "candidate_host_smoke.cpp",
+}
+SOURCE_ONLY = frozenset(("infrastructure", "upstream-data", "prepare-core", "shared-unit", "windows-unit"))
+DATA_ONLY = frozenset(("dist-data", "mixed-regression"))
+ENVIRONMENT = (
+    "ImageOS", "ImageVersion", "os", "machine", "workspace", "native_toolchain", "rustc", "cargo",
+    "cmake", "pwsh", "python_sha256", "pwsh_sha256", "git_sha256", "logical_processors", "system_dlls",
+)
+ENVIRONMENT_OPTIONS = ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUST_TEST_THREADS", "TZ", "LANG",
+                       "test_environment", "dotnet_sdk")
 
 
 def read_json(path):
@@ -30,6 +46,123 @@ def write_json(path, value):
 
 def key(row):
     return row["preset"], row["name"]
+
+def diagnostic_environment(env):
+    from release_ci import digest
+
+    if any(not env.get(field) for field in ENVIRONMENT):
+        return None
+    return digest({field: env.get(field) for field in ENVIRONMENT + ENVIRONMENT_OPTIONS})
+
+
+def input_fingerprints(root, plan, compiler_environments=None):
+    from release_ci import declared_invocation, digest
+
+    entries = subprocess.check_output(["git", "-C", str(root), "ls-tree", "-r", "-z", "HEAD"]).decode().split("\0")
+    tree = {path: identity for identity, path in (entry.split("\t", 1) for entry in entries if entry)}
+    product_dirs = ("windows/", "shared/", "ui/", "tests/")
+    common = {path: blob for path, blob in tree.items() if not path.startswith(product_dirs + ("docs/",))
+              and path not in ("README.md", "Changelog.md", "UPSTREAM-CHANGES.md")}
+    product = {**common, **{path: blob for path, blob in tree.items()
+                           if path.startswith(product_dirs[:3])}}
+    external_harnesses = {f"tests/{name}" for name in HARNESS.values()}
+    infrastructure = {"tests/test_infrastructure.ps1", "tests/release_guard.ps1", "tests/release_parallel.ps1"}
+    test_inputs = {path: blob for path, blob in tree.items() if path.startswith("tests/")
+                   and path not in external_harnesses | infrastructure}
+    environment = diagnostic_environment(plan["validation_environment"])
+    compatible_builds = {arch for arch, env in (compiler_environments or {}).items()
+                         if diagnostic_environment(env or {}) == environment}
+
+    fingerprints = {}
+    for row in plan["rows"]:
+        case = declared_invocation(row)["CaseId"]
+        if case in ("upstream-data", "prepare-core"):
+            sources = common
+        elif case == "infrastructure":
+            sources = tree
+        else:
+            sources = {**product, **test_inputs}
+            if case in HARNESS:
+                path = f"tests/{HARNESS[case]}"
+                sources[path] = tree[path]
+            elif case not in SOURCE_ONLY | DATA_ONLY | {
+                "runtime-payload", "core-recovery", "ui-verify", "ui-setup", "ui-startup",
+                "ui-disabled", "ui-models",
+            }:
+                sources.update({path: tree[path] for path in external_harnesses})
+            if case and case.startswith("ui-"):
+                sources.update({path: blob for path, blob in tree.items() if path.startswith("docs/")})
+        inputs = digest(sources)
+        invocation = digest({k: v for k, v in row.items() if k not in ("cost", "classification")})
+        builders = {"x64", row["preset"].removeprefix("windows-")} if case not in SOURCE_ONLY else set()
+        case_env = environment if compiler_environments is None or builders <= compatible_builds else None
+        fingerprints["::".join(key(row))] = dict(inputs=inputs, invocation=invocation, environment=case_env)
+    core_inputs = digest({**common, "test_tree": tree["upstream/shanjie"]})
+    for part in plan["core"]:
+        for name in part["tests"]:
+            fingerprints[f"core::{name}"] = dict(inputs=core_inputs, environment=(
+                environment if compiler_environments is None or "core" in compatible_builds else None),
+                invocation=digest({"name": name, "target": "lib" if name == "core" else "test",
+                                   "profile": "release", "arch": "x64"}))
+    return {case: {**binding, "sha256": digest(binding)} for case, binding in fingerprints.items()}
+
+
+def plan_resume(plan, progress, root, compiler_environments=None):
+    from release_ci import core_partitions, declared_invocation, fixture_closure
+
+    fingerprints = input_fingerprints(root, plan, compiler_environments)
+    resume = bool(progress.get("source_run_id"))
+    plan["diagnostic_fingerprints"] = fingerprints
+    if not resume:
+        return plan
+    prior = {key(row): row for row in progress["passed"]
+             if row.get("fingerprint", {}).get("environment") and row.get("evidence")
+             and row["fingerprint"] == fingerprints.get("::".join(key(row)))}
+    rejected = len(progress["passed"]) - len(prior)
+    if rejected:
+        progress["warnings"].append(f"{rejected} historical passes had missing or different input fingerprints.")
+
+    active = []
+    executed = set()
+    rows = {key(row): row for row in plan["rows"]}
+    for part in plan["native"]:
+        preset = "windows-" + part["architecture"]
+        pending = {name for name in part["tests"] if (preset, name) not in prior}
+        if not pending:
+            continue
+        # Restore transitive explicit dependencies as well as CTest fixtures.
+        while True:
+            expanded = set(pending)
+            fixtures = {f for name in pending for f in rows[preset, name]["requires"]}
+            expanded.update(name for name in pending for name in rows[preset, name]["depends"])
+            expanded.update(name for p, name in rows if p == preset and fixtures.intersection(
+                rows[p, name]["setup"] + rows[p, name]["cleanup"]))
+            if expanded == pending:
+                break
+            pending = expanded
+        selected = dict(part, tests=sorted(pending))
+        executed.update((preset, name) for name in fixture_closure(plan, selected))
+        active.append(selected)
+    core = core_partitions([name for part in plan["core"] for name in part["tests"] if ("core", name) not in prior])
+    executed.update(("core", name) for part in core for name in part["tests"])
+    plan["native"] = active
+    plan["core"] = core
+    plan["resume"] = True
+    build = []
+    for arch in ("x64", "x86"):
+        preset = "windows-" + arch
+        selected = [rows[p, name] for p, name in sorted(executed) if p == preset]
+        if not selected:
+            continue
+        cases = {declared_invocation(row)["CaseId"] for row in selected}
+        build.append(dict(id=arch, name=f"CTest {arch}", role="resume-native", phase="Verify", architecture=arch,
+                          product=bool(cases - SOURCE_ONLY - DATA_ONLY),
+                          ui=any(row["name"].startswith("release.ui.") for row in selected),
+                          data=bool(cases - SOURCE_ONLY)))
+    build.extend(dict(part, architecture="x64") for part in core)
+    plan["matrix"] = build
+    progress["passed"] = [row for identity, row in prior.items() if identity not in executed]
+    return plan
 
 
 def native_rows(report):
@@ -125,11 +258,17 @@ def extract_passes(documents, run_id, commit):
         origins = []
         for row in rows:
             if row["status"] == "passed":
-                origins.append({"run_id": str(run_id), "commit": commit})
+                origin = {"run_id": str(run_id), "commit": commit}
+                if row.get("fingerprint"):
+                    origin.update(fingerprint=row["fingerprint"], evidence=row.get("evidence"))
+                origins.append(origin)
             else:
                 origin = row.get("origin", {})
                 if re.fullmatch(r"[1-9][0-9]*", str(origin.get("run_id", ""))) and re.fullmatch(r"[0-9a-f]{40}", str(origin.get("commit", ""))):
-                    origins.append({"run_id": str(origin["run_id"]), "commit": origin["commit"]})
+                    carried = {"run_id": str(origin["run_id"]), "commit": origin["commit"]}
+                    if origin.get("fingerprint"):
+                        carried.update(fingerprint=origin["fingerprint"], evidence=origin.get("evidence"))
+                    origins.append(carried)
         if len(origins) == len(rows):
             passed.append({"preset": preset, "name": name, **max(origins, key=lambda x: int(x["run_id"]))})
     return passed
@@ -218,6 +357,9 @@ def prior(run_id):
                 data = api.download_artifact(item["id"], max_bytes=MAX_ARTIFACT)
                 if data is None:
                     raise ValueError("Artifact unavailable")
+                from release_evidence import sha256
+                if item.get("digest") and item["digest"] != "sha256:" + sha256(data):
+                    raise ValueError("Artifact digest differs from GitHub metadata")
                 documents.extend(artifact_reports(data))
             except (ValueError, OSError, zipfile.BadZipFile, tarfile.TarError) as exc:
                 progress["warnings"].append(f"Unreadable artifact {name}: {exc}; missing rows will run.")
@@ -230,16 +372,17 @@ def prior(run_id):
 
 
 def summarize(control, reports, output):
+    from release_evidence import sha256
+
     commit = os.environ["GITHUB_SHA"]
     run_id = os.environ["GITHUB_RUN_ID"]
     attempt = os.environ["GITHUB_RUN_ATTEMPT"]
     jobs = json.loads(os.environ.get("JOB_RESULTS", "{}"))
-    job_failures = {name: job.get("result") for name, job in jobs.items()
-                    if job.get("result") != "success"}
     errors = []
     rows = []
     subcases = []
     warnings = []
+    build = []
     plan_path = control / "plan.json"
     if not plan_path.is_file():
         errors.append("No sealed diagnostic plan: build, setup or snapshot creation did not complete.")
@@ -250,20 +393,29 @@ def summarize(control, reports, output):
         progress = read_json(control / "prior.json")
         warnings = progress.get("warnings", [])
         historical = {key(row): row for row in progress.get("passed", [])}
+        fingerprints = plan.get("diagnostic_fingerprints", {})
+        if plan.get("resume"):
+            build = plan["matrix"]
+            for (preset, name), origin in sorted(historical.items()):
+                rows.append(dict(preset=preset, name=name, partition=None, status="prior-pass",
+                                 reason="Historical pass with matching diagnostic inputs", origin=origin))
         parts = {p["id"]: p for p in plan["native"] + plan["core"]}
         latest = {}
         for directory in reports.glob(f"diagnostic-part-{run_id}-*"):
             match = re.fullmatch(r"diagnostic-part-" + re.escape(run_id) + r"-(\d+)-(.+)", directory.name)
-            if match and match[2] in parts:
+            if match:
                 number, part = int(match[1]), match[2]
                 if part not in latest or number > latest[part][0]:
                     latest[part] = number, directory
         for part, assignment in parts.items():
             preset = "core" if assignment["phase"] == "Core" else "windows-" + assignment["architecture"]
-            folder = latest.get(part, (0, reports / "__missing__"))[1]
+            owner = assignment["architecture"] if plan.get("resume") and preset != "core" else part
+            number, folder = latest.get(owner, (0, reports / "__missing__"))
             pattern = f"**/core/{part}/receipt.json" if preset == "core" else f"**/verify-{part}/report.json"
             candidates = list(folder.glob(pattern))
             observed = {}
+            environment = None
+            proof = None
             if len(candidates) != 1:
                 errors.append(f"{part}: expected one report, found {len(candidates)}")
             else:
@@ -271,6 +423,14 @@ def summarize(control, reports, output):
                 if report.get("commit") != commit or report.get("schema") != "diagnostic-1":
                     errors.append(f"{part}: report is not a current diagnostic result")
                 else:
+                    record_path = candidates[0]
+                    env_path = record_path.with_name("ci-environment.json")
+                    env = report.get("environment", {}) if preset == "core" else (
+                        read_json(env_path) if env_path.is_file() else {})
+                    environment = diagnostic_environment(env)
+                    proof = dict(artifact=folder.name, report=record_path.relative_to(folder).as_posix(),
+                                 report_sha256=sha256(record_path.read_bytes()), run_attempt=number,
+                                 snapshot_id=plan["source"].get("snapshot_id"))
                     for row in (core_rows(report) if preset == "core" else native_rows(report)):
                         if row["preset"] == preset:
                             observed[row["name"]] = row
@@ -288,19 +448,27 @@ def summarize(control, reports, output):
                 if status == "prior-pass":
                     origin = historical.get((preset, name))
                     if origin:
-                        out["origin"] = {"run_id": origin["run_id"], "commit": origin["commit"]}
+                        out["origin"] = {k: v for k, v in origin.items() if k not in ("preset", "name")}
                     else:
                         out["status"] = "not-run"
                         out["reason"] = "Missing prior-pass provenance"
                 elif status not in ("passed", "failed", "not-run"):
                     out["status"] = "not-run"
+                binding = fingerprints.get(f"{preset}::{name}")
+                if status == "passed" and binding and environment and binding["environment"] == environment:
+                    out.update(fingerprint=binding, evidence=proof)
                 rows.append(out)
+    resume = plan_path.is_file() and plan.get("resume")
+    required = ({"resume-plan", "resume-tests"} if build else {"resume-plan"}) if resume else {
+        "build-x64", "build-x86", "prepare-core", "seal", "CTest"}
+    job_failures = {name: job.get("result") for name, job in jobs.items()
+                    if job.get("result") != "success" and (name in required or job.get("result") != "skipped")}
     counts = dict(collections.Counter(row["status"] for row in rows))
     failed = bool(errors or job_failures or counts.get("failed") or counts.get("not-run") or subcases)
     summary = {"schema": "diagnostic-summary-1", "commit": commit, "run_id": run_id, "run_attempt": attempt,
                "release_acceptance": False, "status": "failed" if failed else "diagnostic-complete",
                "counts": counts, "rows": rows, "subcases": subcases, "errors": errors,
-               "job_failures": job_failures, "warnings": warnings}
+               "job_failures": job_failures, "warnings": warnings, "build": build}
     write_json(output / "diagnostic-summary.json", summary)
     lines = ["# RELEASE diagnostic report", "", f"Commit: {commit}",
              "", "**Diagnostic only. Historical passes are not current acceptance. Packaging and publication are disabled.**", "",
@@ -339,6 +507,10 @@ def main():
     load = sub.add_parser("prior")
     load.add_argument("--run-id")
     load.add_argument("--output", type=pathlib.Path, required=True)
+    bind = sub.add_parser("bind")
+    bind.add_argument("--catalog", type=pathlib.Path, required=True)
+    bind.add_argument("--control", type=pathlib.Path, required=True)
+    bind.add_argument("--run-id")
     report = sub.add_parser("summarize")
     report.add_argument("--control", type=pathlib.Path, required=True)
     report.add_argument("--reports", type=pathlib.Path, required=True)
@@ -355,6 +527,14 @@ def main():
         return 0
     if args.command == "prior":
         write_json(args.output, prior(args.run_id))
+        return 0
+    if args.command == "bind":
+        progress = prior(args.run_id)
+        builder_path = args.control / "build-environments.json"
+        builders = read_json(builder_path) if builder_path.is_file() else None
+        plan = plan_resume(read_json(args.catalog), progress, pathlib.Path.cwd(), builders)
+        write_json(args.control / "plan.json", plan)
+        write_json(args.control / "prior.json", progress)
         return 0
     return summarize(args.control, args.reports, args.output)
 

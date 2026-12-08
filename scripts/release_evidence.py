@@ -113,6 +113,8 @@ def environment():
                        'cmake': ['cmake', '--version'],
                        'pwsh': ['pwsh', '-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()']}.items():
         identity[name] = subprocess.check_output(args, text=True).strip()
+    if os.name == 'nt' and shutil.which('dotnet'):
+        identity['dotnet_sdk'] = subprocess.check_output(['dotnet', '--version'], text=True).strip()
     if os.name=='nt':
         probe='$c=Get-CimInstance Win32_Processor|Select-Object -First 1;$o=Get-CimInstance Win32_OperatingSystem;@{cpu_id=$c.ProcessorId;cpu_name=$c.Name;cpu_max_clock_mhz=$c.MaxClockSpeed;memory_total_bytes=([long]$o.TotalVisibleMemorySize*1024);memory_available_bytes=([long]$o.FreePhysicalMemory*1024);background_cpu_percent=$c.LoadPercentage}|ConvertTo-Json -Compress'
         identity.update(json.loads(subprocess.check_output(['pwsh','-NoProfile','-Command',probe],text=True)))

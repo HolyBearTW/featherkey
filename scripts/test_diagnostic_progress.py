@@ -12,6 +12,38 @@ import diagnostic_progress as d
 
 
 class ProgressTests(unittest.TestCase):
+    def test_resume_requires_matching_inputs_and_restores_only_needed_fixtures(self):
+        def row(preset, name, case, requires=(), setup=()):
+            return dict(preset=preset, name=name, command=["pwsh", "-CaseId", case], requires=list(requires),
+                        setup=list(setup), cleanup=[], depends=[])
+
+        x64, x86 = "windows-x64", "windows-x86"
+        rows = [row(x64, "full.payload", "runtime-payload", setup=["RuntimePayload"]),
+                row(x64, "full.keys", "english-keys", requires=["RuntimePayload"]),
+                row(x64, "fast.infrastructure", "infrastructure"),
+                row(x86, "release.smoke", "tsf-smoke-cold")]
+        plan = dict(rows=rows, native=[
+            dict(id="bootstrap", phase="Bootstrap", architecture="x64", tests=["fast.infrastructure"]),
+            dict(id="x64-1", phase="Verify", architecture="x64", tests=["full.payload", "full.keys"]),
+            dict(id="x86-1", phase="Verify", architecture="x86", tests=["release.smoke"])],
+            core=[dict(id="core-1", tests=["learn_store_win", "engine_cap"])])
+        fingerprints = {"::".join(d.key(row)): dict(environment="verified", sha256=row["name"]) for row in rows}
+        fingerprints.update({"core::" + name: dict(environment="verified", sha256=name) for name in ("learn_store_win", "engine_cap")})
+        progress = dict(source_run_id="12", warnings=[], passed=[
+            dict(preset=preset, name=name, run_id="12", commit="a" * 40,
+                 fingerprint=fingerprints[f"{preset}::{name}"], evidence={"report_sha256": "b" * 64})
+            for preset, name in ((x64, "full.payload"), (x64, "fast.infrastructure"),
+                                 (x86, "release.smoke"), ("core", "engine_cap"))])
+        progress["passed"].append(dict(preset="core", name="learn_store_win", run_id="11", commit="c" * 40))
+        with patch.object(d, "input_fingerprints", return_value=fingerprints):
+            result = d.plan_resume(plan, progress, pathlib.Path.cwd())
+        self.assertEqual([p["id"] for p in result["native"]], ["x64-1"])
+        self.assertEqual(result["native"][0]["tests"], ["full.keys", "full.payload"])
+        self.assertEqual(result["core"][0]["tests"], ["learn_store_win"])
+        self.assertEqual([job["id"] for job in result["matrix"]], ["x64", "core-1"])
+        self.assertEqual({d.key(row) for row in progress["passed"]},
+                         {(x64, "fast.infrastructure"), (x86, "release.smoke"), ("core", "engine_cap")})
+
     def test_auto_resume_skips_empty_plan_runs_and_other_branches(self):
         def run(id, branch="feature", status="completed", path=".github/workflows/release.yml"):
             return {"id": id, "head_branch": branch, "status": status, "path": path}

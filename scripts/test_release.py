@@ -218,8 +218,9 @@ class ReleaseTests(unittest.TestCase):
             job = jobs['build-' + arch]
             build = job.split('      - name: Build ', 1)[1].split('\n      - ', 1)[0]
             gate = r"\$\{\{ inputs\.cargo_diagnostics && '([^']+)' \|\| '' \}\}"
+            diagnostic_mode = re.escape("${{ inputs.diagnose && '-DiagnosticRun' || '' }}")
             log = re.search(fr'(?m)^          CARGO_LOG: {gate}$', build)
-            option = re.search(fr'(?m)^        run: pwsh -NoProfile -File scripts/release-pipeline\.ps1 -Phase Build -Architecture {arch} {gate}$', build)
+            option = re.search(fr'(?m)^        run: pwsh -NoProfile -File scripts/release-pipeline\.ps1 -Phase Build -Architecture {arch} {gate} {diagnostic_mode}$', build)
             self.assertIsNotNone(log)
             self.assertIsNotNone(option)
             self.assertNotIn('cargo_diagnostics', job.split('      - name: Build ', 1)[0])

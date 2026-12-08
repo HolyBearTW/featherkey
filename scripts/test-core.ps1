@@ -6,7 +6,7 @@
 # -UseExistingModels reuses the validated build output prepared by the parent verification run.
 # -MemoryLimit: no further test binary starts while physical memory use is above this percentage.
 param([string[]]$Tests, [switch]$NoUnitTests, [switch]$UseExistingCore, [switch]$UseExistingModels, [switch]$Rerun, [ValidateRange(10, 95)][int]$MemoryLimit = 80,[string]$RuntimeRoot,[switch]$ReuseHeavyResults,[string]$CostHistoryPath,[switch]$StopOnFailure,
-    [switch]$PrepareOnly,[string]$BundleRoot,[string]$SnapshotId,[string]$SnapshotHash,[string]$Shard,[string]$ReceiptRoot)
+    [switch]$PrepareOnly,[switch]$DiagnosticPrepare,[string]$BundleRoot,[string]$SnapshotId,[string]$SnapshotHash,[string]$Shard,[string]$ReceiptRoot)
 $ErrorActionPreference = 'Stop'
 Import-Module "$PSScriptRoot/test-support.psm1" -ErrorAction Stop
 function Get-MemoryUse {
@@ -183,7 +183,8 @@ if($Shard){
     Invoke-CoreTestShard $root $snapshot $Shard $ReceiptRoot
     return
 }
-if($PrepareOnly -and ($Tests -or $NoUnitTests -or !$BundleRoot)){throw 'PrepareOnly requires a destination and the complete core suite, including library tests.'}
+if($DiagnosticPrepare -and (!$PrepareOnly -or $env:GITHUB_ACTIONS -ne 'true' -or (!$Tests -and $NoUnitTests))){throw 'A diagnostic Core bundle requires a nonempty CI assignment.'}
+if($PrepareOnly -and (!$BundleRoot -or (!$DiagnosticPrepare -and ($Tests -or $NoUnitTests)))){throw 'PrepareOnly requires a destination and the complete core suite, including library tests.'}
 # AFFECTED and FULL reuse a passing result for the same core, data and models; RELEASE always runs the assertions.
 if($env:SHANJIE_TEST_LEVEL -eq 'RELEASE'){$Rerun=$true;$ReuseHeavyResults=$false}
 if(!$RuntimeRoot){$RuntimeRoot=Join-Path $root 'dist'}
@@ -385,7 +386,7 @@ pub fn windows_test_remove(path: impl AsRef<std::path::Path>) -> std::io::Result
         'junction_and_symlink_defenses'        # CreateSymbolicLinkW needs Developer Mode or an elevated token
     )
     $skipArguments = foreach ($skip in $skips) { '--skip'; $skip }
-    $selected = if ($Tests) { $Tests } else { Get-ChildItem -LiteralPath "$tree/tests" -Filter *.rs | ForEach-Object BaseName }
+    $selected = if ($Tests -or $DiagnosticPrepare) { $Tests } else { Get-ChildItem -LiteralPath "$tree/tests" -Filter *.rs | ForEach-Object BaseName }
     $arguments = @(foreach ($test in $selected) { '--test'; $test }) + @(if (!$NoUnitTests) { '--lib' })
     # Build every test binary once. Budget libtest threads across the binaries
     # instead of letting each binary create a full set of runner threads.
@@ -406,7 +407,8 @@ pub fn windows_test_remove(path: impl AsRef<std::path::Path>) -> std::io::Result
     if($PrepareOnly){
         Import-Module "$PSScriptRoot/release-support.psm1" -ErrorAction Stop
         Import-Module "$PSScriptRoot/core-shards.psm1" -ErrorAction Stop
-        New-CoreTestBundle $root $BundleRoot @($binaries) $resources $modelFixture $testKey @($skipArguments)
+        $diagnosticNames=if($DiagnosticPrepare){@($Tests | Where-Object {$_})+@(if(!$NoUnitTests){'core'})}
+        New-CoreTestBundle $root $BundleRoot @($binaries) $resources $modelFixture $testKey @($skipArguments) -DiagnosticNames $diagnosticNames
         return
     }
     $processors = [Environment]::ProcessorCount

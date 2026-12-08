@@ -50,8 +50,81 @@ permissions:
   actions: read
 
 jobs:
+  resume-plan:
+    name: Resume Plan
+    if: inputs.resume_from_run_id != ''
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 10
+    outputs:
+      has_work: ${{ steps.plan.outputs.has_work }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
+      diagnostic_control: diagnostic-control-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/release-setup
+        with:
+          role: plan
+      - name: Resolve current inputs and required jobs
+        id: plan
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME_RUN_ID: ${{ inputs.resume_from_run_id }}
+        run: pwsh -NoProfile -File scripts/release-resume.ps1 -Phase Plan -SourceRunId $env:RESUME_RUN_ID
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: diagnostic-control-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/parallel/diagnostic-control
+          if-no-files-found: error
+          retention-days: 7
+
+  resume-tests:
+    name: Resume / ${{ matrix.name }}
+    needs: resume-plan
+    if: needs.resume-plan.outputs.has_work == 'true'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: ${{ fromJSON(needs.resume-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/release-setup
+        with:
+          role: ${{ matrix.role == 'core-run' && 'core' || matrix.product && 'build' || 'verify' }}
+          architecture: ${{ matrix.architecture }}
+          diagnostic: 'true'
+          data: ${{ matrix.data && 'true' || 'false' }}
+          ui: ${{ matrix.ui && 'true' || 'false' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.resume-plan.outputs.diagnostic_control }}
+          path: build/parallel/diagnostic-control
+      - name: Build prerequisites and run the planned tests
+        shell: pwsh
+        env:
+          PARTITION: ${{ matrix.id }}
+          PLAN_HASH: ${{ needs.resume-plan.outputs.plan_sha256 }}
+          CARGO_LOG: ${{ inputs.cargo_diagnostics && 'cargo::compiler::fingerprint=trace' || '' }}
+        run: pwsh -NoProfile -File scripts/release-resume.ps1 -Phase Run -Partition $env:PARTITION -PlanHash $env:PLAN_HASH ${{ inputs.cargo_diagnostics && '-CargoVerbose' || '' }}
+      - name: Retain diagnostic partition reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: diagnostic-part-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}
+          path: build/reports
+          if-no-files-found: ignore
+          retention-days: 7
+
   build-x64:
     name: x64
+    if: inputs.resume_from_run_id == ''
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     defaults:
@@ -71,7 +144,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CARGO_LOG: ${{ inputs.cargo_diagnostics && 'cargo::compiler::fingerprint=trace' || '' }}
-        run: pwsh -NoProfile -File scripts/release-pipeline.ps1 -Phase Build -Architecture x64 ${{ inputs.cargo_diagnostics && '-CargoVerbose' || '' }}
+        run: pwsh -NoProfile -File scripts/release-pipeline.ps1 -Phase Build -Architecture x64 ${{ inputs.cargo_diagnostics && '-CargoVerbose' || '' }} ${{ inputs.diagnose && '-DiagnosticRun' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-build-x64-${{ github.run_id }}-${{ github.run_attempt }}
@@ -82,6 +155,7 @@ jobs:
 
   build-x86:
     name: x86
+    if: inputs.resume_from_run_id == ''
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     defaults:
@@ -100,7 +174,7 @@ jobs:
       - name: Build x86 product and recovery probe
         env:
           CARGO_LOG: ${{ inputs.cargo_diagnostics && 'cargo::compiler::fingerprint=trace' || '' }}
-        run: pwsh -NoProfile -File scripts/release-pipeline.ps1 -Phase Build -Architecture x86 ${{ inputs.cargo_diagnostics && '-CargoVerbose' || '' }}
+        run: pwsh -NoProfile -File scripts/release-pipeline.ps1 -Phase Build -Architecture x86 ${{ inputs.cargo_diagnostics && '-CargoVerbose' || '' }} ${{ inputs.diagnose && '-DiagnosticRun' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-build-x86-${{ github.run_id }}-${{ github.run_attempt }}
@@ -111,6 +185,7 @@ jobs:
 
   prepare-core:
     name: Core
+    if: inputs.resume_from_run_id == ''
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     defaults:
@@ -126,7 +201,7 @@ jobs:
         with:
           role: core
       - name: Compile core tests
-        run: pwsh -NoProfile -File scripts/release-pipeline.ps1 -Phase PrepareCore
+        run: pwsh -NoProfile -File scripts/release-pipeline.ps1 -Phase PrepareCore ${{ inputs.diagnose && '-DiagnosticRun' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-core-build-${{ github.run_id }}-${{ github.run_attempt }}
@@ -182,12 +257,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REUSE_SOURCE_COMMIT: ${{ inputs.reuse_source_commit }}
           DIAGNOSTIC_RUN: ${{ inputs.diagnose }}
-          RESUME_RUN_ID: ${{ inputs.resume_from_run_id }}
         run: |
           $reuseArgs = @{}
           if ($env:REUSE_SOURCE_COMMIT) { $reuseArgs.ReuseSourceCommit = $env:REUSE_SOURCE_COMMIT }
           if ($env:DIAGNOSTIC_RUN -eq 'true') {
-            & ./scripts/release-pipeline.ps1 -Phase Seal -DiagnosticRun -ResumeFromRunId $env:RESUME_RUN_ID
+            & ./scripts/release-pipeline.ps1 -Phase Seal -DiagnosticRun
           } else {
             & ./scripts/release-pipeline.ps1 -Phase Seal @reuseArgs
           }
@@ -303,7 +377,7 @@ jobs:
 
   diagnostic-summary:
     name: Diagnostic Summary
-    needs: [build-x64, build-x86, prepare-core, seal, CTest]
+    needs: [build-x64, build-x86, prepare-core, seal, CTest, resume-plan, resume-tests]
     if: ${{ always() && inputs.diagnose }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -312,13 +386,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Download diagnostic control
-        if: ${{ needs.seal.result == 'success' }}
+        if: ${{ needs.seal.result == 'success' || needs.resume-plan.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: ${{ needs.seal.outputs.diagnostic_control }}
+          name: ${{ needs.resume-plan.outputs.diagnostic_control || needs.seal.outputs.diagnostic_control }}
           path: diagnostic-control
       - name: Download available diagnostic reports
-        if: always()
+        if: ${{ always() && (inputs.resume_from_run_id == '' || needs.resume-tests.result != 'skipped') }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: diagnostic-part-${{ github.run_id }}-*

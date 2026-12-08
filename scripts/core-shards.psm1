@@ -56,7 +56,7 @@ function Assert-CoreShardPlan([string[]]$Names,[object[]]$Shards) {
     }
 }
 
-function New-CoreTestBundle([string]$ProjectRoot,[string]$Destination,[object[]]$Binaries,[string]$Resources,[string]$Models,[string]$SourceKey,[string[]]$SkipArguments) {
+function New-CoreTestBundle([string]$ProjectRoot,[string]$Destination,[object[]]$Binaries,[string]$Resources,[string]$Models,[string]$SourceKey,[string[]]$SkipArguments,[string[]]$DiagnosticNames) {
     if(Test-Path -LiteralPath $Destination){throw 'Core bundles cannot overwrite existing artifacts.'}
     $tree=Join-Path $ProjectRoot 'build/test/core'
     foreach($path in 'src','tests','Cargo.toml','Cargo.lock'){Copy-ReleaseFiles "$tree/$path" "$Destination/test/core/$path"}
@@ -76,34 +76,36 @@ function New-CoreTestBundle([string]$ProjectRoot,[string]$Destination,[object[]]
     foreach($directory in $Binaries.Path | ForEach-Object {Split-Path $_ -Parent} | Sort-Object -Unique){
         foreach($file in Get-ChildItem -LiteralPath $directory -Filter *.dll){Copy-ReleaseFiles $file.FullName "$Destination/test/core/target/release/deps/$($file.Name)"}
     }
-    $names=Get-CoreTestNames $ProjectRoot
-    if(@($rows).Count -ne $names.Count -or @(Compare-Object $names @($rows.name)).Count){throw 'Cargo did not prepare the complete upstream core inventory.'}
-    $record=[ordered]@{schema=1;commit=(& git -C $ProjectRoot rev-parse HEAD);source_fingerprint=(Get-CoreSourceFingerprint $ProjectRoot);
+    $names=if($DiagnosticNames){@($DiagnosticNames)}else{@(Get-CoreTestNames $ProjectRoot)}
+    if(@($rows).Count -ne @($names).Count -or @(Compare-Object @($names) @($rows.name)).Count){throw 'Cargo did not prepare the assigned Core inventory.'}
+    $record=[ordered]@{schema=if($DiagnosticNames){'diagnostic-1'}else{1};commit=(& git -C $ProjectRoot rev-parse HEAD);source_fingerprint=(Get-CoreSourceFingerprint $ProjectRoot);
         toolchain=$env:SHANJIE_RELEASE_TOOLCHAIN_IDENTITY;
-        source_key=$SourceKey;manifest_directory=$tree;skip_arguments=$SkipArguments;binaries=$rows;shards=@(Get-CoreShardPlan $names);
+        source_key=$SourceKey;manifest_directory=$tree;skip_arguments=$SkipArguments;binaries=$rows;shards=@(if(!$DiagnosticNames){Get-CoreShardPlan $names});
         files=(Get-RelativeFileEntries -Root $Destination -Paths @('test') -RequirePaths)}
     $record | ConvertTo-Json -Depth 12 | Set-Content "$Destination/bundle.json" -Encoding utf8NoBOM
 }
 
-function Assert-CoreTestBundle([string]$ProjectRoot,[string]$BundleRoot) {
+function Assert-CoreTestBundle([string]$ProjectRoot,[string]$BundleRoot,[string[]]$DiagnosticNames) {
     $record=Get-Content "$BundleRoot/bundle.json" -Raw | ConvertFrom-Json -AsHashtable
-    if($record.schema -ne 1 -or $record.commit -cne (& git -C $ProjectRoot rev-parse HEAD) -or
+    $schema=if($DiagnosticNames){'diagnostic-1'}else{1}
+    if($record.schema -cne $schema -or $record.commit -cne (& git -C $ProjectRoot rev-parse HEAD) -or
         $record.source_fingerprint -cne (Get-CoreSourceFingerprint $ProjectRoot)){throw 'Core test artifact has stale or inconsistent source fingerprints.'}
-    Assert-CoreShardPlan (Get-CoreTestNames $ProjectRoot) $record.shards
+    $names=if($DiagnosticNames){@($DiagnosticNames)}else{@(Get-CoreTestNames $ProjectRoot)}
+    if(!$DiagnosticNames){Assert-CoreShardPlan $names $record.shards}
     $files=Get-RelativeFileEntries -Root $BundleRoot -Paths @('test') -RequirePaths
     Assert-ReleaseFileMap $record.files $files 'Core executables, models, fixtures and generated sources'
     foreach($binary in $record.binaries){
         if(!$record.files.ContainsKey($binary.executable) -or !$binary.cases.Count){throw 'Core executable inventory is incomplete.'}
     }
-    if(@(Compare-Object (Get-CoreTestNames $ProjectRoot) @($record.binaries.name)).Count){throw 'Core binary inventory differs from the pinned upstream suite.'}
+    if($record.binaries.Count -ne @($names).Count -or @(Compare-Object @($names) @($record.binaries.name)).Count){throw 'Core binary inventory differs from the sealed assignment.'}
     $record
 }
 
-function Invoke-CoreTestShard([string]$ProjectRoot,$Snapshot,[string]$Shard,[string]$OutputDirectory,[string[]]$CiTests,[switch]$DiagnosticRun,[string[]]$PriorPassed=@()) {
+function Invoke-CoreTestShard([string]$ProjectRoot,$Snapshot,[string]$Shard,[string]$OutputDirectory,[string[]]$CiTests,[switch]$DiagnosticRun) {
     if($DiagnosticRun -and (!$CiTests -or $env:GITHUB_ACTIONS -ne 'true')){throw 'Core diagnostics require a sealed CI assignment.'}
-    if($PriorPassed.Count -and !$DiagnosticRun){throw 'Diagnostic progress cannot authorize release evidence.'}
     $bundleRoot=Join-Path $Snapshot.root 'core-tests'
-    $bundle=Assert-CoreTestBundle $ProjectRoot $bundleRoot
+    $diagnosticNames=if($DiagnosticRun -and $Snapshot.diagnostic){$CiTests}
+    $bundle=Assert-CoreTestBundle $ProjectRoot $bundleRoot -DiagnosticNames $diagnosticNames
     # Upstream uses compile-time env!(CARGO_MANIFEST_DIR). Actions checkouts have
     # the same path; refuse a relocated artifact rather than reading other data.
     $tree=Join-Path $ProjectRoot 'build/test/core'
@@ -126,11 +128,6 @@ function Invoke-CoreTestShard([string]$ProjectRoot,$Snapshot,[string]$Shard,[str
     $status='failed'
     try {
         foreach($name in $plan[0].tests){
-            if($DiagnosticRun -and $name -cin $PriorPassed){
-                $rows.Add(@{name=$name;status='prior-pass';executed=$false;reused=$false;evidence_mode='diagnostic-prior'})
-                Write-Host "DIAGNOSTIC prior pass: Core/$name (not executed on current commit)"
-                continue
-            }
             $binary=$bundle.binaries | Where-Object name -ceq $name
             $relative=$binary.executable.Substring('test/'.Length)
             $exe=Join-Path "$ProjectRoot/build/test" $relative

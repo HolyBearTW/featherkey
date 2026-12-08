@@ -7,12 +7,10 @@ param(
     [string]$SnapshotHash,
     [string]$ReuseSourceCommit,
     [switch]$CargoVerbose,
-    [switch]$DiagnosticRun,
-    [string]$ResumeFromRunId
+    [switch]$DiagnosticRun
 )
 $ErrorActionPreference='Stop'
-if($DiagnosticRun -and ($env:GITHUB_ACTIONS -ne 'true' -or $Phase -notin 'Seal','Verify','Shard')){throw 'Diagnostics are restricted to CI Seal/Verify/Shard; no release permit or package.'}
-if($ResumeFromRunId -and (!$DiagnosticRun -or $Phase -ne 'Seal' -or $ResumeFromRunId -notmatch '^[1-9][0-9]*$')){throw 'Invalid diagnostic resume run.'}
+if($DiagnosticRun -and ($env:GITHUB_ACTIONS -ne 'true' -or $Phase -in 'Aggregate','Package')){throw 'Diagnostics cannot authorize release evidence or packaging.'}
 $root=Split-Path $PSScriptRoot -Parent
 Import-Module "$PSScriptRoot/release-support.psm1" -ErrorAction Stop
 Import-Module "$PSScriptRoot/core-shards.psm1" -ErrorAction Stop
@@ -35,7 +33,9 @@ if($Phase -eq 'Build'){
     if($Architecture -eq 'x64'){& "$PSScriptRoot/prepare-licenses.ps1"}
     $triple=if($Architecture -eq 'x64'){'x86_64-pc-windows-msvc'}else{'i686-pc-windows-msvc'}
     $paths=@(if($Architecture -eq 'x64'){'dist'}else{'dist/x86'})+@("windows/target/$triple/release/featherkey_windows.lib","windows/target/$triple/release/shanjie-reliability-check.exe")
-    @{schema=1;architecture=$Architecture;source=$identity;run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;files=(Get-RelativeFileEntries -Root $root -Paths $paths -RequirePaths)} |
+    $compilerEnvironment=if($DiagnosticRun){Get-CiEnvironment "$parallel/$Architecture-environment.json"}
+    @{schema=1;architecture=$Architecture;source=$identity;run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;
+        diagnostic_environment=$compilerEnvironment;files=(Get-RelativeFileEntries -Root $root -Paths $paths -RequirePaths)} |
         ConvertTo-Json -Depth 10 | Set-Content "$parallel/build-$Architecture.json" -Encoding utf8NoBOM
     & python "$PSScriptRoot/release_artifacts.py" pack "$parallel/build-$Architecture.tar" --root $root --paths @paths "build/parallel/build-$Architecture.json"
     if($LASTEXITCODE){throw 'Cannot archive release build inputs.'}
@@ -46,17 +46,20 @@ if($Phase -eq 'Build'){
 }
 if($Phase -eq 'PrepareCore'){
     & "$PSScriptRoot/test-core.ps1" -PrepareOnly -BundleRoot "$parallel/core-bundle"
+    if($DiagnosticRun){$null=Get-CiEnvironment "$parallel/core-bundle/build-environment.json"}
     & python "$PSScriptRoot/release_artifacts.py" pack "$parallel/core-bundle.tar" --root $parallel --paths core-bundle
     if($LASTEXITCODE){throw 'Cannot archive prepared core tests.'}
     return
 }
 if($Phase -eq 'Seal'){
+    $compilerEnvironments=@{}
     foreach($arch in 'x64','x86'){
         $receipt=Get-Content "$parallel/build-$arch.json" -Raw | ConvertFrom-Json -AsHashtable
         if($receipt.schema -ne 1 -or $receipt.architecture -cne $arch -or $receipt.source.commit -cne $identity.commit -or
             $receipt.source.version -cne $identity.version -or !$receipt.source.clean -or !(Test-SameRunEvidence $receipt.run_id $receipt.run_attempt)){throw 'Build artifacts belong to another commit/version/run.'}
         $files=Get-RelativeFileEntries -Root $root -Paths @($receipt.files.Keys) -RequirePaths
         Assert-ReleaseFileMap $receipt.files $files "Build $arch artifact"
+        $compilerEnvironments[$arch]=$receipt.diagnostic_environment
     }
     $reuseRoot=$null
     if(!$DiagnosticRun -and $ReuseSourceCommit -and $env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/main'){
@@ -73,10 +76,9 @@ if($Phase -eq 'Seal'){
     if($DiagnosticRun){
         $control=Join-Path $parallel 'diagnostic-control'
         $null=New-Item -ItemType Directory -Path $control -Force
-        Copy-Item "$parallel/ci-plan.json" "$control/plan.json"
-        $priorArgs=@()
-        if($ResumeFromRunId){$priorArgs=@('--run-id',$ResumeFromRunId)}
-        & python "$PSScriptRoot/diagnostic_progress.py" prior --output "$control/prior.json" @priorArgs
+        $compilerEnvironments.core=Get-Content "$($snapshot.root)/core-tests/build-environment.json" -Raw | ConvertFrom-Json -AsHashtable
+        $compilerEnvironments | ConvertTo-Json -Depth 10 | Set-Content "$control/build-environments.json" -Encoding utf8NoBOM
+        & python "$PSScriptRoot/diagnostic_progress.py" bind --catalog "$parallel/ci-plan.json" --control $control
         if($LASTEXITCODE){throw 'Cannot prepare diagnostic progress.'}
         $bootstrap="build/reports/diagnostic-$snapshotId/verify-bootstrap"
         try {
@@ -106,17 +108,13 @@ if(!(Test-SameRunEvidence $plan.source.run_id $plan.source.run_attempt)){throw '
 $evidence=Join-Path $root "build/reports/release-parallel-$SnapshotId"
 if($DiagnosticRun){
     $evidence=Join-Path $root "build/reports/diagnostic-$SnapshotId"
-    $priorFile=Join-Path $parallel 'diagnostic-control/prior.json'
-    if(!(Test-Path -LiteralPath $priorFile)){throw 'Missing diagnostic progress file.'}
     if($Phase -eq 'Verify'){
-        & "$PSScriptRoot/test.ps1" -Level RELEASE -BaseRef HEAD -CiSafe -ReleaseVerify -Architecture $Architecture -SnapshotId $SnapshotId -SnapshotHash $SnapshotHash -ReportDirectory "$evidence/verify-$Shard" -CiPartition $Shard -DiagnosticRun -FailurePolicy continue -DiagnosticPrior $priorFile
+        & "$PSScriptRoot/test.ps1" -Level RELEASE -BaseRef HEAD -CiSafe -ReleaseVerify -Architecture $Architecture -SnapshotId $SnapshotId -SnapshotHash $SnapshotHash -ReportDirectory "$evidence/verify-$Shard" -CiPartition $Shard -DiagnosticRun -FailurePolicy continue
         return
     }
     $assignment=@($plan.core|Where-Object id -CEQ $Shard)
     if($assignment.Count -ne 1 -or !$assignment[0].tests.Count){throw 'Core partition has no sealed test assignment.'}
-    $prior=Get-Content -LiteralPath $priorFile -Raw | ConvertFrom-Json -AsHashtable
-    $priorNames=@($prior.passed | Where-Object preset -CEQ 'core' | ForEach-Object name)
-    Invoke-CoreTestShard $root $snapshot $Shard "$evidence/core/$Shard" $assignment[0].tests -DiagnosticRun -PriorPassed $priorNames
+    Invoke-CoreTestShard $root $snapshot $Shard "$evidence/core/$Shard" $assignment[0].tests -DiagnosticRun
     return
 }
 if($Phase -eq 'Verify'){

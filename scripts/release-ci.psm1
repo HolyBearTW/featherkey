@@ -9,7 +9,7 @@ function Get-CiEnvironment([string]$Path) {
     Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable
 }
 
-function New-CiPlan([string]$ProjectRoot,$Identity,[string]$SnapshotId,[string]$BundleRoot,[string]$ReuseRoot,[string]$Directory) {
+function New-CiPlan([string]$ProjectRoot,$Identity,[string]$SnapshotId,[string]$BundleRoot,[string]$ReuseRoot,[string]$Directory,[string[]]$DiagnosticCoreNames) {
     $inventories=@{}
     foreach($arch in 'x64','x86'){
         $preset="windows-$arch"
@@ -36,7 +36,10 @@ function New-CiPlan([string]$ProjectRoot,$Identity,[string]$SnapshotId,[string]$
     & python -c 'import sys;sys.path.insert(0,sys.argv[1]);import release_evidence;print(release_evidence.local_fingerprint(sys.argv[2]))' $PSScriptRoot $ProjectRoot | Set-Content "$Directory/input-fingerprint.txt" -Encoding utf8NoBOM
     if($LASTEXITCODE){throw 'Cannot fingerprint product and test inputs.'}
     $source.test_input_fingerprint=(Get-Content "$Directory/input-fingerprint.txt" -Raw).Trim()
-    @{inventories=$inventories;source=$source;bundle=(Get-Content "$BundleRoot/bundle.json" -Raw|ConvertFrom-Json);reused_core=$reused;validation_environment=$environment} |
+    $bundle=if($DiagnosticCoreNames){@{binaries=@($DiagnosticCoreNames | ForEach-Object {@{name=$_}})}}else{
+        Get-Content "$BundleRoot/bundle.json" -Raw | ConvertFrom-Json
+    }
+    @{inventories=$inventories;source=$source;bundle=$bundle;reused_core=$reused;validation_environment=$environment} |
         ConvertTo-Json -Depth 30 | Set-Content $inputPath -Encoding utf8NoBOM
     & python "$PSScriptRoot/release_ci.py" plan --input $inputPath --output "$Directory/ci-plan.json" | Out-Host
     if($LASTEXITCODE){throw 'Cannot create a complete CI partition plan.'}
@@ -57,4 +60,4 @@ function Complete-CiTestReport($Snapshot,[string]$Directory,[string]$Partition) 
     if($LASTEXITCODE){throw 'Could not seal per-test CI evidence.'}
 }
 
-Export-ModuleMember -Function New-CiPlan,Get-CiSelection,Complete-CiTestReport
+Export-ModuleMember -Function New-CiPlan,Get-CiEnvironment,Get-CiSelection,Complete-CiTestReport
