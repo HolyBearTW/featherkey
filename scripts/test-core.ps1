@@ -184,7 +184,8 @@ if($Shard){
     return
 }
 if($PrepareOnly -and ($Tests -or $NoUnitTests -or !$BundleRoot)){throw 'PrepareOnly requires a destination and the complete core suite, including library tests.'}
-if($env:SHANJIE_TEST_LEVEL -in 'FULL','RELEASE'){$Rerun=$true;$ReuseHeavyResults=$false}
+# AFFECTED and FULL reuse a passing result for the same core, data and models; RELEASE always runs the assertions.
+if($env:SHANJIE_TEST_LEVEL -eq 'RELEASE'){$Rerun=$true;$ReuseHeavyResults=$false}
 if(!$RuntimeRoot){$RuntimeRoot=Join-Path $root 'dist'}
 . "$PSScriptRoot/export-upstream.ps1"
 . "$PSScriptRoot/preserve-output.ps1"
