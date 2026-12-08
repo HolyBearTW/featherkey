@@ -24,7 +24,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: release
+  # Diagnostics never publish and may run alongside one another and release acceptance.
+  group: ${{ (github.event_name == 'workflow_dispatch' && inputs.mode == 'diagnose' && 'release-diagnose') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'resume' && 'release-resume') || 'release' }}
   cancel-in-progress: false
 
 jobs:
