@@ -48,7 +48,17 @@ foreach($file in 'Cargo.toml','Cargo.lock','src/lib.rs','tests/fixture.rs'){[IO.
 $binaries=@(foreach($name in $names){
     $exe=Join-Path $compiled "$name.cmd"
     $output=if($name -eq 'core'){
-        "echo running 3 tests`r`necho test sample ... ok`r`necho test expected_panic - should panic ... ok`r`necho test optional_case ... ignored, synthetic optional test`r`necho test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out`r`n"
+        @(
+            'echo running 3 tests'
+            'echo test sample ... ok'
+            'echo running 1 test'
+            'echo test expected_panic - should panic ... ok'
+            'echo test sample ... ok'
+            'echo test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out'
+            'echo test optional_case ... ignored, synthetic optional test'
+            'echo test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out'
+            ''
+        ) -join "`r`n"
     }else{"echo running 1 test`r`necho test sample ... ok`r`necho test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`r`n"}
     $listing="echo sample: test`r`n"+$(if($name -eq 'core'){"echo expected_panic: test`r`necho optional_case: test`r`n"})
     [IO.File]::WriteAllText($exe,"@echo off`r`nif `"%1`"==`"--list`" goto list`r`nif `"%SHANJIE_SYNTHETIC_CORE_FAIL%`"==`"$name`" exit /b 1`r`n${output}exit /b 0`r`n:list`r`n${listing}exit /b 0`r`n")
@@ -97,6 +107,9 @@ $coreLogOriginal=[IO.File]::ReadAllText($coreLogPath)
 foreach($invalidLog in @(
     $coreLogOriginal.Replace("test expected_panic - should panic ... ok`r`n",''),
     $coreLogOriginal.Replace('test expected_panic - should panic ... ok','test expected_panic - should panic ... FAILED'),
+    $coreLogOriginal.Replace('test result: ok. 2 passed; 0 failed;', 'test result: FAILED. 1 passed; 1 failed;'),
+    $coreLogOriginal.Replace('test result: ok. 2 passed; 0 failed;', 'test result: ok. 1 passed; 0 failed;'),
+    $coreLogOriginal.Replace('test optional_case', "test sample ... ok`r`ntest optional_case"),
     ($coreLogOriginal+"test expected_panic - should panic ... ok`r`n")
 )){
     try{
@@ -105,7 +118,7 @@ foreach($invalidLog in @(
         $shareReceipt | ConvertTo-Json -Depth 12 | Set-Content $shareReceiptPath -Encoding utf8NoBOM
         $rejected=$false
         try{Assert-CoreShardEvidence $FixtureRoot $snapshot $coreEvidence *> $null}catch{$rejected=$true}
-        if(!$rejected){throw 'Missing, failed or duplicated expected-panic assertions must reject shard evidence.'}
+        if(!$rejected){throw 'Invalid Core assertion logs must reject shard evidence.'}
     }finally{
         [IO.File]::WriteAllText($coreLogPath,$coreLogOriginal)
         [IO.File]::WriteAllText($shareReceiptPath,$shareReceiptOriginal)

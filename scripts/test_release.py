@@ -1084,7 +1084,8 @@ class PartitionedReleaseTests(unittest.TestCase):
         self.identity = dict(commit='1'*40,version='0.16.1-beta.2',snapshot_id=self.snapshot.name,
                              run_id='123',run_attempt='2',test_input_fingerprint='c'*64)
         suite=sorted(ci.core_suite_names())
-        self.bundle = dict(binaries=[dict(name=n, executable=f'test/{n}.exe', cases=['pass']) for n in suite],
+        self.bundle = dict(binaries=[dict(name=n, executable=f'test/{n}.exe',
+                                          cases=['pass','parent_case'] if n=='core' else ['pass']) for n in suite],
                            files={f'test/{n}.exe': ev.sha256(n.encode()) for n in suite},
                            skip_arguments=['--skip','platform_exception'],commit=self.identity['commit'])
         x64 = [self.row(n, 'ci;fast;full') for n in ci.FAST]
@@ -1187,6 +1188,11 @@ class PartitionedReleaseTests(unittest.TestCase):
                 stdout=f'{name}.txt'
                 stderr=f'{name}.err'
                 log=b'test pass ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n'
+                if name == 'core':
+                    log = (b'running 2 tests\ntest pass ... ok\n'
+                           b'running 1 test\ntest parent_case ... ok\ntest pass ... ok\n'
+                           b'test result: ok. 1 passed; 0 failed; 0 ignored;\n'
+                           b'test result: ok. 2 passed; 0 failed; 0 ignored;\n')
                 (folder/stdout).write_bytes(log)
                 (folder/stderr).write_bytes(b'')
                 threads=1 if name in ci.LATENCY_ORDER else 4
@@ -1235,6 +1241,7 @@ class PartitionedReleaseTests(unittest.TestCase):
 
     def test_aggregate_refuses_missing_duplicate_wrong_snapshot_attempt_and_changed_log(self):
         report=self.write_evidence()
+        self.assertIn('core',ci.check_core(self.snapshot,self.evidence/'core',self.snapshot_hash))
         self.verify(report)
         for defect in ('missing','duplicate','wrong_attempt','wrong_snapshot','missing_subcase','forged_core_mode'):
             bad=copy.deepcopy(report)

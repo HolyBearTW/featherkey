@@ -1,5 +1,12 @@
 Import-Module "$PSScriptRoot/test-support.psm1" -ErrorAction Stop
 
+$script:CoreTestSummaryPattern = [regex]'(?m)^test result: (?<status>ok|FAILED)\. (?<passed>\d+) passed; (?<failed>\d+) failed; (?<ignored>\d+) ignored;'
+
+function Test-CoreTestSummary([Text.RegularExpressions.Match]$Summary, [int]$CaseCount) {
+    $null -ne $Summary -and $Summary.Groups['status'].Value -ceq 'ok' -and $Summary.Groups['failed'].Value -ceq '0' -and
+        ([int]$Summary.Groups['passed'].Value + [int]$Summary.Groups['ignored'].Value) -eq $CaseCount
+}
+
 function Get-CoreTestNames([string]$ProjectRoot) {
     @(@('core') + @(Get-ChildItem "$ProjectRoot/upstream/shanjie/core/tests" -Filter *.rs | ForEach-Object BaseName) | Sort-Object -Unique)
 }
@@ -139,8 +146,9 @@ function Invoke-CoreTestShard([string]$ProjectRoot,$Snapshot,[string]$Shard,[str
                 $exit=$process.ExitCode
             } finally {$process.Dispose()}
             $log=[IO.File]::ReadAllText($stdout)
-            $summary=[regex]::Match($log,'test result: ok\. (\d+) passed; 0 failed; (\d+) ignored;')
-            $passed=($exit -eq 0 -and $summary.Success -and ([int]$summary.Groups[1].Value+[int]$summary.Groups[2].Value) -eq $binary.cases.Count)
+            # Tests that spawn libtest subprocesses can emit summaries before the parent result.
+            $summary=$script:CoreTestSummaryPattern.Matches($log)[-1]
+            $passed=($exit -eq 0 -and (Test-CoreTestSummary $summary $binary.cases.Count))
             $rows.Add(@{name=$name;status=if($passed){'passed'}else{'failed'};exit_code=$exit;executed=$true;reused=$false;
                 evidence_mode='executed';
                 duration_seconds=$watch.Elapsed.TotalSeconds;threads=$threads;processes=1;arguments=$arguments;executable_sha256=$bundle.files[$binary.executable];
@@ -185,11 +193,21 @@ function Assert-CoreShardEvidence([string]$ProjectRoot,$Snapshot,[string]$Eviden
                 if([IO.Path]::GetFileName($result[$stream]) -cne $result[$stream] -or (Get-FileHash $file).Hash.ToLowerInvariant() -cne $result["${stream}_sha256"]){throw 'Core shard test log is missing or changed.'}
             }
             $log=Get-Content (Join-Path $matches[0].DirectoryName $result.stdout) -Raw
-            $summary=[regex]::Match($log,'test result: ok\. (\d+) passed; 0 failed; (\d+) ignored;')
-            if(!$summary.Success -or ([int]$summary.Groups[1].Value+[int]$summary.Groups[2].Value) -ne $binary.cases.Count){throw 'Core assertion log coverage is incomplete.'}
-            foreach($case in $binary.cases){
-                if([regex]::Matches($log,('(?m)^test '+[regex]::Escape($case)+'(?: - should panic)? \.\.\. (ok|ignored(?:, [^\r\n]*)?)\r?$')).Count -ne 1){throw "Missing or duplicated core assertion log: $($result.name)/$case"}
+            $summaries=$script:CoreTestSummaryPattern.Matches($log)
+            $summary=$summaries[-1]
+            if(!(Test-CoreTestSummary $summary $binary.cases.Count)){throw 'Core assertion log coverage is incomplete.'}
+            # Child output interleaves with parent test lines. Each reported child case can account for one extra line.
+            $childCases=0
+            foreach($child in $summaries | Select-Object -SkipLast 1){
+                $childCases += [int]$child.Groups['passed'].Value + [int]$child.Groups['ignored'].Value
             }
+            $loggedCases=0
+            foreach($case in $binary.cases){
+                $caseLines=[regex]::Matches($log,('(?m)^test '+[regex]::Escape($case)+'(?: - should panic)? \.\.\. (ok|ignored(?:, [^\r\n]*)?)\r?$'))
+                if(!$caseLines.Count -or $caseLines[-1].Index -gt $summary.Index){throw "Missing or out-of-order Core assertion log: $($result.name)/$case"}
+                $loggedCases += $caseLines.Count
+            }
+            if($loggedCases -gt $binary.cases.Count + $childCases){throw "Duplicate Core assertions exceed child test results: $($result.name)"}
             Write-Host ("Verified {0}/{1}: {2:F1}s, executable {3}" -f $plan.id,$result.name,$result.duration_seconds,$result.executable_sha256)
         }
     }
