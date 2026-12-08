@@ -1,6 +1,6 @@
 """Versioned CI partition plan and evidence ledger. Never authorizes local schema 4."""
 from __future__ import annotations
-import argparse, copy, functools, hashlib, json, pathlib, re
+import argparse, copy, functools, hashlib, json, pathlib
 import xml.etree.ElementTree as ET
 import release_evidence as evidence
 
@@ -463,11 +463,7 @@ def validate_coverage(plan, report, read, bundle, snapshot_hash, bundle_hash, so
                 if evidence.sha256(data)!=row[stream+'_sha256']:raise ValueError('Core assertion log changed')
             log=read(path.rsplit('/',1)[0]+'/'+row['stdout']).decode('utf-8-sig')
             binary=next(b for b in bundle['binaries'] if b['name']==row['name'])
-            summary=re.search(r'test result: ok\. (\d+) passed; 0 failed; (\d+) ignored;',log)
-            if not summary or int(summary[1])+int(summary[2])!=len(binary['cases']):raise ValueError('Core assertion count is incomplete')
-            for name in binary['cases']:
-                if len(re.findall(r'(?m)^test '+re.escape(name)+r'(?: - should panic)? \.\.\. (?:ok|ignored(?:, [^\r\n]*)?)\r?$',log))!=1:
-                    raise ValueError('Missing or duplicate Core assertion')
+            evidence.validate_core_log(log,binary['cases'])
         receipts[group]=receipt
     core=validate_core_results(plan,bundle,receipts,snapshot_hash,bundle_hash,source)
     if report['ci']['core_evidence']!=core:raise ValueError('Aggregate Core ledger differs from original evidence')
@@ -524,10 +520,7 @@ def check_core(snapshot_root, evidence_root, snapshot_hash):
                 raw=(path.parent/name).read_bytes()
                 if evidence.sha256(raw)!=result[stream+'_sha256']:raise ValueError('Core log hash differs')
                 if stream=='stdout':log=raw.decode('utf-8-sig')
-            summary=re.search(r'test result: ok\. (\d+) passed; 0 failed; (\d+) ignored;',log)
-            if not summary or int(summary[1])+int(summary[2])!=len(binary['cases']):raise ValueError('Core assertions did not all pass')
-            for case in binary['cases']:
-                if len(re.findall(r'(?m)^test '+re.escape(case)+r'(?: - should panic)? \.\.\. (?:ok|ignored(?:, [^\r\n]*)?)\r?$',log))!=1:raise ValueError('Core assertion missing or duplicated')
+            evidence.validate_core_log(log,binary['cases'])
         receipts[row['shard']]=row
     return validate_core_results(plan,bundle,receipts,snapshot_hash,evidence.sha256(bundle_bytes),load_source(snapshot_root))
 

@@ -24,7 +24,7 @@ try {
   $exe="$root/windows/target/$target/release/shanjie-reliability-check.exe"
   if($env:SHANJIE_RELEASE_SNAPSHOT_ID){
    Import-Module "$PSScriptRoot/release-support.psm1" -ErrorAction Stop
-   $seal=Get-ReleaseSnapshot $root $env:SHANJIE_RELEASE_SNAPSHOT_ID $env:SHANJIE_RELEASE_SNAPSHOT_SHA256
+   $seal=Get-ReleaseSnapshot $root $env:SHANJIE_RELEASE_SNAPSHOT_ID $env:SHANJIE_RELEASE_SNAPSHOT_SHA256 -AllowDiagnostic:($env:SHANJIE_DIAGNOSTIC_RUN -eq '1')
    $sealedProbe=Join-Path $seal.root "native/$arch/shanjie-reliability-check.exe"
    if(Test-Path -LiteralPath $sealedProbe){$exe=$sealedProbe}
   }

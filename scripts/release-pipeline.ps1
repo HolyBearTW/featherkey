@@ -6,9 +6,11 @@ param(
     [string]$SnapshotId,
     [string]$SnapshotHash,
     [string]$ReuseSourceCommit,
-    [switch]$CargoVerbose
+    [switch]$CargoVerbose,
+    [switch]$DiagnosticRun
 )
 $ErrorActionPreference='Stop'
+if($DiagnosticRun -and ($env:GITHUB_ACTIONS -ne 'true' -or $Phase -in 'Aggregate','Package')){throw 'Diagnostics cannot authorize release evidence or packaging.'}
 $root=Split-Path $PSScriptRoot -Parent
 Import-Module "$PSScriptRoot/release-support.psm1" -ErrorAction Stop
 Import-Module "$PSScriptRoot/core-shards.psm1" -ErrorAction Stop
@@ -31,7 +33,9 @@ if($Phase -eq 'Build'){
     if($Architecture -eq 'x64'){& "$PSScriptRoot/prepare-licenses.ps1"}
     $triple=if($Architecture -eq 'x64'){'x86_64-pc-windows-msvc'}else{'i686-pc-windows-msvc'}
     $paths=@(if($Architecture -eq 'x64'){'dist'}else{'dist/x86'})+@("windows/target/$triple/release/featherkey_windows.lib","windows/target/$triple/release/shanjie-reliability-check.exe")
-    @{schema=1;architecture=$Architecture;source=$identity;run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;files=(Get-RelativeFileEntries -Root $root -Paths $paths -RequirePaths)} |
+    $compilerEnvironment=if($DiagnosticRun){Get-CiEnvironment "$parallel/$Architecture-environment.json"}
+    @{schema=1;architecture=$Architecture;source=$identity;run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;
+        diagnostic_environment=$compilerEnvironment;files=(Get-RelativeFileEntries -Root $root -Paths $paths -RequirePaths)} |
         ConvertTo-Json -Depth 10 | Set-Content "$parallel/build-$Architecture.json" -Encoding utf8NoBOM
     & python "$PSScriptRoot/release_artifacts.py" pack "$parallel/build-$Architecture.tar" --root $root --paths @paths "build/parallel/build-$Architecture.json"
     if($LASTEXITCODE){throw 'Cannot archive release build inputs.'}
@@ -42,20 +46,23 @@ if($Phase -eq 'Build'){
 }
 if($Phase -eq 'PrepareCore'){
     & "$PSScriptRoot/test-core.ps1" -PrepareOnly -BundleRoot "$parallel/core-bundle"
+    if($DiagnosticRun){$null=Get-CiEnvironment "$parallel/core-bundle/build-environment.json"}
     & python "$PSScriptRoot/release_artifacts.py" pack "$parallel/core-bundle.tar" --root $parallel --paths core-bundle
     if($LASTEXITCODE){throw 'Cannot archive prepared core tests.'}
     return
 }
 if($Phase -eq 'Seal'){
+    $compilerEnvironments=@{}
     foreach($arch in 'x64','x86'){
         $receipt=Get-Content "$parallel/build-$arch.json" -Raw | ConvertFrom-Json -AsHashtable
         if($receipt.schema -ne 1 -or $receipt.architecture -cne $arch -or $receipt.source.commit -cne $identity.commit -or
             $receipt.source.version -cne $identity.version -or !$receipt.source.clean -or !(Test-SameRunEvidence $receipt.run_id $receipt.run_attempt)){throw 'Build artifacts belong to another commit/version/run.'}
         $files=Get-RelativeFileEntries -Root $root -Paths @($receipt.files.Keys) -RequirePaths
         Assert-ReleaseFileMap $receipt.files $files "Build $arch artifact"
+        $compilerEnvironments[$arch]=$receipt.diagnostic_environment
     }
     $reuseRoot=$null
-    if($ReuseSourceCommit -and $env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/main'){
+    if(!$DiagnosticRun -and $ReuseSourceCommit -and $env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/main'){
         & python "$PSScriptRoot/release_evidence.py" prepare --root $root --before $ReuseSourceCommit --bundle "$parallel/core-bundle" --output "$parallel/ci-reuse"
         if($LASTEXITCODE){throw 'Cannot evaluate the optional Release reuse source.'}
         if(Test-Path "$parallel/ci-reuse/source.json"){$reuseRoot="$parallel/ci-reuse"}
@@ -66,9 +73,27 @@ if($Phase -eq 'Seal'){
     # FAST must succeed before the matrix expands. Keeping the x64 mixed tests
     # here reuses the exact Cargo test compilation without transferring binaries.
     $bootstrap="build/reports/release-parallel-$snapshotId/verify-bootstrap"
-    & "$PSScriptRoot/test.ps1" -Level RELEASE -BaseRef HEAD -CiSafe -ReleaseVerify -Architecture x64 -SnapshotId $snapshot.id -SnapshotHash $snapshot.sha256 -ReportDirectory "$root/$bootstrap" -CiPartition bootstrap
-    & python "$PSScriptRoot/release_artifacts.py" pack "$parallel/verify-bootstrap.tar" --root $root --paths $bootstrap
-    if($LASTEXITCODE){throw 'Cannot archive the FAST prerequisite evidence.'}
+    if($DiagnosticRun){
+        $control=Join-Path $parallel 'diagnostic-control'
+        $null=New-Item -ItemType Directory -Path $control -Force
+        $compilerEnvironments.core=Get-Content "$($snapshot.root)/core-tests/build-environment.json" -Raw | ConvertFrom-Json -AsHashtable
+        $compilerEnvironments | ConvertTo-Json -Depth 10 | Set-Content "$control/build-environments.json" -Encoding utf8NoBOM
+        & python "$PSScriptRoot/diagnostic_progress.py" bind --catalog "$parallel/ci-plan.json" --control $control
+        if($LASTEXITCODE){throw 'Cannot prepare diagnostic progress.'}
+        $bootstrap="build/reports/diagnostic-$snapshotId/verify-bootstrap"
+        try {
+            & "$PSScriptRoot/test.ps1" -Level RELEASE -BaseRef HEAD -CiSafe -ReleaseVerify -Architecture x64 -SnapshotId $snapshot.id -SnapshotHash $snapshot.sha256 -ReportDirectory "$root/$bootstrap" -CiPartition bootstrap -DiagnosticRun -FailurePolicy continue
+        } catch {
+            # The snapshot is valid; bootstrap test failures do not cancel independent matrix jobs.
+            $null=New-Item -ItemType Directory -Path "$root/$bootstrap" -Force
+            $_.Exception.Message | Set-Content "$root/$bootstrap/diagnostic-error.txt" -Encoding utf8NoBOM
+            Write-Warning "Diagnostic bootstrap failed: $($_.Exception.Message)"
+        }
+    } else {
+        & "$PSScriptRoot/test.ps1" -Level RELEASE -BaseRef HEAD -CiSafe -ReleaseVerify -Architecture x64 -SnapshotId $snapshot.id -SnapshotHash $snapshot.sha256 -ReportDirectory "$root/$bootstrap" -CiPartition bootstrap
+        & python "$PSScriptRoot/release_artifacts.py" pack "$parallel/verify-bootstrap.tar" --root $root --paths $bootstrap
+        if($LASTEXITCODE){throw 'Cannot archive the FAST prerequisite evidence.'}
+    }
     & python "$PSScriptRoot/release_artifacts.py" pack "$parallel/snapshot.tar" --root "$root/build/release-snapshots" --paths $snapshot.id
     if($LASTEXITCODE){throw 'Cannot archive sealed snapshot.'}
     "snapshot_id=$($snapshot.id)" >> $env:GITHUB_OUTPUT
@@ -81,6 +106,17 @@ if($snapshot.source.commit -cne $identity.commit -or $snapshot.source.version -c
 $plan=Get-Content "$($snapshot.root)/ci-plan.json" -Raw|ConvertFrom-Json -AsHashtable
 if(!(Test-SameRunEvidence $plan.source.run_id $plan.source.run_attempt)){throw 'The sealed plan belongs to a different run or attempt.'}
 $evidence=Join-Path $root "build/reports/release-parallel-$SnapshotId"
+if($DiagnosticRun){
+    $evidence=Join-Path $root "build/reports/diagnostic-$SnapshotId"
+    if($Phase -eq 'Verify'){
+        & "$PSScriptRoot/test.ps1" -Level RELEASE -BaseRef HEAD -CiSafe -ReleaseVerify -Architecture $Architecture -SnapshotId $SnapshotId -SnapshotHash $SnapshotHash -ReportDirectory "$evidence/verify-$Shard" -CiPartition $Shard -DiagnosticRun -FailurePolicy continue
+        return
+    }
+    $assignment=@($plan.core|Where-Object id -CEQ $Shard)
+    if($assignment.Count -ne 1 -or !$assignment[0].tests.Count){throw 'Core partition has no sealed test assignment.'}
+    Invoke-CoreTestShard $root $snapshot $Shard "$evidence/core/$Shard" $assignment[0].tests -DiagnosticRun
+    return
+}
 if($Phase -eq 'Verify'){
     & "$PSScriptRoot/test.ps1" -Level RELEASE -BaseRef HEAD -CiSafe -ReleaseVerify -Architecture $Architecture -SnapshotId $SnapshotId -SnapshotHash $SnapshotHash -ReportDirectory "$evidence/verify-$Shard" -CiPartition $Shard
     & python "$PSScriptRoot/release_artifacts.py" pack "$parallel/verify-$Shard.tar" --root $root --paths "build/reports/release-parallel-$SnapshotId/verify-$Shard"

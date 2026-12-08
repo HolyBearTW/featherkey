@@ -209,7 +209,7 @@ class ReleaseTests(unittest.TestCase):
         windows = (r.ROOT / '.github/workflows/release-windows.yml').read_text(encoding='utf-8')
         self.assertRegex(parent, r'(?m)^      cargo_diagnostics:\n        description: [^\n]+\n        type: boolean\n        default: false$')
         self.assertRegex(windows, r'(?m)^      cargo_diagnostics:\n        description: [^\n]+\n        type: boolean\n        default: false$')
-        call = parent.split('\n  windows:\n', 1)[1].split('\n  publish:\n', 1)[0]
+        call = parent.split('\n  windows:\n', 1)[1].split('\n  resume:\n', 1)[0]
         forwarded = re.search(r"(?m)^      cargo_diagnostics: \$\{\{ github\.event_name == '([^']+)' && inputs\.cargo_diagnostics \}\}$", call)
         self.assertIsNotNone(forwarded)
         build_sections = re.split(r'^  ([a-zA-Z][\w-]*):\n', windows.split('\njobs:\n', 1)[1], flags=re.M)
@@ -218,8 +218,9 @@ class ReleaseTests(unittest.TestCase):
             job = jobs['build-' + arch]
             build = job.split('      - name: Build ', 1)[1].split('\n      - ', 1)[0]
             gate = r"\$\{\{ inputs\.cargo_diagnostics && '([^']+)' \|\| '' \}\}"
+            diagnostic_mode = re.escape("${{ inputs.diagnose && '-DiagnosticRun' || '' }}")
             log = re.search(fr'(?m)^          CARGO_LOG: {gate}$', build)
-            option = re.search(fr'(?m)^        run: pwsh -NoProfile -File scripts/release-pipeline\.ps1 -Phase Build -Architecture {arch} {gate}$', build)
+            option = re.search(fr'(?m)^        run: pwsh -NoProfile -File scripts/release-pipeline\.ps1 -Phase Build -Architecture {arch} {gate} {diagnostic_mode}$', build)
             self.assertIsNotNone(log)
             self.assertIsNotNone(option)
             self.assertNotIn('cargo_diagnostics', job.split('      - name: Build ', 1)[0])
@@ -299,31 +300,36 @@ class ReleaseTests(unittest.TestCase):
             r.main()
         parsed = dict(line.split('=', 1) for line in output_file.read_text(encoding='utf-8').splitlines() if '=' in line)
         return parsed, gh_cls
-    def _eval_parent_workflow(self, run_release, publish_requested, windows_result=None):
+    @staticmethod
+    def _eval_workflow_expression(raw, values):
+        expr = ' '.join(raw.removeprefix('${{').removesuffix('}}').split())
+        expr = expr.replace('always()', 'True')
+        expr = re.sub(r'!(?!=)', ' not ', expr.replace('&&', ' and ').replace('||', ' or '))
+        for key, value in values.items():
+            expr = expr.replace(key, repr(value))
+        return eval(expr.strip(), {'__builtins__': {}}, {})
+
+    def _eval_parent_workflow(self, run_release, publish_requested, windows_result=None, resume_run_id=''):
         parent = (r.ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         sections = re.split(r'^  ([A-Za-z][A-Za-z0-9-]*):\n', parent.split('\njobs:\n', 1)[1], flags=re.M)
         callers = dict(zip(sections[1::2], sections[2::2]))
-        def eval_expr(raw, values):
-            expr = ' '.join(raw.removeprefix('${{').removesuffix('}}').split())
-            expr = expr.replace('always()', 'True')
-            expr = expr.replace('&&', ' and ').replace('||', ' or ').replace('!', ' not ')
-            for key, token in values:
-                expr = expr.replace(key, token)
-            return bool(eval(expr, {'__builtins__': {}}, {}))
         win_if = re.search(r'^    if: (.+)$', callers['windows'], re.M)[1].strip()
+        resume_if = re.search(r'^    if: (.+)$', callers['resume'], re.M)[1].strip()
         pub_if = callers['publish'].split('    if: >-\n', 1)[1].split('\n    runs-on:', 1)[0].strip()
-        run_str = "'true'" if run_release else "'false'"
-        win_runs = eval_expr(win_if, [("needs.release.outputs.run_release", run_str)])
+        planned = {"needs.release.outputs.run_release": 'true' if run_release else 'false',
+                   "needs.release.outputs.resume_from_run_id": resume_run_id}
+        win_runs = self._eval_workflow_expression(win_if, planned)
+        resume_runs = self._eval_workflow_expression(resume_if, planned)
         actual_win_result = windows_result if windows_result is not None else ('success' if win_runs else 'skipped')
         # Skipped reusable workflows emit empty strings for all outputs in GitHub Actions.
-        win_out_run = ("'true'" if run_release else "'false'") if actual_win_result == 'success' else "''"
-        win_out_pub = ("'true'" if publish_requested else "'false'") if actual_win_result == 'success' else "''"
-        pub_runs = eval_expr(pub_if, [
-            ("needs.windows.outputs.run_release", win_out_run),
-            ("needs.windows.outputs.publish", win_out_pub),
-            ("needs.windows.result", repr(actual_win_result)),
-        ])
-        return {'windows': win_runs, 'publish': pub_runs}
+        win_out_run = ('true' if run_release else 'false') if actual_win_result == 'success' else ''
+        win_out_pub = ('true' if publish_requested else 'false') if actual_win_result == 'success' else ''
+        pub_runs = self._eval_workflow_expression(pub_if, {
+            "needs.windows.outputs.run_release": win_out_run,
+            "needs.windows.outputs.publish": win_out_pub,
+            "needs.windows.result": actual_win_result,
+        })
+        return {'windows': win_runs, 'resume': resume_runs, 'publish': pub_runs}
     def test_check_assets_does_not_construct_a_github_client(self):
         with mock.patch.object(sys, 'argv', ['release.py', 'check', '--folder', str(self.folder)]), \
              mock.patch.object(r, 'configuration', return_value=self.config), \
@@ -349,8 +355,8 @@ class ReleaseTests(unittest.TestCase):
         parent = (r.ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         sections = re.split(r'^  ([A-Za-z][A-Za-z0-9-]*):\n', parent.split('\njobs:\n', 1)[1], flags=re.M)
         callers = dict(zip(sections[1::2], sections[2::2]))
-        self.assertIn('run_release: ${{ steps.release.outputs.run_release }}', callers['release'])
-        self.assertIn('reason: ${{ steps.release.outputs.reason }}', callers['release'])
+        self.assertIn('run_release: ${{ steps.release.outputs.run_release || steps.resume_source.outputs.run_release }}', callers['release'])
+        self.assertIn('reason: ${{ steps.release.outputs.reason || steps.resume_source.outputs.reason }}', callers['release'])
         self.assertIn('github.event.before', callers['release'])
         self.assertIn('pull-requests: read', callers['release'])
         self.assertIn('actions: read', callers['release'])
@@ -368,6 +374,10 @@ class ReleaseTests(unittest.TestCase):
                     with self.subTest(run_release=run_release, publish=publish_requested, windows=windows_result):
                         flow = self._eval_parent_workflow(run_release, publish_requested, windows_result=windows_result)
                         self.assertEqual(flow['publish'], run_release and publish_requested and windows_result == 'success')
+        self.assertEqual(self._eval_parent_workflow(True, True, resume_run_id='12'),
+                         {'windows': False, 'resume': True, 'publish': False})
+        self.assertEqual(self._eval_parent_workflow(False, False, resume_run_id='12'),
+                         {'windows': False, 'resume': False, 'publish': False})
         windows = (r.ROOT / '.github/workflows/release-windows.yml').read_text(encoding='utf-8').split('\njobs:\n', 1)[0]
         self.assertIn('jobs.package.outputs.artifact_name', windows)
         self.assertIn('jobs.package.outputs.run_release', windows)
@@ -552,7 +562,7 @@ class ReleaseTests(unittest.TestCase):
         })
         self.assertEqual(
             self._eval_parent_workflow(True, True),
-            {'windows': True, 'publish': True},
+            {'windows': True, 'resume': False, 'publish': True},
         )
     def test_new_version_direct_push_cannot_publish_without_merged_pr_source(self):
         before='6'*40
@@ -596,7 +606,7 @@ class ReleaseTests(unittest.TestCase):
         })
         self.assertEqual(
             self._eval_parent_workflow(True, False),
-            {'windows': True, 'publish': False},
+            {'windows': True, 'resume': False, 'publish': False},
         )
     def test_manual_publish_on_published_tag_does_not_rerun_release(self):
         repo = self.folder / 'manual-publish-existing'
@@ -689,7 +699,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('fromJSON(needs.seal.outputs.matrix)', jobs['CTest'])
         self.assertIn('max-parallel: 12', jobs['CTest'])
         self.assertIn('Upload FAST and x64 Cargo group evidence', jobs['seal'])
-        self.assertIn('fail-fast: true', jobs['CTest'])
+        self.assertIn('fail-fast: ${{ !inputs.diagnose }}', jobs['CTest'])
+        self.assertIn('if: ${{ !inputs.diagnose }}', jobs['aggregate'])
+        self.assertIn('if: ${{ !inputs.diagnose }}', jobs['package'])
         self.assertIn("matrix.phase == 'Core' && 'Shard' || 'Verify'", jobs['CTest'])
         self.assertEqual(dependencies['aggregate'], ['CTest'])
         self.assertFalse(any(name.startswith('z-linux') for name in jobs))
@@ -821,7 +833,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
         for shard in shards:
             rows = []
             for name in shard['tests']:
-                stdout = f'test {name}::case ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n'.encode()
+                stdout = f'test {name}::case ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'.encode()
                 self.files[f'{prefix}/core/{shard["id"]}/{name}.txt'] = stdout
                 self.files[f'{prefix}/core/{shard["id"]}/{name}.err'] = b''
                 threads = 1 if name.startswith(('engine_lm','engine_replay','engine_newword')) else 4
@@ -987,7 +999,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
                     elif case=='core_count':receipt['results']=[]
                     else:
                         log=key.rsplit('/',1)[0]+'/'+receipt['results'][0]['stdout']
-                        self.files[log]=b'test result: ok. 1 passed; 0 failed; 0 ignored;\n'
+                        self.files[log]=b'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
                         receipt['results'][0]['stdout_sha256']=ev.sha256(self.files[log])
                     self.files[key]=json.dumps(receipt).encode()
                 self.files[self.report_key]=json.dumps(report).encode();self.repack()
@@ -1081,7 +1093,8 @@ class PartitionedReleaseTests(unittest.TestCase):
         self.identity = dict(commit='1'*40,version='0.16.1-beta.2',snapshot_id=self.snapshot.name,
                              run_id='123',run_attempt='2',test_input_fingerprint='c'*64)
         suite=sorted(ci.core_suite_names())
-        self.bundle = dict(binaries=[dict(name=n, executable=f'test/{n}.exe', cases=['pass']) for n in suite],
+        self.bundle = dict(binaries=[dict(name=n, executable=f'test/{n}.exe',
+                                          cases=['pass','parent_case'] if n=='core' else ['pass']) for n in suite],
                            files={f'test/{n}.exe': ev.sha256(n.encode()) for n in suite},
                            skip_arguments=['--skip','platform_exception'],commit=self.identity['commit'])
         x64 = [self.row(n, 'ci;fast;full') for n in ci.FAST]
@@ -1183,7 +1196,15 @@ class PartitionedReleaseTests(unittest.TestCase):
             for name in part['tests']:
                 stdout=f'{name}.txt'
                 stderr=f'{name}.err'
-                log=b'test pass ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n'
+                log=b'test pass ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
+                if name == 'core':
+                    log = (b'running 2 tests\ntest pass ... ok\n'
+                           b'running 1 test\ntest parent_case ... ok\n'
+                           b'running 1 test\ntest pass ... ok\n'
+                           b'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out\n'
+                           b'test pass ... ok\n'
+                           b'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out\n'
+                           b'test result: ok. 2 passed; 0 failed; 0 ignored; 1 measured; 1 filtered out\n')
                 (folder/stdout).write_bytes(log)
                 (folder/stderr).write_bytes(b'')
                 threads=1 if name in ci.LATENCY_ORDER else 4
@@ -1232,6 +1253,7 @@ class PartitionedReleaseTests(unittest.TestCase):
 
     def test_aggregate_refuses_missing_duplicate_wrong_snapshot_attempt_and_changed_log(self):
         report=self.write_evidence()
+        self.assertIn('core',ci.check_core(self.snapshot,self.evidence/'core',self.snapshot_hash))
         self.verify(report)
         for defect in ('missing','duplicate','wrong_attempt','wrong_snapshot','missing_subcase','forged_core_mode'):
             bad=copy.deepcopy(report)

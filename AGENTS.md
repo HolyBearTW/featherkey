@@ -31,7 +31,7 @@
 - PR 與 issue 的標題、內文、留言盡量用繁體中文；程式碼、檔名與專有名詞可保留原文，commit 訊息仍用英文。
 - PR 標題格式 `type: 說明`（`type` 保留英文），內文用 [PR 模板](.github/pull_request_template.md)，關聯 issue 寫 `Closes #N`。同一目的的連續改動可以放在同一個 PR，彼此無關的改動一定要拆開；功能與修正的 PR 不改版本號，發布另開升版 PR（見下方「版本號」）。
 - PR 要先跟上最新 `main`（rebase 或 merge 都可以），並依下方「驗證」表跑過該跑的項目後再開；沒跑的在 PR 裡寫明。
-- PR 的 `ci.yml` 與手動 `workflow_dispatch` 固定執行 `CI` 集合：上游資料、core overlay、shared／windows Rust 單元測試及發布防護自檢，不依變更擴大、不建置完整產品或下載／轉換模型。維持 `ci`／`unit-tests` 名稱；一般分支 push 不觸發；只改根目錄 `*.md`、`docs/**` 或 Issue／PR 模板的 PR 也不觸發。完整 CTest 由本機 Windows 執行。Release workflow 只在版本號改變時建置、驗收與發布，一般合入不在 Actions 重跑；手動預設僅驗證模式保留。`RELEASE -CiSafe` 略過的互動項目須在本機補驗，不能宣稱通過。CI artifact 附 JUnit、日誌與 JSON 報告。合入時，已是每個邏輯變更各自一個 commit 的用 merge，其餘用 squash。
+- PR 的 `ci.yml` 與手動 `workflow_dispatch` 固定執行 `CI` 集合：上游資料、core overlay、shared／windows Rust 單元測試及發布防護自檢，不依變更擴大、不建置完整產品或下載／轉換模型。維持 `ci`／`unit-tests` 名稱；一般分支 push 不觸發；只改根目錄 `*.md`、`docs/**` 或 Issue／PR 模板的 PR 也不觸發。完整 CTest 由本機 Windows 執行。Release workflow 只在版本號改變時建置、驗收與發布，一般合入不在 Actions 重跑；手動預設僅驗證模式保留；除錯另有 `diagnose`（失敗不中止，收集全部失敗）與 `resume`（只重跑輸入改變或未通過的案例），兩者都不產生發布憑證，用法見 [docs/diagnostic-release.md](docs/diagnostic-release.md)。`RELEASE -CiSafe` 略過的互動項目須在本機補驗，不能宣稱通過。CI artifact 附 JUnit、日誌與 JSON 報告。合入時，已是每個邏輯變更各自一個 commit 的用 merge，其餘用 squash。
 - Bug 與功能建議用 [issue 模板](.github/ISSUE_TEMPLATE/)；問題要附版本、Windows 版本與重現步驟。
 
 ## Commit、push 與發布
@@ -103,7 +103,7 @@
 
 - **驗證紀錄與證據文件**（`VERIFICATION.md`、`docs/releases/VERIFICATION-*.md`、「record … evidence」commit）。結果在回報或 PR 裡說，未驗的開 issue。
 - **常駐的外觀、動畫、效能與像素測試**：截圖、對比度、動畫影格、毫秒門檻、與舊繪製比對，都在改版時失效或因字型、機器不同而誤報。
-- **測試框架的自我測試**：選測規則、CTest 登記、路徑分類的自檢比被測的東西還大。只保留發布交易與工具隔離。
+- **測試框架的自我測試**：選測規則、CTest 登記、路徑分類的自檢比被測的東西還大。只保留發布交易、工具隔離，以及 Resume 不誤跳過案例的判斷。
 - **以版本號命名或只為一次改動寫的測試**、沒人讀的 fixture、同一行為在兩個 harness 各測一次。
 - **相同行為的排列組合全跑**：Local／Named Pipe、標準／倚天、x64／x86 只在行為真的不同時各測一次。
 - **每改一小處就重跑整套、重跑已通過的套件求心安、只改文件也建置、替上游寫 Windows 測試。**

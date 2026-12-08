@@ -7,6 +7,15 @@ inputs:
   architecture:
     description: Windows target architecture
     default: x64
+  diagnostic:
+    description: Diagnostic build without cached final UI output
+    default: 'false'
+  data:
+    description: Restore the pinned shared model cache for this diagnostic job
+    default: 'false'
+  ui:
+    description: The diagnostic job needs WinUI
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -14,7 +23,7 @@ runs:
       shell: pwsh
       run: pwsh -NoProfile -File scripts/sync-upstream.ps1
     - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-      if: inputs.role == 'build' && inputs.architecture == 'x64'
+      if: inputs.role == 'build' && inputs.architecture == 'x64' && (inputs.diagnostic != 'true' || inputs.ui == 'true')
       with:
         dotnet-version: 10.0.x
     - name: Identify compilation cache inputs
@@ -71,7 +80,7 @@ runs:
           }
         }
     - name: Cache model sources and verified conversion output
-      if: inputs.role == 'core' || (inputs.role == 'build' && inputs.architecture == 'x64')
+      if: inputs.role == 'core' || inputs.data == 'true' || (inputs.role == 'build' && inputs.architecture == 'x64')
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -96,7 +105,7 @@ runs:
         key: windows-core-suite-v3-${{ github.event.repository.name }}-${{ steps.key.outputs.toolchain }}-${{ steps.key.outputs.native }}-${{ hashFiles('UPSTREAM.json', 'MODEL-SOURCES.json', '.cargo/config.toml', 'platform/**/*', 'scripts/prepare-core.ps1', 'scripts/test-core.ps1', 'scripts/test-support.psm1', 'scripts/core-shards.psm1') }}
         restore-keys: windows-core-suite-v3-${{ github.event.repository.name }}-${{ steps.key.outputs.toolchain }}-${{ steps.key.outputs.native }}-
     - name: Cache NuGet packages
-      if: inputs.role == 'build' && inputs.architecture == 'x64'
+      if: inputs.role == 'build' && inputs.architecture == 'x64' && (inputs.diagnostic != 'true' || inputs.ui == 'true')
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.nuget/packages
@@ -104,11 +113,11 @@ runs:
         restore-keys: windows-nuget-
     - name: Identify WinUI publish toolchain
       id: ui-key
-      if: inputs.role == 'build' && inputs.architecture == 'x64'
+      if: inputs.role == 'build' && inputs.architecture == 'x64' && inputs.diagnostic != 'true'
       shell: pwsh
       run: '"sdk=$(& dotnet --version)" >> $env:GITHUB_OUTPUT'
     - name: Cache verified WinUI publish
-      if: inputs.role == 'build' && inputs.architecture == 'x64'
+      if: inputs.role == 'build' && inputs.architecture == 'x64' && inputs.diagnostic != 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         # build.ps1 validates all source/SDK inputs and every published file hash,

@@ -21,6 +21,7 @@ if($PayloadRoot){
 }
 $saved=@{};foreach($name in 'LOCALAPPDATA','SHANJIE_TEST_PROFILE','SHANJIE_HEADLESS','SHANJIE_CORE_LOCAL','SHANJIE_TEST_PINYIN','SHANJIE_TEST_ETEN','SHANJIE_TEST_UPSTREAM_ENGLISH'){$saved[$name]=[Environment]::GetEnvironmentVariable($name)}
 $cases=Get-EnglishKeyCases
+$caseFailures=[Collections.Generic.List[string]]::new()
 try{
  $env:SHANJIE_TEST_PROFILE='1';$env:SHANJIE_HEADLESS='1';$env:SHANJIE_CORE_LOCAL=$null
  foreach($arch in $Architectures){
@@ -75,6 +76,10 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
     Wait-TestCoreReady -CorePath "$payload/tools/featherkey-core.exe" -OutputDirectory $folder | Out-Null
     Invoke-Timed -Name "English-key regression ($arch $($case[1]))" -Category 'english.keys' -Details @{architecture=$arch;scenario=$case[1];mode=$case[0];keyboard=$case[2];enter_to_cursor=$case[3];mixed_english_writing=$mixedWriting} -Action { & $exe "$payload/$arch/Featherkey.dll" $case[1] *> "$folder/result.log";if($LASTEXITCODE){throw "Feature failed: $arch $($case -join ',') ($folder/result.log)"} }
     Write-Output "PASS $arch $($case -join ',')"
+   } catch {
+    if($env:SHANJIE_DIAGNOSTIC_RUN -ne '1'){throw}
+    $caseFailures.Add($_.Exception.Message)
+    Write-Warning $_.Exception.Message
    } finally {
     $stopStage=Start-TestStage -Name "Stop English-key core ($arch $($case[1]))" -Category 'core.lifecycle'
     $stop=$null;$stopExited=$false;$stopCode=$null;$stopError=$null
@@ -88,4 +93,5 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
    }
   }
  }
+ if($caseFailures.Count){throw "$($caseFailures.Count) English-key combinations failed; see result.log and test timings."}
 }finally{foreach($name in $saved.Keys){[Environment]::SetEnvironmentVariable($name,$saved[$name])}}

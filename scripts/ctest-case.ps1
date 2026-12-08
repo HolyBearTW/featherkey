@@ -38,16 +38,18 @@ $uiRuntimeRoot=$null
 try {
     if($env:SHANJIE_RELEASE_SNAPSHOT_ID){
         Import-Module "$PSScriptRoot/release-support.psm1" -ErrorAction Stop
-        $snapshot=Get-ReleaseSnapshot $root $env:SHANJIE_RELEASE_SNAPSHOT_ID $env:SHANJIE_RELEASE_SNAPSHOT_SHA256
+        $snapshot=Get-ReleaseSnapshot $root $env:SHANJIE_RELEASE_SNAPSHOT_ID $env:SHANJIE_RELEASE_SNAPSHOT_SHA256 -AllowDiagnostic:($env:SHANJIE_DIAGNOSTIC_RUN -eq '1')
         $runtimeRoot=$snapshot.runtime_root
         if($PayloadRoot){$PayloadRoot="$PayloadRoot-$($snapshot.id)"}
         if($CaseId -in 'ui-verify','ui-setup','ui-startup','ui-disabled','ui-models' -or ($CaseId -eq 'core-recovery' -and $Scenario -eq 'learning-status-ui')){
             # WinUI temporarily changes installed.json; only a private fixture may
             # be mutable. Its DLL/tools/UI bytes are checked against the seal.
             $uiRuntimeRoot=Join-Path $resultRoot 'runtime'
-            foreach($name in 'x64','x86','ui','tools'){Copy-ReleaseFiles "$runtimeRoot/$name" "$uiRuntimeRoot/$name"}
+            $runtimePaths=@('x64','ui','tools')
+            if(!$snapshot.diagnostic){$runtimePaths+='x86'}
+            foreach($name in $runtimePaths){Copy-ReleaseFiles "$runtimeRoot/$name" "$uiRuntimeRoot/$name"}
             $null=New-Item -ItemType Junction -Path "$uiRuntimeRoot/data" -Target "$runtimeRoot/data"
-            Assert-ReleasePayload $snapshot $uiRuntimeRoot @('x64','x86','ui','tools')
+            Assert-ReleasePayload $snapshot $uiRuntimeRoot $runtimePaths
         }
     }
     $uiArguments=@{RuntimeRoot=if($uiRuntimeRoot){$uiRuntimeRoot}else{$runtimeRoot}}
