@@ -322,6 +322,11 @@ impl Data {
             {
                 return Ok(KeyAction::Ime);
             }
+            // Full width types a key the core passes on itself, so it keeps them.
+            let eten = crate::installation::layout(p.number("input", "keyboard", 0), s.profile_layout, crate::installation::available()) == 1;
+            if !s.full_width && shanjie_shell::input::IdleKeys::from_profile(p, eten).passes(key) {
+                return Ok(KeyAction::Pass);
+            }
             Ok(KeyAction::ime(key.kind == 1
                 && (key.modifiers & 30 == 0
                     || (p.flag("input", "caps_lock_english", false)

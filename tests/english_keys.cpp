@@ -239,6 +239,13 @@ int wmain(int argc,wchar_t** argv) {
     }else if(scenario==L"fullwidth"){
         // Upstream scheme 1 passes Shift+letters and symbols on with nothing composed; full width types them full-width.
         require(!press('A',true,false,false)&&store->text.empty(),937);
+        // An IMM32 host such as Premiere loses a key OnTestKeyDown claims and OnKeyDown hands back (#226).
+        for(auto [vk,shift]:{std::pair<int,bool>{VK_OEM_COMMA,true},{'A',true},{'2',true},{VK_OEM_4,false}}){
+            BYTE keyboard[256]{};keyboard[VK_NUMLOCK]=1;if(shift)keyboard[VK_SHIFT]=keyboard[VK_LSHIFT]=0x80;
+            require(SetKeyboardState(keyboard),1090);BOOL test=TRUE;
+            LPARAM flags=LPARAM(1)|(LPARAM(MapVirtualKeyW(vk,MAPVK_VK_TO_VSC))<<16);
+            require(SUCCEEDED(keys->OnTestKeyDown(context.Get(),vk,flags,&test))&&!test&&store->text.empty(),1091);
+        }
         press(VK_SPACE,true);press('A',true);press('2',true);expect(L"Ａ＠",938);
         press('S');press('U');press('3');expect(L"Ａ＠你",939);
         press('B',true);expect(L"Ａ＠你Ｂ",940);

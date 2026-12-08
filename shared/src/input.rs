@@ -93,6 +93,49 @@ pub fn is_punctuation(k: ShanjieKey) -> bool {
         && ",./1;[]90`\\'=".contains(k.ch as u8 as char)
         && (!"190".contains(k.ch as u8 as char) || k.modifiers == 3)
 }
+/// The settings the core reads for a key typed with nothing composed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct IdleKeys {
+    /// Key scheme 1, the Windows interaction.
+    pub scheme1: bool,
+    pub eten: bool,
+    /// `[punctuation] symbols_in_composition`.
+    pub idle_symbols: bool,
+    /// Raw-key mixing or upstream English: Shift with a letter starts a composition.
+    pub letters: bool,
+    pub half_mask: u32,
+    pub mcbopomofo: bool,
+}
+impl IdleKeys {
+    pub fn from_profile(p: &Document, eten: bool) -> Self {
+        let keyboard = p.number("input", "keyboard", 0);
+        let english = keyboard < 3 && !eten && !p.abbreviation() && p.flag("input", "upstream_english", false);
+        Self {
+            scheme1: p.get("profile", "interaction", "windows") == "windows",
+            eten,
+            idle_symbols: p.flag("punctuation", "symbols_in_composition", false),
+            letters: p.raw_key_mixing() || english,
+            half_mask: p.half_punct_mask(),
+            mcbopomofo: p.get("punctuation", "style", "apple") == "mcbopomofo",
+        }
+    }
+    /// Whether the core gives this key back to the app when nothing is composed. The TIP must not claim such a key in
+    /// `OnTestKeyDown`: an IMM32 host such as Premiere drops a claimed key that `OnKeyDown` then hands back (#226).
+    pub fn passes(&self, k: ShanjieKey) -> bool {
+        let Some(ch) = (k.kind == 1).then(|| char::from_u32(k.ch)).flatten() else { return false };
+        match k.modifiers {
+            0 if self.eten && "56".contains(ch) => !self.letters,
+            0 => self.scheme1 && !self.idle_symbols && if self.eten { "`[]\\" } else { "`=[]\\'" }.contains(ch),
+            1 if ch.is_ascii_lowercase() => !self.letters,
+            1 if self.scheme1 => !self.idle_symbols,
+            // Scheme 0 types the other Shift symbols as Chinese punctuation, or half-width when their bit is set.
+            1 => "2345678-".contains(ch)
+                && !(self.mcbopomofo && ch != '-')
+                && self.half_mask >> (if ch == '-' { 11 } else { ch as u32 - '0' as u32 }) & 1 == 0,
+            _ => false,
+        }
+    }
+}
 pub fn pending(s: &Snapshot) -> bool {
     s.reading_hint || s.phonetic_pending
 }
