@@ -241,6 +241,50 @@ class ReleaseTests(unittest.TestCase):
                     enabled = event == forwarded[1] and manual
                     self.assertEqual((log[1], option[1]) if enabled else ('', ''), expected)
 
+    def test_resume_uses_one_plan_and_passes_its_matrix_to_the_workers(self):
+        parent = (r.ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        resume = (r.ROOT / '.github/workflows/release-resume.yml').read_text(encoding='utf-8')
+        parent_jobs = parent.split('\njobs:\n', 1)[1]
+        resume_jobs = resume.split('\njobs:\n', 1)[1]
+        self.assertEqual(re.findall(r'^  ([\w-]+):$', parent_jobs, flags=re.M),
+                         ['release', 'windows', 'resume', 'publish'])
+        self.assertEqual(re.findall(r'^  ([\w-]+):$', resume_jobs, flags=re.M),
+                         ['resume-tests', 'diagnostic-summary'])
+        plan, callers = parent_jobs.split('\n  windows:\n', 1)
+        runner = re.search(r'^    runs-on: (.+)$', plan, re.M)[1]
+        for event, mode, expected_runner in (
+            ('workflow_dispatch', 'resume', 'windows-2025-vs2026'),
+            ('workflow_dispatch', 'verify', 'ubuntu-latest'),
+            ('workflow_dispatch', 'diagnose', 'ubuntu-latest'),
+            ('workflow_dispatch', 'publish', 'ubuntu-latest'),
+            ('push', '', 'ubuntu-latest'),
+        ):
+            with self.subTest(event=event, mode=mode):
+                self.assertEqual(self._eval_workflow_expression(runner, {
+                    'github.event_name': event, 'inputs.mode': mode,
+                }), expected_runner)
+        self.assertIn('if: runner.os == \'Linux\'', plan)
+        self.assertIn('if: runner.os == \'Windows\'', plan)
+        self.assertIn('python scripts/diagnostic_progress.py resolve', plan)
+        self.assertIn('scripts/release-resume.ps1 -Phase Plan -SourceRunId $env:RESUME_RUN_ID', plan)
+        self.assertIn('path: build/parallel/diagnostic-control', plan)
+        call = callers.split('\n  resume:\n', 1)[1].split('\n  publish:\n', 1)[0]
+        self.assertIn('needs: release', call)
+        self.assertIn("has_work: ${{ needs.release.outputs.has_work == 'true' }}", call)
+        for output in ('matrix', 'plan_sha256', 'diagnostic_control'):
+            self.assertIn(f'{output}: ${{{{ steps.resume_tests.outputs.{output} }}}}', plan)
+            self.assertIn(f'{output}: ${{{{ needs.release.outputs.{output} }}}}', call)
+        self.assertIn('name: ${{ steps.resume_tests.outputs.diagnostic_control }}', plan)
+        tests, summary = resume_jobs.split('\n  diagnostic-summary:\n', 1)
+        self.assertRegex(tests, r'(?m)^    if: inputs\.has_work$')
+        self.assertIn('matrix: ${{ fromJSON(inputs.matrix) }}', tests)
+        self.assertIn('PLAN_HASH: ${{ inputs.plan_sha256 }}', tests)
+        for job in (tests, summary):
+            self.assertIn('name: ${{ inputs.diagnostic_control }}', job)
+        self.assertNotIn('-Phase Plan', resume)
+        self.assertIn('needs: resume-tests', summary)
+        self.assertRegex(summary, r'(?m)^    if: always\(\)$')
+
     def setUp(self):
         self.folder = pathlib.Path(tempfile.mkdtemp(prefix='shanjie-release-test-'))
         # Keep scratch recoverable, including failed tests; no permanent deletion.
@@ -308,34 +352,35 @@ class ReleaseTests(unittest.TestCase):
             r.main()
         parsed = dict(line.split('=', 1) for line in output_file.read_text(encoding='utf-8').splitlines() if '=' in line)
         return parsed, gh_cls
+    @staticmethod
+    def _eval_workflow_expression(raw, values):
+        expr = ' '.join(raw.removeprefix('${{').removesuffix('}}').split())
+        expr = expr.replace('always()', 'True')
+        expr = re.sub(r'!(?!=)', ' not ', expr.replace('&&', ' and ').replace('||', ' or '))
+        for key, value in values.items():
+            expr = expr.replace(key, repr(value))
+        return eval(expr.strip(), {'__builtins__': {}}, {})
+
     def _eval_parent_workflow(self, run_release, publish_requested, windows_result=None, resume_run_id=''):
         parent = (r.ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         sections = re.split(r'^  ([A-Za-z][A-Za-z0-9-]*):\n', parent.split('\njobs:\n', 1)[1], flags=re.M)
         callers = dict(zip(sections[1::2], sections[2::2]))
-        def eval_expr(raw, values):
-            expr = ' '.join(raw.removeprefix('${{').removesuffix('}}').split())
-            expr = expr.replace('always()', 'True')
-            expr = re.sub(r'!(?!=)', ' not ', expr.replace('&&', ' and ').replace('||', ' or '))
-            for key, token in values:
-                expr = expr.replace(key, token)
-            return bool(eval(expr.strip(), {'__builtins__': {}}, {}))
         win_if = re.search(r'^    if: (.+)$', callers['windows'], re.M)[1].strip()
         resume_if = re.search(r'^    if: (.+)$', callers['resume'], re.M)[1].strip()
         pub_if = callers['publish'].split('    if: >-\n', 1)[1].split('\n    runs-on:', 1)[0].strip()
-        run_str = "'true'" if run_release else "'false'"
-        planned = [("needs.release.outputs.run_release", run_str),
-                   ("needs.release.outputs.resume_from_run_id", repr(resume_run_id))]
-        win_runs = eval_expr(win_if, planned)
-        resume_runs = eval_expr(resume_if, planned)
+        planned = {"needs.release.outputs.run_release": 'true' if run_release else 'false',
+                   "needs.release.outputs.resume_from_run_id": resume_run_id}
+        win_runs = self._eval_workflow_expression(win_if, planned)
+        resume_runs = self._eval_workflow_expression(resume_if, planned)
         actual_win_result = windows_result if windows_result is not None else ('success' if win_runs else 'skipped')
         # Skipped reusable workflows emit empty strings for all outputs in GitHub Actions.
-        win_out_run = ("'true'" if run_release else "'false'") if actual_win_result == 'success' else "''"
-        win_out_pub = ("'true'" if publish_requested else "'false'") if actual_win_result == 'success' else "''"
-        pub_runs = eval_expr(pub_if, [
-            ("needs.windows.outputs.run_release", win_out_run),
-            ("needs.windows.outputs.publish", win_out_pub),
-            ("needs.windows.result", repr(actual_win_result)),
-        ])
+        win_out_run = ('true' if run_release else 'false') if actual_win_result == 'success' else ''
+        win_out_pub = ('true' if publish_requested else 'false') if actual_win_result == 'success' else ''
+        pub_runs = self._eval_workflow_expression(pub_if, {
+            "needs.windows.outputs.run_release": win_out_run,
+            "needs.windows.outputs.publish": win_out_pub,
+            "needs.windows.result": actual_win_result,
+        })
         return {'windows': win_runs, 'resume': resume_runs, 'publish': pub_runs}
     def test_check_assets_does_not_construct_a_github_client(self):
         with mock.patch.object(sys, 'argv', ['release.py', 'check', '--folder', str(self.folder)]), \
@@ -362,8 +407,8 @@ class ReleaseTests(unittest.TestCase):
         parent = (r.ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         sections = re.split(r'^  ([A-Za-z][A-Za-z0-9-]*):\n', parent.split('\njobs:\n', 1)[1], flags=re.M)
         callers = dict(zip(sections[1::2], sections[2::2]))
-        self.assertIn('run_release: ${{ steps.release.outputs.run_release }}', callers['release'])
-        self.assertIn('reason: ${{ steps.release.outputs.reason }}', callers['release'])
+        self.assertIn('run_release: ${{ steps.release.outputs.run_release || steps.resume_source.outputs.run_release }}', callers['release'])
+        self.assertIn('reason: ${{ steps.release.outputs.reason || steps.resume_source.outputs.reason }}', callers['release'])
         self.assertIn('github.event.before', callers['release'])
         self.assertIn('pull-requests: read', callers['release'])
         self.assertIn('actions: read', callers['release'])

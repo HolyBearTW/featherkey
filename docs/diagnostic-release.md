@@ -2,7 +2,7 @@
 
 Open the existing **release** workflow and select your working branch.
 
-**Windows Resume** handles resume. **Windows Release** handles the other modes. The diagnostic summary in each path follows its test jobs and reads the run's artifacts.
+The **Plan** job runs on Windows for resume and on Ubuntu for the other modes. It resolves the source run, validates the CTest and Core catalogs, and uploads the control artifact before any resume test jobs start. **Windows Resume** uses that plan to run the selected matrix and summarize the results. An empty matrix goes straight to the diagnostic summary. **Windows Release** handles verify, diagnose, and publish.
 
 - **verify**: unchanged normal RELEASE acceptance, fail-fast.
 - **diagnose**: build a fresh snapshot, run all eligible native CTest rows and Core binaries, retain failures. Packaging and publishing are disabled.

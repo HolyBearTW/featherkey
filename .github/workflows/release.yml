@@ -31,39 +31,39 @@ concurrency:
 jobs:
   release:
     name: Plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'resume' && 'windows-2025-vs2026' || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read
       actions: read
     outputs:
-      tag: ${{ steps.release.outputs.tag }}
-      run_release: ${{ steps.release.outputs.run_release }}
-      run_full_tests: ${{ steps.release.outputs.run_full_tests }}
-      reuse_source_commit: ${{ steps.release.outputs.reuse_source_commit }}
-      publish: ${{ steps.release.outputs.publish }}
-      reason: ${{ steps.release.outputs.reason }}
-      resume_from_run_id: ${{ steps.release.outputs.resume_from_run_id }}
+      tag: ${{ steps.release.outputs.tag || steps.resume_source.outputs.tag }}
+      run_release: ${{ steps.release.outputs.run_release || steps.resume_source.outputs.run_release }}
+      run_full_tests: ${{ steps.release.outputs.run_full_tests || steps.resume_source.outputs.run_full_tests }}
+      reuse_source_commit: ${{ steps.release.outputs.reuse_source_commit || steps.resume_source.outputs.reuse_source_commit }}
+      publish: ${{ steps.release.outputs.publish || steps.resume_source.outputs.publish }}
+      reason: ${{ steps.release.outputs.reason || steps.resume_source.outputs.reason }}
+      resume_from_run_id: ${{ steps.resume_source.outputs.resume_from_run_id }}
+      has_work: ${{ steps.resume_tests.outputs.has_work }}
+      matrix: ${{ steps.resume_tests.outputs.matrix }}
+      plan_sha256: ${{ steps.resume_tests.outputs.plan_sha256 }}
+      diagnostic_control: ${{ steps.resume_tests.outputs.diagnostic_control }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
         with:
           persist-credentials: false
       - name: Plan the release without publishing
         id: release
+        if: runner.os == 'Linux'
         env:
           GH_TOKEN: ${{ github.token }}
           VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.mode != 'publish' }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
           TARGET_BRANCH: ${{ github.ref_name }}
-          MANUAL_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || '' }}
           RESUME_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_from_run_id || '' }}
         run: |
-          if [ "$MANUAL_MODE" = resume ]; then
-            resolved_run_id=$(python3 scripts/diagnostic_progress.py resolve --branch "$TARGET_BRANCH" --run-id "$RESUME_RUN_ID")
-            echo "Resume source run: $resolved_run_id"
-            echo "resume_from_run_id=$resolved_run_id" >> "$GITHUB_OUTPUT"
-          elif [ -n "$RESUME_RUN_ID" ]; then
+          if [ -n "$RESUME_RUN_ID" ]; then
             echo "::error::resume_from_run_id is only valid in resume mode"
             exit 1
           fi
@@ -72,6 +72,41 @@ jobs:
           if [ -n "$TARGET_BRANCH" ]; then flags+=(--branch "$TARGET_BRANCH"); fi
           if [ "$VERIFY_ONLY" = "true" ]; then flags+=(--verify); fi
           python3 scripts/release.py plan "${flags[@]}"
+      - name: Resolve the Resume source run
+        id: resume_source
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_BRANCH: ${{ github.ref_name }}
+          RESUME_RUN_ID: ${{ inputs.resume_from_run_id }}
+        run: |
+          $resolvedRunId = python scripts/diagnostic_progress.py resolve --branch $env:TARGET_BRANCH "--run-id=$env:RESUME_RUN_ID"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Write-Host "Resume source run $resolvedRunId"
+          "resume_from_run_id=$resolvedRunId" >> $env:GITHUB_OUTPUT
+          python scripts/release.py plan --event-name $env:GITHUB_EVENT_NAME --branch $env:TARGET_BRANCH --verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: ./.github/actions/release-setup
+        if: steps.resume_source.outputs.run_release == 'true'
+        with:
+          role: plan
+      - name: Resolve current inputs and required jobs
+        id: resume_tests
+        if: steps.resume_source.outputs.run_release == 'true'
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME_RUN_ID: ${{ steps.resume_source.outputs.resume_from_run_id }}
+        run: pwsh -NoProfile -File scripts/release-resume.ps1 -Phase Plan -SourceRunId $env:RESUME_RUN_ID
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.resume_source.outputs.run_release == 'true'
+        with:
+          name: ${{ steps.resume_tests.outputs.diagnostic_control }}
+          path: build/parallel/diagnostic-control
+          if-no-files-found: error
+          retention-days: 7
 
   windows:
     name: Windows Release
@@ -99,7 +134,10 @@ jobs:
       actions: read
     with:
       cargo_diagnostics: ${{ inputs.cargo_diagnostics }}
-      resume_from_run_id: ${{ needs.release.outputs.resume_from_run_id }}
+      has_work: ${{ needs.release.outputs.has_work == 'true' }}
+      matrix: ${{ needs.release.outputs.matrix }}
+      plan_sha256: ${{ needs.release.outputs.plan_sha256 }}
+      diagnostic_control: ${{ needs.release.outputs.diagnostic_control }}
 
   publish:
     name: Publish

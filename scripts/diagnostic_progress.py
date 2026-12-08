@@ -478,7 +478,7 @@ def summarize(control, reports, output, job_details=False):
                     out.update(fingerprint=binding, evidence=proof)
                 rows.append(out)
     resume = plan_path.is_file() and plan.get("resume")
-    required = ({"resume-plan", "resume-tests"} if build else {"resume-plan"}) if resume else {
+    required = ({"resume-tests"} if build else set()) if resume else {
         "build-x64", "build-x86", "prepare-core", "seal", "CTest"}
     job_failures = {name: job.get("result") for name, job in jobs.items()
                     if job.get("result") != "success" and (name in required or job.get("result") != "skipped")}

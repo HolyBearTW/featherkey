@@ -30,6 +30,7 @@ if($Phase -eq 'Plan'){
     "has_work=$(([bool]$plan.matrix.Count).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
     "matrix=$(@{include=@($plan.matrix)} | ConvertTo-Json -Depth 12 -Compress)" >> $env:GITHUB_OUTPUT
     "plan_sha256=$((Get-FileHash -LiteralPath $planPath).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+    "diagnostic_control=diagnostic-control-${env:GITHUB_RUN_ID}-${env:GITHUB_RUN_ATTEMPT}" >> $env:GITHUB_OUTPUT
     return
 }
 

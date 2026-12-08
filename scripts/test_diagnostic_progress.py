@@ -116,6 +116,27 @@ class ProgressTests(unittest.TestCase):
             archive.writestr("verify-x64-1/report.json", '{"schema":6}')
         self.assertEqual(list(d.artifact_reports(data.getvalue())), [("verify-x64-1/report.json", {"schema": 6})])
 
+    def test_empty_resume_matrix_keeps_the_summary_and_prior_evidence(self):
+        commit = "a" * 40
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+                "GITHUB_SHA": commit, "GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "1",
+                "JOB_RESULTS": '{"resume-tests":{"result":"skipped"}}', "GITHUB_STEP_SUMMARY": ""}):
+            control, reports, output = [pathlib.Path(tmp) / name for name in ("control", "reports", "output")]
+            d.write_json(control / "plan.json", {
+                "source": {"commit": commit, "run_id": "12"}, "resume": True,
+                "matrix": [], "native": [], "core": [],
+            })
+            prior = {"preset": "core", "name": "learn_store_win", "run_id": "11", "commit": "b" * 40,
+                     "fingerprint": {"sha256": "c" * 64}, "evidence": {"report_sha256": "d" * 64}}
+            d.write_json(control / "prior.json", {"passed": [prior]})
+            self.assertEqual(d.summarize(control, reports, output), 0)
+            summary = d.read_json(output / "diagnostic-summary.json")
+            self.assertEqual(summary["status"], "diagnostic-complete")
+            self.assertEqual(summary["counts"], {"prior-pass": 1})
+            self.assertEqual(summary["rows"][0]["origin"], prior)
+            self.assertTrue((output / "diagnostic-summary.md").is_file())
+            self.assertFalse(summary["release_acceptance"])
+
     def test_missing_part_and_failure_keep_summary_red(self):
         commit = "a" * 40
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
