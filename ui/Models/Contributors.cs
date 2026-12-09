@@ -23,7 +23,7 @@ internal static class Contributors
 
     internal static ContributorCatalog Parse(string json)
     {
-        var catalog = JsonSerializer.Deserialize<ContributorCatalog>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var catalog = JsonSerializer.Deserialize(json, WebJson.Default.ContributorCatalog)!;
         return catalog with { Contributors = catalog.Contributors
             .Where(person => person.Type == "User" && !person.Login.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase)
                 && !Automation.Contains(person.Login))

@@ -143,10 +143,10 @@ internal static class VisualVerifier
             new Models.Contributor("github", "Automation", 10000, "User", ""),
             new Models.Contributor("example[bot]", "Automation", 10000, "User", ""),
             new Models.Contributor("automation", "Automation", 10000, "Bot", "") }).ToList();
-        var filtered = Models.Contributors.Parse(System.Text.Json.JsonSerializer.Serialize(catalog with { Contributors = sample }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+        var filtered = Models.Contributors.Parse(System.Text.Json.JsonSerializer.Serialize(catalog with { Contributors = sample }, Models.WebJson.Default.ContributorCatalog));
         if (!filtered.Contributors.SequenceEqual(catalog.Contributors.Take(2))) throw new InvalidDataException("Contributor sorting or bot exclusion failed");
         // The maintainer stays first even with fewer commits; everyone else, the upstream author included, follows by commit count.
-        var ranked = Models.Contributors.Parse(System.Text.Json.JsonSerializer.Serialize(catalog with { Contributors = catalog.Contributors.Select(p => p.Maintainer ? p with { Contributions = 1 } : p).Reverse().ToList() }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+        var ranked = Models.Contributors.Parse(System.Text.Json.JsonSerializer.Serialize(catalog with { Contributors = catalog.Contributors.Select(p => p.Maintainer ? p with { Contributions = 1 } : p).Reverse().ToList() }, Models.WebJson.Default.ContributorCatalog));
         if (!ranked.Contributors[0].Maintainer || ranked.Contributors.Skip(1).Zip(ranked.Contributors.Skip(2)).Any(pair => pair.First.Contributions < pair.Second.Contributions))
             throw new InvalidDataException("Contributor order failed");
         var credits = (Controls.ContributorsView)settings.FindName("ContributorsList");
