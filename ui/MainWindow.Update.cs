@@ -13,6 +13,7 @@ public sealed partial class MainWindow
     {
         if (updates is not null) return;
         updates = new UpdateService(UpdateService.RunningVersion(), UpdateService.DataFolder());
+        AboutVersion.Text = $"版本 {updates.CurrentVersion}";
         updates.Changed += (_, _) => DispatcherQueue.TryEnqueue(RenderUpdate);
         Closed += (_, _) => { updateWork?.Cancel(); updates.Dispose(); };
         UpdateChannelChoice.SelectedIndex = (int)updates.Channel;
