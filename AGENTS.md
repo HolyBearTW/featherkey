@@ -50,8 +50,7 @@
 
 - 版本號在 `windows/Cargo.toml`、`windows/Cargo.lock`、`ui/Shanjie.UI.csproj`、`RELEASE-CHANNEL.json`，四處與 tag 必須一致。
 - **發布走升版 PR**：功能 PR 都合入 main 後，另開一個只含版本號、`docs/releases/RELEASE-NOTES-<版本>.md` 與 `Changelog.md` 的 PR；它合入 main 時 Actions 建立 Release。其他 PR 不碰這些檔案。既有 Release 不會被重跑改寫，要改說明或 pre-release 狀態用 `gh release edit`。
-- **預發布不遞增版本號。** 下一個要發布的版本固定為 `X.Y.Z`（目前正式版之後的那一版），預發布只加後綴：`X.Y.Z-beta.1`、`X.Y.Z-beta.2`……，`RELEASE-CHANNEL.json` 的 `prerelease` 設 `true`，tag 為 `vX.Y.Z-beta.N`。例：正式版是 0.15.3，預發布依序為 `0.15.4-beta.1`、`0.15.4-beta.2`，不是 0.15.4、0.15.5。
-- 轉正式版時只拿掉後綴成 `X.Y.Z`，`prerelease` 設 `false`，`recommended_stable` 改成該版。beta 期間不更改 `X.Y.Z`。
+- **不發布測試版（beta）。** 每次發布都是正式版 `X.Y.Z`（tag `vX.Y.Z`），`RELEASE-CHANNEL.json` 的 `prerelease` 保持 `false`，`recommended_stable` 改成該版。要先給人試用就用開發版（nightly）。
 - **開發版（nightly）不 commit 版本號。** `nightly.yml` 只在 Actions 的 checkout 用 `scripts/set-nightly-version.ps1` 蓋成 `X.Y.Z-nightly.N`（`X.Y.Z` 同上，`N` 是執行編號），發布成 pre-release `vX.Y.Z-nightly.N` 並刪掉舊的開發版 Release 與 tag；App 只在「開發版」更新通道提供它。
 
 ## 文件
@@ -77,7 +76,6 @@
 | 功能完成 | `pwsh -File scripts/test.ps1 -Level AFFECTED -ChangeScope Worktree`（先 `-PlanOnly` 看範圍） |
 | PR 或整合前 | `pwsh -File scripts/test.ps1 -Level FULL` |
 | 正式版 Release 前 | `pwsh -File scripts/test.ps1 -Level RELEASE` |
-| beta Release 前 | `ctest --preset windows-x64 -L ui -LE ci-safe`，只補 Actions `RELEASE -CiSafe` 略過的互動項目 |
 
 - 選測規則只在 `scripts/test-plan.psm1`；判斷不了就擴大到 FULL。層級內容、x86 範圍與手動工具見 [docs/TESTING.md](docs/TESTING.md)。
 - 改到按鍵路徑或核心請求，另跑 `pwsh -File scripts/measure-engine.ps1`；沒改到就不量。
