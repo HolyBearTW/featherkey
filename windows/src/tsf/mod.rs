@@ -5,6 +5,7 @@ mod composition_style;
 mod keys;
 mod focus_handoff;
 mod mode;
+mod mode_cue;
 mod modifiers;
 mod profile_refresh;
 mod privacy;

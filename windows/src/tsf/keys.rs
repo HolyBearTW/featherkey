@@ -754,6 +754,7 @@ impl ITfKeyEventSink_Impl for Service_Impl {
             _ => true,
         });
         self.data.diagnostic("test_down.exit",Some(context),Some(key),Some(match &result{Ok(v)=>*v as i32,Err(e)=>e.code().0}));
+        if matches!(result, Ok(false)) { self.data.cue_mode(Some(context), key, flags); }
         Ok(result?.into())
     }
     fn OnTestKeyUp(&self, context: Ref<ITfContext>, key: WPARAM, flags: LPARAM) -> Result<BOOL> {
@@ -801,6 +802,7 @@ impl ITfKeyEventSink_Impl for Service_Impl {
             (seq, is_enter)
         };
         let result=self.data.dispatch_key(context.ok()?, key, flags);
+        self.data.cue_mode(context.as_ref(), key, flags);
         #[cfg(feature = "rerank-timing")]
         {
             let (pending, job_id) = self.data.state.try_borrow().map_or((false, 0), |s| {
