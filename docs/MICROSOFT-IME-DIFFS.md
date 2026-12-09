@@ -72,7 +72,7 @@ W／S 為全新 Windows／上游範本的值。在設定中載入操作預設只
 | `input.standalone_tones` | 沒有組字時，聲調鍵輸入聲調符號 | 0／1 |
 | `punctuation.style` | 標點排列：apple／mcbopomofo（只在上游範本作用） | apple／apple |
 | `punctuation.half_punct`／`half_punct_mask` | 部分符號使用半形與 27 鍵遮罩（只在上游範本作用） | 0、上游 14 鍵／相同 |
-| `punctuation.symbols_in_composition` | 沒有組字時，符號鍵留在組字區，可按 ↓ 選替代符號（只在 Windows 範本作用）；關閉時照上游送給 App | 0／0 |
+| `punctuation.symbols_in_composition` | 沒有組字時，主鍵盤的半形符號及數字鍵盤的 `/ * - + .` 留在組字區，可按 ↓ 選替代符號（只在 Windows 範本作用）。關閉後，半形模式把這些鍵交給 App，全形模式直接送出全形符號 | 1／0 |
 | `input.context` | 使用少量游標前文作為本機選字及學習前文 | 1／1；保留 |
 | `input.associations` | 數字／滑鼠選字後的後續詞聯想 | 0／0 |
 | `input.learning` | 學習明確選字並在提交時記錄 | 1／1；保留 |
