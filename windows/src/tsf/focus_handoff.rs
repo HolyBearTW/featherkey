@@ -34,6 +34,7 @@ impl Data {
                 return Ok(());
             }
         }
+        self.cue_document_change();
         self.cancel()
     }
     fn resolve_handoff(self:&Rc<Self>, current:Option<&ITfDocumentMgr>) -> Result<()> {
@@ -43,7 +44,7 @@ impl Data {
             && unsafe { p.document.GetTop().ok() }.as_ref()==Some(&p.context));
         self.clear_handoff();
         if valid { self.diagnostic("focus.handoff.resume",None,None,None); Ok(()) }
-        else { self.cancel() }
+        else { self.cue_document_change(); self.cancel() }
     }
     pub(super) fn expire_handoff(self:&Rc<Self>) {
         if self.focus_handoff.borrow().is_none() { return; }

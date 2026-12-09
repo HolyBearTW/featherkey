@@ -185,6 +185,7 @@ pub struct Data {
     pub(super) word_notice: RefCell<Option<crate::selection_notice::Notice>>,
     pub(super) word_selection: RefCell<Option<super::add_word::Selection>>,
     pub(super) focus_handoff: RefCell<Option<super::focus_handoff::Pending>>,
+    pub(super) mode_cue: RefCell<super::mode_cue::Cue>,
     pub(super) ctrl_gesture: RefCell<super::add_word::Gesture>,
     pub(super) rerank_ticket: Cell<u64>,
     pub(super) rerank_wait: Cell<Option<(u64, std::time::Instant)>>,
@@ -236,6 +237,7 @@ pub fn new() -> ITfTextInputProcessorEx {
         word_notice: RefCell::new(None),
         word_selection: RefCell::new(None),
         focus_handoff: RefCell::new(None),
+        mode_cue: RefCell::new(Default::default()),
         ctrl_gesture: RefCell::new(Default::default()),
         rerank_ticket: Cell::new(0),
         rerank_wait: Cell::new(None),
@@ -944,6 +946,7 @@ impl Data {
         Ok(())
     }
     pub fn notify_mode(self: &Rc<Self>, input: Option<ITfContext>, chinese: bool) -> Result<()> {
+        self.mode_cue.borrow_mut().shown(std::time::Instant::now());
         if !self
             .state
             .borrow()
