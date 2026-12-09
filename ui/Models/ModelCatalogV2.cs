@@ -38,7 +38,7 @@ public static partial class ModelCatalog
         if(!File.Exists(path))return [];
         try{
             var verified=Interop.Native.Take(Interop.Native.sj_catalog_validate(File.ReadAllText(path)));
-            var list=JsonSerializer.Deserialize<ModelList>(verified,Json);
+            var list=JsonSerializer.Deserialize(verified,ModelJson.Default.ModelList);
             return list?.Models.Where(Supported).ToDictionary(m=>m.Id)??[];
         }
         catch(Exception e)when(e is IOException or JsonException or UnauthorizedAccessException or InvalidDataException){return [];}
@@ -55,7 +55,7 @@ public static partial class ModelCatalog
         {
             string raw=await Fetch(V2Endpoint,token);
             string verified=await Task.Run(()=>Interop.Native.Take(Interop.Native.sj_catalog_validate(raw)),token);
-            list=JsonSerializer.Deserialize<ModelList>(verified,Json)??throw new InvalidDataException("清單無內容。");
+            list=JsonSerializer.Deserialize(verified,ModelJson.Default.ModelList)??throw new InvalidDataException("清單無內容。");
             // The signed original is cached: entries this build drops would no longer match its revision.
             await File.WriteAllTextAsync(path+".download",raw,token);File.Move(path+".download",path,true);
             status+=" 相容配套索引已讀取。";
@@ -67,7 +67,7 @@ public static partial class ModelCatalog
             {
                 if(!File.Exists(path))throw new FileNotFoundException();
                 var verified=Interop.Native.Take(Interop.Native.sj_catalog_validate(await File.ReadAllTextAsync(path,token)));
-                list=JsonSerializer.Deserialize<ModelList>(verified,Json);cached=true;status+=" 自動維護清單使用離線快取。";
+                list=JsonSerializer.Deserialize(verified,ModelJson.Default.ModelList);cached=true;status+=" 自動維護清單使用離線快取。";
             }
             catch(Exception cache)when(cache is IOException or JsonException or InvalidDataException)
             {status+=error is InvalidDataException?" 自動維護清單未通過驗證（"+error.Message+"），仍可使用既有模型。":" 自動維護清單暫時無法取得，仍可使用既有模型。";}
@@ -120,7 +120,7 @@ public static partial class ModelCatalog
         string work=Guid.NewGuid().ToString("N"),stage=Path.Combine(Folder,".staging",work);Directory.CreateDirectory(stage);
         await Task.Run(()=>{
             foreach(var (a,path) in files)File.Copy(path,Path.Combine(stage,a.Filename));
-            File.WriteAllText(Path.Combine(stage,"model.json"),JsonSerializer.Serialize(spec,Json));
+            File.WriteAllText(Path.Combine(stage,"model.json"),JsonSerializer.Serialize(spec,ModelJson.Default.ModelSpec));
             Interop.Native.Take(Interop.Native.sj_model_prepare(work));
         },token);
         token.ThrowIfCancellationRequested();

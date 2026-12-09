@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Shanjie_UI.Models;
 using Windows.Graphics;
 
@@ -11,7 +12,7 @@ internal static class DictionaryVerifier
         settings.AppWindow.Show(false);
         await Task.Delay(300);
         settings.ShowDictionary();
-        var results = new List<object>();
+        var results = new JsonArray();
         string synthetic = "ㄋㄧˇ 你\nㄏㄠˇ 好";
         foreach (string newline in new[] { "\n", "\r\n", "\r" })
         {
@@ -24,7 +25,8 @@ internal static class DictionaryVerifier
         catch (InvalidDataException) { rejected = true; }
         if (!rejected) throw new InvalidDataException("Invalid row was accepted");
         if (input is not null) await Check(File.ReadAllText(input), "external");
-        File.WriteAllText(Path.Combine(output, "checks.json"), JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));
+        using (var file = File.Create(Path.Combine(output, "checks.json")))
+        using (var writer = new Utf8JsonWriter(file, new JsonWriterOptions { Indented = true })) results.WriteTo(writer);
         settings.Close();
 
         async Task Check(string text, string label)
@@ -43,7 +45,7 @@ internal static class DictionaryVerifier
             await Task.Delay(80);
             string again = PersonalDictionary.Save(settings.Vm.DictionaryText, folder);
             if (again != name) throw new InvalidDataException("Reload and save changed the canonical dictionary");
-            results.Add(new { label, rows = savedRows, textboxCR = actual.Count(c => c == '\r'), textboxLF = actual.Count(c => c == '\n'), savedLF = saved.Count(c => c == '\n'), roundTrip = true });
+            results.Add(new JsonObject { ["label"] = label, ["rows"] = savedRows, ["textboxCR"] = actual.Count(c => c == '\r'), ["textboxLF"] = actual.Count(c => c == '\n'), ["savedLF"] = saved.Count(c => c == '\n'), ["roundTrip"] = true });
         }
     }
 }

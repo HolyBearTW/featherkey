@@ -11,8 +11,8 @@ internal static class ModelVerifier
         if(Environment.GetEnvironmentVariable("SHANJIE_TEST_PROFILE")!="1")throw new InvalidDataException("Isolated profile required");
         settings.AppWindow.Move(new Windows.Graphics.PointInt32(-12000,-12000));settings.AppWindow.Show(false);
         string log=Path.Combine(output,"models-v2.log");void Check(bool ok,string what){if(!ok)throw new InvalidDataException(what);File.AppendAllText(log,"PASS "+what+Environment.NewLine);}
-        var catalog=JsonSerializer.Deserialize<ModelList>(await File.ReadAllTextAsync(Path.Combine(fixtures,"fixture-v2.json")),ModelCatalog.Json)!;
-        var future=JsonSerializer.Deserialize<ModelList>(await File.ReadAllTextAsync(Path.Combine(fixtures,"future-v2.json")),ModelCatalog.Json)!.Models.Single();
+        var catalog=JsonSerializer.Deserialize(await File.ReadAllTextAsync(Path.Combine(fixtures,"fixture-v2.json")),ModelJson.Default.ModelList)!;
+        var future=JsonSerializer.Deserialize(await File.ReadAllTextAsync(Path.Combine(fixtures,"future-v2.json")),ModelJson.Default.ModelList)!.Models.Single();
         string futureRelease=future.Assets.Single(a=>a.Role=="semantic").Release;
         var selected=catalog.Models.First(m=>m.Assets.Any(a=>a.Role=="semantic")&&m.Advisories.Count>0);
         var files=catalog.Models.SelectMany(m=>m.Assets).DistinctBy(a=>a.Sha256).ToList();
@@ -26,15 +26,15 @@ internal static class ModelVerifier
                 string source=legacyAssetUrls?"Nanako0129/shanjie":"Nanako0129/BopoMola";
                 string json=File.ReadAllText(Path.Combine(fixtures,"upstream-releases.json"))
                     .Replace("https://github.com/Nanako0129/BopoMola/releases/download/",$"https://github.com/{source}/releases/download/",StringComparison.Ordinal);
-                var releases=JsonSerializer.Deserialize<List<Release>>(json,ModelCatalog.Json)!;
+                var releases=JsonSerializer.Deserialize(json,ModelJson.Default.ListRelease)!;
                 if(revisedRelease){var release=releases.Single(r=>r.TagName==selected.Assets.Single(a=>a.Role=="semantic").Release);int index=release.Assets.FindIndex(a=>a.Name=="tinylm.sjtl");release.Assets[index]=release.Assets[index] with{Digest="sha256:"+new string('f',64)};}
                 if(newRelease){var semantic=selected.Assets.Single(a=>a.Role=="semantic");releases.Add(new(futureRelease,false,false,[new("tinylm.sjtl",semantic.Size,"sha256:"+semantic.Sha256,$"https://github.com/{source}/releases/download/{futureRelease}/tinylm.sjtl")]));}
                 return releases;
             }
-            if(url.Contains("/releases?"))return new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(Releases(),ModelCatalog.Json))};
+            if(url.Contains("/releases?"))return new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(Releases(),ModelJson.Default.ListRelease))};
             // The mirror lists upstream's releases without download URLs; readers derive them.
-            if(url==ModelCatalog.MirrorManifestUrl)return new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new MirrorManifest(1,ModelCatalog.UpstreamRepository,Releases()),ModelCatalog.Json))};
-            if(url.EndsWith("/main/MODEL-CATALOG.json"))return new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new Compatibility(1,ModelCatalog.Known()),ModelCatalog.Json))};
+            if(url==ModelCatalog.MirrorManifestUrl)return new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new MirrorManifest(1,ModelCatalog.UpstreamRepository,Releases()),ModelJson.Default.MirrorManifest))};
+            if(url.EndsWith("/main/MODEL-CATALOG.json"))return new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new Compatibility(1,ModelCatalog.Known()),ModelJson.Default.Compatibility))};
             var a=files.FirstOrDefault(a=>ModelCatalog.AssetUrls(a.Release,a.Filename).Contains(url));
             return a is null?new(HttpStatusCode.NotFound):new(HttpStatusCode.OK){Content=new StreamContent(File.OpenRead(Path.Combine(fixtures,"assets",a.Sha256)))};
         }));

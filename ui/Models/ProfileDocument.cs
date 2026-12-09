@@ -7,7 +7,7 @@ public sealed class ProfileDocument
     public static ProfileDocument Parse(string content)
     {
         var document = new ProfileDocument();
-        var parsed = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(Interop.Native.Take(Interop.Native.sj_document_json(content)))!;
+        var parsed = System.Text.Json.JsonSerializer.Deserialize(Interop.Native.Take(Interop.Native.sj_document_json(content)), NativeJson.Default.DictionaryStringDictionaryStringString)!;
         foreach (var section in parsed) foreach (var field in section.Value) document.Set(section.Key, field.Key, field.Value);
         return document;
     }

@@ -14,7 +14,9 @@ internal static class ReliabilityVerifier
         if(actual!=expected || string.IsNullOrWhiteSpace(message)) throw new InvalidDataException($"Learning health did not reach WinUI: expected {expected}, got {actual}");
         if(message.Contains("無法儲存")!=(expected==1)) throw new InvalidDataException("Learning health message disagrees with the resident state");
         if(settings.Vm.HasChanges!=dirty) throw new InvalidDataException("Reading storage health modified settings");
-        File.WriteAllText(Path.Combine(output,"checks.json"),System.Text.Json.JsonSerializer.Serialize(new {expected,actual,message,settings_unchanged=true}));
+        using(var file=File.Create(Path.Combine(output,"checks.json")))
+        using(var writer=new System.Text.Json.Utf8JsonWriter(file))
+            new System.Text.Json.Nodes.JsonObject{["expected"]=expected,["actual"]=actual,["message"]=message,["settings_unchanged"]=true}.WriteTo(writer);
         settings.Close();
     }
     public static async Task Run(MainWindow settings, string output)

@@ -31,7 +31,6 @@ public static partial class ModelCatalog
     public static string BuiltinName => string.Join("＋", BuiltinAssets.Value
         .Where(a => a.Role is "bigram" or "classes" or "semantic")
         .Select(a => a.Release[..a.Release.LastIndexOf('-')].ToUpperInvariant())) + "（內建）";
-    public static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy=JsonNamingPolicy.SnakeCaseLower, PropertyNameCaseInsensitive=true };
     public static string Folder => Path.Combine(Path.GetDirectoryName(ProfileStore.Path)!, "Models");
     /// The author's repository was renamed; receipts and bundle IDs keep the original name as its identity.
     internal const string UpstreamIdentity = "Nanako0129/shanjie";
@@ -46,7 +45,7 @@ public static partial class ModelCatalog
     /// The mirror manifest as the releases API lists them, with the mirror's download URLs.
     internal static List<Release> MirrorReleases(string raw)
     {
-        var manifest=JsonSerializer.Deserialize<MirrorManifest>(raw,Json);
+        var manifest=JsonSerializer.Deserialize(raw,ModelJson.Default.MirrorManifest);
         if(manifest is not {Format:1,Source:UpstreamRepository,Releases:not null})throw new JsonException("鏡像清單格式無效。");
         return manifest.Releases.Where(r=>r is {TagName:not null,Assets:not null})
             .Select(r=>r with{Draft=false,Assets=r.Assets.Where(a=>a?.Name is not null).Select(a=>a with{BrowserDownloadUrl=MirrorAssetUrl(r.TagName,a.Name)}).ToList()}).ToList();
@@ -69,13 +68,13 @@ public static partial class ModelCatalog
     public static List<ModelSpec> Known()
     {
         using var stream=typeof(ModelCatalog).Assembly.GetManifestResourceStream("Models.catalog.json")!;
-        return JsonSerializer.Deserialize<Compatibility>(stream,Json)!.Models;
+        return JsonSerializer.Deserialize(stream,ModelJson.Default.Compatibility)!.Models;
     }
     /// The package's own model set (MODEL-SOURCES.json); it is never downloaded.
     internal static readonly Lazy<List<BuiltinAsset>> BuiltinAssets = new(() =>
     {
         using var stream=typeof(ModelCatalog).Assembly.GetManifestResourceStream("Models.sources.json")!;
-        return JsonSerializer.Deserialize<ModelSources>(stream,Json)!.Builtin.Assets;
+        return JsonSerializer.Deserialize(stream,ModelJson.Default.ModelSources)!.Builtin.Assets;
     });
     public static ModelSpec BuiltinSpec
     {
@@ -87,7 +86,7 @@ public static partial class ModelCatalog
     }
     public static List<ModelChoice> Installed()
     {
-        var list=JsonSerializer.Deserialize<List<ModelSpec>>(Interop.Native.Take(Interop.Native.sj_models_scan()),Json)??[];
+        var list=JsonSerializer.Deserialize(Interop.Native.Take(Interop.Native.sj_models_scan()),ModelJson.Default.ListModelSpec)??[];
         var notes=CachedNotes();
         return list.Select(x=>new ModelChoice(x.Id,x.Name+"（已下載）",File.GetLastWriteTimeUtc(Path.Combine(Folder,x.Id,"model.json")).Ticks.ToString(),
             notes.GetValueOrDefault(x.Id)??notes.Values.FirstOrDefault(m=>SameSources(m,x))??x.Catalog){InstalledSpec=x}).ToList();
@@ -110,7 +109,7 @@ public static partial class ModelCatalog
         return named.FirstOrDefault(m=>!HasUpdate(m.InstalledSpec!,offered))??named.FirstOrDefault()
             ??installed.FirstOrDefault(m=>m.Id==offered.Id||m.Catalog?.Id==offered.Id);
     }
-    public static string[] Issues()=>JsonSerializer.Deserialize<string[]>(Interop.Native.Take(Interop.Native.sj_models_errors()),Json)??[];
+    public static string[] Issues()=>JsonSerializer.Deserialize(Interop.Native.Take(Interop.Native.sj_models_errors()),ModelJson.Default.StringArray)??[];
     private static async Task<string> Fetch(string url,CancellationToken token)
     {
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromSeconds(25));
@@ -132,7 +131,7 @@ public static partial class ModelCatalog
             {
                 for(int page=1;page<=10;page++)
                 {
-                    var batch=JsonSerializer.Deserialize<List<Release>>(await Fetch($"https://api.github.com/repos/{UpstreamRepository}/releases?per_page=100&page={page}",token),Json)??[];
+                    var batch=JsonSerializer.Deserialize(await Fetch($"https://api.github.com/repos/{UpstreamRepository}/releases?per_page=100&page={page}",token),ModelJson.Default.ListRelease)??[];
                     releases.AddRange(batch);if(batch.Count<100)break;
                 }
             }
@@ -143,14 +142,14 @@ public static partial class ModelCatalog
                 status="主要來源暫時無法讀取，已改用鏡像更新清單。";
             }
             var temporary=cache+".download";
-            await File.WriteAllTextAsync(temporary,JsonSerializer.Serialize(releases,Json),token);File.Move(temporary,cache,true);
+            await File.WriteAllTextAsync(temporary,JsonSerializer.Serialize(releases,ModelJson.Default.ListRelease),token);File.Move(temporary,cache,true);
         }
         catch(Exception e) when(e is HttpRequestException or IOException or JsonException or OperationCanceledException)
         {
             token.ThrowIfCancellationRequested();
             if(File.Exists(cache))
             {
-                releases=JsonSerializer.Deserialize<List<Release>>(await File.ReadAllTextAsync(cache,token),Json)??[];
+                releases=JsonSerializer.Deserialize(await File.ReadAllTextAsync(cache,token),ModelJson.Default.ListRelease)??[];
                 status=$"無法更新線上清單；顯示 {File.GetLastWriteTime(cache):yyyy/MM/dd HH:mm} 的快取。";
             }
             else status="目前無法連線取得清單；內建及已下載模型仍可使用。請稍後重試。";
@@ -159,7 +158,7 @@ public static partial class ModelCatalog
         // Optional project-maintained compatibility metadata can add data versions without a binary update.
         try
         {
-            var remote=JsonSerializer.Deserialize<Compatibility>(await Fetch("https://raw.githubusercontent.com/tavricccc/featherkey/main/MODEL-CATALOG.json",token),Json);
+            var remote=JsonSerializer.Deserialize(await Fetch("https://raw.githubusercontent.com/tavricccc/featherkey/main/MODEL-CATALOG.json",token),ModelJson.Default.Compatibility);
             if(remote is {Format:1,Models:not null}) foreach(var spec in remote.Models.Where(ValidSpec)) if(known.All(x=>x.Id!=spec.Id))known.Add(spec);
         }
         catch(Exception e) when(e is HttpRequestException or IOException or JsonException or OperationCanceledException){token.ThrowIfCancellationRequested();}
@@ -257,7 +256,7 @@ public static partial class ModelCatalog
         progress.Report("下載完成，正在建立及驗證 Windows 模型快取…");
         await Task.Run(()=>{
             File.Copy(model,Path.Combine(stage,"bigram.sjlm"));File.Copy(classes,Path.Combine(stage,"classes.sjc"));
-            File.WriteAllText(Path.Combine(stage,"model.json"),JsonSerializer.Serialize(spec,Json));
+            File.WriteAllText(Path.Combine(stage,"model.json"),JsonSerializer.Serialize(spec,ModelJson.Default.ModelSpec));
             Interop.Native.Take(Interop.Native.sj_model_prepare(work));
         },token);
         token.ThrowIfCancellationRequested();return new(spec.Id,spec.Name+"（已下載）");

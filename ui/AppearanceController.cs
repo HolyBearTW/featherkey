@@ -25,8 +25,8 @@ internal sealed class AppearanceController : IDisposable
     internal void Apply()
     {
         string profile = vm.AppearanceDocument();
-        var colors = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, uint>>(
-            Interop.Native.Take(Interop.Native.sj_appearance_colors(profile, (uint)root.ActualTheme)))!;
+        var colors = System.Text.Json.JsonSerializer.Deserialize(
+            Interop.Native.Take(Interop.Native.sj_appearance_colors(profile, (uint)root.ActualTheme)), Models.NativeJson.Default.DictionaryStringUInt32)!;
         var resources = Application.Current.Resources;
         void Set(string key, string role) => ((SolidColorBrush)resources[key]).Color = ColorOf(colors[role]);
         Set("SjAccentBrush", "accent"); Set("SjAccentForegroundBrush", "foreground"); Set("SjAccentTextBrush", "text");
