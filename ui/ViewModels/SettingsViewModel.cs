@@ -22,7 +22,10 @@ public partial class SettingsViewModel : ObservableObject
     public int Model => 5;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ModelHelp)), NotifyPropertyChangedFor(nameof(ModelAdvisories))] public partial int ModelVariant { get; set; }
     [ObservableProperty] public partial bool ShiftToggle { get; set; }
-    [ObservableProperty] public partial int ShiftSide { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShiftHotkeyNote))] public partial int ShiftSide { get; set; }
+    /// <summary>Read once: the system hotkeys change only in Windows settings.</summary>
+    readonly SystemHotkeys.Shift systemShiftHotkeys = SystemHotkeys.Read();
+    public string ShiftHotkeyNote => SystemHotkeys.Note(systemShiftHotkeys, ShiftSide == 2);
     [ObservableProperty] public partial bool CtrlSpaceToggle { get; set; }
     [ObservableProperty] public partial bool WidthToggle { get; set; }
     [ObservableProperty] public partial bool CtrlPunctuation { get; set; }
