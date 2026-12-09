@@ -251,11 +251,10 @@
                     </StackPanel>
                     <StackPanel x:Name="About" Visibility="Collapsed">
                         <TextBlock Text="輕羽注音" Style="{StaticResource SjGroupTitle}"/>
-                        <controls:SettingCard Padding="14,12,14,12" Spacing="6">
-                            <TextBlock Text="原生 Windows 候選 · 本機注音引擎" FontSize="14" Foreground="{ThemeResource SjText1Brush}" TextWrapping="Wrap"/>
-                            <TextBlock Text="輸入內容、詞庫、學習及設定都留在電腦上。操作預設調整按鍵與候選；鍵盤配置決定標準／倚天或拼音。" Style="{StaticResource SjBody}"/>
-                            <TextBlock x:Name="Disclaimer" Text="非官方移植，與善解輸入法（BopoMola）及其作者無關。輸入核心、詞庫與模型來自善解輸入法，依 Apache-2.0 授權使用。" Style="{StaticResource SjBody}"/>
-                            <HyperlinkButton Content="問題回報" NavigateUri="https://github.com/tavricccc/featherkey/issues" Padding="0,4,0,0"/>
+                        <controls:SettingCard Padding="14,20,14,16" Spacing="6">
+                            <Image Source="ms-appx:///Assets/Square150x150Logo.scale-200.png" Width="88" Height="88" HorizontalAlignment="Center" AutomationProperties.Name="輕羽注音"/>
+                            <TextBlock x:Name="AboutVersion" Style="{StaticResource SjBody}" HorizontalAlignment="Center" TextAlignment="Center" IsTextSelectionEnabled="True"/>
+                            <HyperlinkButton Content="問題回報" NavigateUri="https://github.com/tavricccc/featherkey/issues" HorizontalAlignment="Center" Padding="0,2,0,0"/>
                         </controls:SettingCard>
                         <TextBlock Text="貢獻者" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard Padding="14,8,14,12"><controls:ContributorsView x:Name="ContributorsList"/></controls:SettingCard>
