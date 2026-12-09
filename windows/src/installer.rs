@@ -604,6 +604,8 @@ pub fn install(
     cleanup_task::schedule(&left.paths, &empty)?;
     let pending = left.files;
     progress::step("Cleanup", "succeeded", "");
+    // The downloaded packages' prediction indexes follow this version's lexicon.
+    crate::model_store::reindex(&binaries.join("data"));
     Ok(Some(pending))
 }
 /// What a cleanup could not delete yet: files open programs still hold, and the top-level
@@ -692,6 +694,7 @@ fn retire_superseded(target: &Path, version: &str, current_backup: &Path) -> Res
         let entry = entry?;
         if ![
             "versions",
+            crate::model_store::MACHINE_FOLDER,
             "installed.json",
             "ui-path.txt",
             "manager-path.txt",
