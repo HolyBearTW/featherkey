@@ -524,10 +524,7 @@ mod tests {
         assert!(!windows.flag("punctuation", "half_punct", true), "scheme 1 already sends half-width marks");
         for text in [include_str!("../../profiles/windows.ini"), include_str!("../../profiles/upstream.ini")] {
             let mut doc = super::Document::parse(text).unwrap();
-            assert_eq!(doc.input_options() & 1 << 28, 0, "symbol keys go to the app by default, as upstream");
             doc.set("input", "standalone_tones", 1); doc.set("punctuation", "style", "mcbopomofo");
-            doc.set("punctuation", "symbols_in_composition", 1);
-            assert_ne!(doc.input_options() & 1 << 28, 0, "the switch reaches the core");
             let shell = 1 << 26 | 1 << 27;
             assert_eq!(doc.input_options() & !(shanjie_core::engine::WINDOWS_INPUT_OPTIONS | shell), 0, "every bit is one the core takes");
         }
@@ -607,6 +604,21 @@ mod tests {
     use super::*;
     fn template(windows: bool) -> Document {
         Document::parse(if windows { include_str!("../../profiles/windows.ini") } else { include_str!("../../profiles/upstream.ini") }).unwrap()
+    }
+    #[test]
+    fn idle_symbols_use_the_interaction_default_and_keep_saved_choices() {
+        let enabled = |doc: &Document| doc.input_options() & (1 << 28) != 0;
+        for (windows, interaction) in [(true, "windows"), (false, "shanjie")] {
+            assert_eq!(enabled(&template(windows)), windows, "{interaction} template");
+            let mut old = Document::parse(&format!("[profile]\nschema=10\ninteraction={interaction}\n")).unwrap();
+            old.migrate();
+            assert_eq!(enabled(&old), windows, "{interaction} profile without the setting");
+            for value in [0, 1] {
+                old.set("punctuation", "symbols_in_composition", value);
+                old.migrate();
+                assert_eq!(enabled(&old), value == 1, "{interaction} saved choice {value}");
+            }
+        }
     }
     #[test]
     fn templates_default_to_upstream_mixing_without_the_reading_panel() {
