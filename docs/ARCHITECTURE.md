@@ -65,7 +65,7 @@ Windows 的相容索引可以落後於原作者發布清單。模型清單合併
 
 ## 設定程式
 
-WinUI 3 self-contained unpackaged 程式（x64，.NET 10／Windows App SDK），分九頁：一般、中英混打與切換、快捷鍵與符號鍵、標點符號、組字與提交、選字、外觀、預測詞庫與學習、關於與相容性。
+WinUI 3 unpackaged 程式（x64，.NET 10／Windows App SDK），以 NativeAOT 加 trim 發布成單一原生執行檔，不依賴系統的 .NET runtime；JSON 走 `Models/JsonContexts.cs` 的 source generator，`{Binding}` 的資料型別要加 `[GeneratedBindableCustomProperty]`。分九頁：一般、中英混打與切換、快捷鍵與符號鍵、標點符號、組字與提交、選字、外觀、預測詞庫與學習、關於與相容性。
 
 設定是草稿，按「儲存」才寫入 `%LOCALAPPDATA%\Featherkey\profile.ini` 並通知已啟用的實例。解析、schema 遷移、範本與保存都在 Rust（`shared/`）；讀取只在記憶體中遷移，明確儲存時才備份與寫回。命令列的 `apply-windows.cmd`／`apply-upstream.cmd` 走同一套邏輯。設定程式跨程序只開一份，重複啟動會轉到既有視窗。
 
