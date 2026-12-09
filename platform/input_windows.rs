@@ -182,14 +182,6 @@ impl Engine {
         let commit = self.display.chars().take(before).collect::<String>() + &reading + &self.display.chars().skip(after).collect::<String>();
         self.clear_all(); self.view(true,commit)
     }
-    /// Let editable full-width punctuation use the upstream table in scheme 1.
-    /// The six Ctrl marks gain alternatives once Windows input options are enabled.
-    fn windows_mark_alternatives(&self, typed: &str) -> bool {
-        let mut mark = typed.chars();
-        matches!((mark.next(), mark.next()), (Some(c), None)
-            if !c.is_ascii() && !"ˇˋˊ˙".contains(c)
-            && (self.windows_punct_enabled || !"，。；、【】".contains(c)))
-    }
     /// Windows items on a lexicon window upstream just opened: the typed reading as the last item (a lexicon row
     /// that is only the reading is then left out) and, with raw-key mixing, the original letters after the
     /// selection. Windows built from a prediction row, English, digit or punctuation windows keep upstream's list

@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/Nanako0129/BopoMola",
-  "commit": "391a31d9400609fe0751b680399a5a2fc6eeb8b3",
-  "release": "v1.0.0 (391a31d9)",
+  "commit": "c82d102a4b4bb1f03217f6bcb609861ec2c6a84b",
+  "release": "v1.1.0 (c82d102a)",
   "abi": "core/include/shanjie.h",
   "modelSources": "MODEL-SOURCES.json"
 }
