@@ -28,7 +28,7 @@ public sealed partial class MainWindow
     private void ChangeUpdateChannel()
     {
         if (updates is not { } u) return;
-        // 選項順序與 UpdateChannel 相同：正式版、測試版、開發版。
+        // 選項順序與 UpdateChannel 相同：正式版、開發版。
         var channel = (UpdateChannel)Math.Clamp(UpdateChannelChoice.SelectedIndex, 0, (int)UpdateChannel.Nightly);
         if (channel != u.Channel && u.SetChannel(channel)) RunUpdate(u.CheckAsync);
     }
@@ -71,7 +71,7 @@ public sealed partial class MainWindow
         };
         UpdateButton.Style = ButtonStyle(u.State);
         UpdateButton.IsEnabled = UpdateChannelChoice.IsEnabled = u.State is not (UpdateState.Checking or UpdateState.Downloading or UpdateState.Installing);
-        // 正式版與測試版都有時，另一個放在旁邊可以改選。
+        // 正式版與開發版都有時，另一個放在旁邊可以改選。
         var other = u.Choices.FirstOrDefault(c => c != latest);
         UpdateSwitch.Visibility = other is not null && u.State is UpdateState.Available or UpdateState.Ready or UpdateState.Failed ? Visibility.Visible : Visibility.Collapsed;
         UpdateSwitch.Content = other is null ? "" : $"改選{Name(other)}";
