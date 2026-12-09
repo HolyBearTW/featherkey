@@ -426,6 +426,8 @@ jobs:
             dist/Featherkey-Windows-Setup.exe.sha256
             dist/Shanjie-Windows-Setup.exe
             dist/Shanjie-Windows-Setup.exe.sha256
+            dist/Featherkey-Windows-Setup-Offline.exe
+            dist/Featherkey-Windows-Setup-Offline.exe.sha256
             dist/release-source.json
           if-no-files-found: error
           retention-days: 7

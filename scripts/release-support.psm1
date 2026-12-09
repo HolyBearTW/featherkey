@@ -155,7 +155,7 @@ function Assert-ReleaseRuntimeFixture($Snapshot,[string]$PayloadRoot,[string]$Ar
 function Get-ReleaseArtifacts([string]$ProjectRoot,[string]$CandidateId,[object[]]$CtestReports,[string]$PackagingPermitPath) {
     if($CandidateId -notmatch '^[0-9a-f]{32}$'){throw 'Invalid release candidate identifier.'}
     $candidate="build/release-candidates/$CandidateId"
-    $paths=@("build/release-snapshots/$CandidateId","$candidate/Featherkey-Windows-Setup.exe","$candidate/candidate.json","$candidate/package")
+    $paths=@("build/release-snapshots/$CandidateId","$candidate/Featherkey-Windows-Setup.exe","$candidate/Featherkey-Windows-Setup-Offline.exe","$candidate/candidate.json","$candidate/package","$candidate/package-online")
     if($PackagingPermitPath){$paths += [IO.Path]::GetRelativePath($ProjectRoot,$PackagingPermitPath)}
     foreach($report in $CtestReports){$paths += [IO.Path]::GetRelativePath($ProjectRoot,$report.junit)}
     Get-RelativeFileEntries -Root $ProjectRoot -Paths $paths -RequirePaths
@@ -269,11 +269,41 @@ function Assert-ReleaseAcceptance([string]$ProjectRoot,[string]$ReportPath,[swit
     if($candidate.snapshot_id -cne $candidateId -or $candidate.snapshot_sha256 -cne $snapshot.sha256 -or $candidate.packaging_permit_sha256 -cne $permit.sha256){throw 'Candidate was not packed from the dual-architecture accepted snapshot.'}
     if(!$candidate.integrity_verified -or $candidate.source.commit -ne $identity.commit -or $candidate.source.version -ne $identity.version -or !$candidate.source.clean){throw 'Candidate package was not integrity-verified from the accepted clean source.'}
     Assert-ReleasePackageCopy $snapshot (Join-Path $candidateRoot 'package')
+    Assert-OnlinePackage (Join-Path $candidateRoot 'package') (Join-Path $candidateRoot 'package-online')
+    $hashOf={param($path) $key=[IO.Path]::GetRelativePath($ProjectRoot,$path).Replace('\','/'); ($current.GetEnumerator()|Where-Object{ $_.Key.Replace('\','/') -eq $key }|Select-Object -First 1).Value}
     $installer=Join-Path $candidateRoot 'Featherkey-Windows-Setup.exe'
-    $key=[IO.Path]::GetRelativePath($ProjectRoot,$installer).Replace('\','/')
-    $candidateHash=($current.GetEnumerator()|Where-Object{ $_.Key.Replace('\','/') -eq $key }|Select-Object -First 1).Value
-    if($candidate.installer_sha256 -cne $candidateHash){throw 'Final candidate installer hash differs from its verified metadata.'}
-    [pscustomobject]@{identity=$identity;report_path=$ReportPath;report_sha256=(Get-FileHash -LiteralPath $ReportPath).Hash.ToLowerInvariant();candidate_id=$candidateId;installer=$installer;sha256=$candidateHash;local_release_verified=(!$CiArtifact)}
+    $candidateHash=& $hashOf $installer
+    if(!$candidateHash -or $candidate.installer_sha256 -cne $candidateHash){throw 'Final candidate installer hash differs from its verified metadata.'}
+    $offline=Join-Path $candidateRoot 'Featherkey-Windows-Setup-Offline.exe'
+    $offlineHash=& $hashOf $offline
+    if(!$offlineHash -or $candidate.offline_installer_sha256 -cne $offlineHash){throw 'Final candidate offline installer hash differs from its verified metadata.'}
+    [pscustomobject]@{identity=$identity;report_path=$ReportPath;report_sha256=(Get-FileHash -LiteralPath $ReportPath).Hash.ToLowerInvariant();candidate_id=$candidateId;installer=$installer;sha256=$candidateHash;offline_installer=$offline;offline_sha256=$offlineHash;local_release_verified=(!$CiArtifact)}
+}
+
+# The built-in model files MODEL-SOURCES.json lists, as the full package carries them; the online package leaves exactly these out.
+function Get-OnlineOmittedModels([string]$PackageRoot) {
+    $sources=Join-Path $PackageRoot 'MODEL-SOURCES.json'
+    if(!(Test-Path -LiteralPath $sources)){return @()}
+    $assets=@((Get-Content -LiteralPath $sources -Raw|ConvertFrom-Json).builtin.assets)
+    if(!$assets.Count){throw 'MODEL-SOURCES.json lists no built-in models.'}
+    foreach($asset in $assets){
+        if($asset.filename -notmatch '^[^\\/:*?"<>|]+$' -or $asset.filename -in '.','..'){throw "Invalid built-in model file name: $($asset.filename)"}
+        "data/models/builtin/$($asset.filename)"
+    }
+}
+
+# The online package is the full one minus the built-in models, byte for byte.
+function Assert-OnlinePackage([string]$FullRoot,[string]$OnlineRoot) {
+    foreach($item in Get-ChildItem -LiteralPath $OnlineRoot -Recurse -Force){if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Online package cannot contain links.'}}
+    $expected=Get-RelativeFileEntries -Root $FullRoot -Paths @('.') -RequirePaths
+    $actual=Get-RelativeFileEntries -Root $OnlineRoot -Paths @('.') -RequirePaths
+    foreach($map in $expected,$actual){[void]$map.Remove('SHA256SUMS.txt')}
+    foreach($model in Get-OnlineOmittedModels $FullRoot){
+        $key=@($expected.Keys|Where-Object{ $_.Replace('\','/') -eq $model })
+        if($key.Count -ne 1){throw "Full package lacks built-in model $model."}
+        [void]$expected.Remove($key[0])
+    }
+    Assert-ReleaseFileMap $expected $actual 'Online package'
 }
 
 function Assert-ReleasePackageCopy($Snapshot,[string]$PackageRoot) {
@@ -334,7 +364,12 @@ function Complete-ReleaseArtifact([string]$ProjectRoot,[string]$ReportPath,[swit
     Copy-Item -LiteralPath $accepted.installer -Destination $setup -Force
     if((Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant() -cne $accepted.sha256){throw 'Promoted installer does not match the verified candidate.'}
     Set-Content -LiteralPath "$setup.sha256" -Value "$($accepted.sha256)  Featherkey-Windows-Setup.exe" -Encoding utf8NoBOM
-    $marker=[ordered]@{schema=1;status=if($accepted.local_release_verified){'verified-local-release'}else{'github-actions-artifact'};local_release_verified=$accepted.local_release_verified;commit=$accepted.identity.commit;version=$accepted.identity.version;architectures=@('x64','x86');installer_sha256=$accepted.sha256;candidate_id=$accepted.candidate_id;report=$accepted.report_path;report_sha256=$accepted.report_sha256;created_utc=[DateTimeOffset]::UtcNow.ToString('O')}
+    $offline=Join-Path $ProjectRoot 'dist/Featherkey-Windows-Setup-Offline.exe'
+    Preserve-Output $offline
+    Copy-Item -LiteralPath $accepted.offline_installer -Destination $offline -Force
+    if((Get-FileHash -LiteralPath $offline).Hash.ToLowerInvariant() -cne $accepted.offline_sha256){throw 'Promoted offline installer does not match the verified candidate.'}
+    Set-Content -LiteralPath "$offline.sha256" -Value "$($accepted.offline_sha256)  Featherkey-Windows-Setup-Offline.exe" -Encoding utf8NoBOM
+    $marker=[ordered]@{schema=1;status=if($accepted.local_release_verified){'verified-local-release'}else{'github-actions-artifact'};local_release_verified=$accepted.local_release_verified;commit=$accepted.identity.commit;version=$accepted.identity.version;architectures=@('x64','x86');installer_sha256=$accepted.sha256;offline_installer_sha256=$accepted.offline_sha256;candidate_id=$accepted.candidate_id;report=$accepted.report_path;report_sha256=$accepted.report_sha256;created_utc=[DateTimeOffset]::UtcNow.ToString('O')}
     $markerPath=Join-Path $ProjectRoot 'dist/release.json'
     [IO.File]::WriteAllText("$markerPath.tmp",($marker|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
     Move-Item -LiteralPath "$markerPath.tmp" -Destination $markerPath -Force
@@ -342,4 +377,4 @@ function Complete-ReleaseArtifact([string]$ProjectRoot,[string]$ReportPath,[swit
     return $accepted
 }
 
-Export-ModuleMember -Function Assert-ReleaseFileMap,Assert-ReleaseTestCoverage,Assert-ReleaseRuntimeFixture,Copy-ReleaseFiles,Copy-ReleasePackageInputs,New-ReleaseSnapshot,Get-ReleaseSnapshot,Assert-ReleasePayload,Assert-ReleasePackageCopy,New-ReleasePackagingPermit,Assert-ReleasePackagingPermit,Get-ReleaseIdentity,Get-ReleaseArtifacts,Assert-ReleaseAcceptance,Complete-ReleaseArtifact
+Export-ModuleMember -Function Get-OnlineOmittedModels,Assert-OnlinePackage,Assert-ReleaseFileMap,Assert-ReleaseTestCoverage,Assert-ReleaseRuntimeFixture,Copy-ReleaseFiles,Copy-ReleasePackageInputs,New-ReleaseSnapshot,Get-ReleaseSnapshot,Assert-ReleasePayload,Assert-ReleasePackageCopy,New-ReleasePackagingPermit,Assert-ReleasePackagingPermit,Get-ReleaseIdentity,Get-ReleaseArtifacts,Assert-ReleaseAcceptance,Complete-ReleaseArtifact
