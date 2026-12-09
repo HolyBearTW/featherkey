@@ -7,8 +7,9 @@ $cache = [IO.Path]::GetFullPath((Join-Path $root 'build/model'))
 $destinationPath = [IO.Path]::GetFullPath($Destination)
 if ([IO.Path]::GetDirectoryName($destinationPath) -ne $cache) { throw 'Unexpected model cache path.' }
 $urls = @($Url)
-if ($Url -match '^https://github.com/(?:Nanako0129/BopoMola|Nanako0129/shanjie|tavricccc/shanjie-upstream-backup)/releases/download/(.+)$') {
-    $urls = @("https://github.com/Nanako0129/BopoMola/releases/download/$($Matches[1])", "https://github.com/tavricccc/shanjie-upstream-backup/releases/download/$($Matches[1])")
+# Author first, then this repository's copy (scripts/model_catalog/mirror.py names it <tag>--<file>).
+if ($Url -match '^https://github.com/(?:Nanako0129/BopoMola|Nanako0129/shanjie)/releases/download/([^/]+)/([^/]+)$') {
+    $urls = @("https://github.com/Nanako0129/BopoMola/releases/download/$($Matches[1])/$($Matches[2])", "https://github.com/tavricccc/featherkey/releases/download/upstream-models/$($Matches[1])--$($Matches[2])")
 }
 $parts = "$destinationPath.parts"
 New-Item -ItemType Directory -Path $parts -Force | Out-Null

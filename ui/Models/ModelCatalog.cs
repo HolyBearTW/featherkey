@@ -22,6 +22,8 @@ internal sealed record Compatibility(int Format, List<ModelSpec> Models);
 internal sealed record BuiltinAsset(string Role, string Release, string Filename, long Size, string Sha256);
 internal sealed record BuiltinSet(string Id, List<BuiltinAsset> Assets);
 internal sealed record ModelSources(int Format, BuiltinSet Builtin);
+/// The mirror's list of upstream releases (scripts/model_catalog/mirror.py).
+internal sealed record MirrorManifest(int Format, string Source, List<Release> Releases);
 
 public static partial class ModelCatalog
 {
@@ -33,9 +35,22 @@ public static partial class ModelCatalog
     public static string Folder => Path.Combine(Path.GetDirectoryName(ProfileStore.Path)!, "Models");
     /// The author's repository was renamed; receipts and bundle IDs keep the original name as its identity.
     internal const string UpstreamIdentity = "Nanako0129/shanjie";
-    /// Where releases are read and downloaded, author first.
-    internal static readonly string[] UpstreamRepositories = ["Nanako0129/BopoMola", "tavricccc/shanjie-upstream-backup"];
-    internal static bool IsUpstreamAssetUrl(string url,string tag,string name)=>UpstreamRepositories.Append(UpstreamIdentity).Any(repository=>url==$"https://github.com/{repository}/releases/download/{tag}/{name}");
+    /// Where releases are read and downloaded first.
+    internal const string UpstreamRepository = "Nanako0129/BopoMola";
+    /// This repository's byte-identical copy of the author's model releases, read only when the author's cannot be.
+    internal const string MirrorManifestUrl = "https://github.com/tavricccc/featherkey/releases/download/upstream-models/manifest.json";
+    internal static string MirrorAssetUrl(string tag,string name)=>$"https://github.com/tavricccc/featherkey/releases/download/upstream-models/{tag}--{name}";
+    internal static string[] AssetUrls(string tag,string name)=>[$"https://github.com/{UpstreamRepository}/releases/download/{tag}/{name}",MirrorAssetUrl(tag,name)];
+    internal static bool IsUpstreamAssetUrl(string url,string tag,string name)=>url==MirrorAssetUrl(tag,name)
+        ||new[]{UpstreamRepository,UpstreamIdentity}.Any(repository=>url==$"https://github.com/{repository}/releases/download/{tag}/{name}");
+    /// The mirror manifest as the releases API lists them, with the mirror's download URLs.
+    internal static List<Release> MirrorReleases(string raw)
+    {
+        var manifest=JsonSerializer.Deserialize<MirrorManifest>(raw,Json);
+        if(manifest is not {Format:1,Source:UpstreamRepository,Releases:not null})throw new JsonException("鏡像清單格式無效。");
+        return manifest.Releases.Where(r=>r is {TagName:not null,Assets:not null})
+            .Select(r=>r with{Draft=false,Assets=r.Assets.Where(a=>a?.Name is not null).Select(a=>a with{BrowserDownloadUrl=MirrorAssetUrl(r.TagName,a.Name)}).ToList()}).ToList();
+    }
     private static readonly HttpClient LiveClient = CreateClient();
     private static HttpClient? verificationClient;
     private static HttpClient Client => verificationClient??LiveClient;
@@ -113,23 +128,19 @@ public static partial class ModelCatalog
         List<Release> releases=[];string status="已更新模型清單。";
         try
         {
-            foreach(string repository in UpstreamRepositories)
+            try
             {
-                releases.Clear();
-                try
+                for(int page=1;page<=10;page++)
                 {
-                    for(int page=1;page<=10;page++)
-                    {
-                        var batch=JsonSerializer.Deserialize<List<Release>>(await Fetch($"https://api.github.com/repos/{repository}/releases?per_page=100&page={page}",token),Json)??[];
-                        releases.AddRange(batch);if(batch.Count<100)break;
-                    }
-                    if(repository!=UpstreamRepositories[0])status="主要來源暫時無法讀取，已改用鏡像更新清單。";
-                    break;
+                    var batch=JsonSerializer.Deserialize<List<Release>>(await Fetch($"https://api.github.com/repos/{UpstreamRepository}/releases?per_page=100&page={page}",token),Json)??[];
+                    releases.AddRange(batch);if(batch.Count<100)break;
                 }
-                catch(Exception e) when(repository==UpstreamRepositories[0]&&e is HttpRequestException or IOException or JsonException or OperationCanceledException)
-                {
-                    token.ThrowIfCancellationRequested();
-                }
+            }
+            catch(Exception e) when(e is HttpRequestException or IOException or JsonException or OperationCanceledException)
+            {
+                token.ThrowIfCancellationRequested();
+                releases=MirrorReleases(await Fetch(MirrorManifestUrl,token));
+                status="主要來源暫時無法讀取，已改用鏡像更新清單。";
             }
             var temporary=cache+".download";
             await File.WriteAllTextAsync(temporary,JsonSerializer.Serialize(releases,Json),token);File.Move(temporary,cache,true);
@@ -190,13 +201,14 @@ public static partial class ModelCatalog
         if(offset>size){File.Delete(partial);offset=0;}
         if(offset<size)
         {
-            foreach(string repository in UpstreamRepositories)
+            string[] urls=AssetUrls(tag,name);
+            foreach(string url in urls)
             {
                 offset=File.Exists(partial)?new FileInfo(partial).Length:0;
                 try
                 {
                     using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromMinutes(15));
-                    using var request=new HttpRequestMessage(HttpMethod.Get,$"https://github.com/{repository}/releases/download/{tag}/{name}");
+                    using var request=new HttpRequestMessage(HttpMethod.Get,url);
                     if(offset>0)request.Headers.Range=new RangeHeaderValue(offset,null);
                     using var response=await Client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,deadline.Token);response.EnsureSuccessStatusCode();
                     bool append=response.StatusCode==HttpStatusCode.PartialContent&&offset>0;
@@ -212,7 +224,7 @@ public static partial class ModelCatalog
                     }
                     break;
                 }
-                catch(Exception e) when(repository==UpstreamRepositories[0]&&(e is HttpRequestException or OperationCanceledException || e is IOException))
+                catch(Exception e) when(url==urls[0]&&(e is HttpRequestException or OperationCanceledException || e is IOException))
                 {
                     token.ThrowIfCancellationRequested();
                     progress.Report("主要來源暫時無法讀取，改由鏡像繼續下載…");
