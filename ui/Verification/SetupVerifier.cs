@@ -245,12 +245,15 @@ internal static class SetupVerifier
 
             install.Show(SetupWindow.Page.Progress);
             foreach (var line in new[] {
+                """{"stage":"Download","status":"started","message":"","done":0,"total":280}""", """{"stage":"Download","status":"succeeded","message":""}""",
                 """{"stage":"Verify","status":"started","message":""}""", """{"stage":"Verify","status":"succeeded","message":""}""",
                 """{"stage":"Copy","status":"started","message":""}""", """{"stage":"Copy","status":"running","done":300,"total":600}""" })
                 install.Apply(SetupEvent.Parse(line)!);
             Check(install.PrimaryForVerification == "", "Actions were available during the install");
             var steps = install.StepsForVerification;
-            Check(steps[0].State == StepState.Succeeded && steps[1].State == StepState.Running && steps[2].State == StepState.Pending, "Step states did not follow progress");
+            StepState State(string stage) => steps.Single(s => s.Stage == stage).State;
+            Check(State("Download") == StepState.Succeeded && State("Verify") == StepState.Succeeded && State("Copy") == StepState.Running && State("Models") == StepState.Pending,
+                "Step states did not follow progress");
             install.CaptureElement.UpdateLayout();
             install.Apply(SetupEvent.Parse("""{"stage":"Copy","status":"succeeded","message":""}""")!);
             install.Apply(SetupEvent.Parse("""{"stage":"Validate","status":"failed","message":"x64 安裝註冊校驗失敗。"}""")!);
