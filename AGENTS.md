@@ -13,7 +13,7 @@
 ## 上游與核心
 
 - `upstream/shanjie` 是固定 commit 的子模組，追蹤檔案保持乾淨；不把上游整棵 merge 進來。
-- **上游的詞庫、詞包與模型一律完整出貨，並照上游預設啟用。** 同步到的新版有新增或更新的檔案，就必須接上；不得因相容、體積或偏好而停用、略過或改預設值。真的有必要時先告訴使用者，並記在 UPSTREAM-CHANGES.md。`scripts/verify-upstream-data.ps1`（CTest 的 `fast.upstream-data` 與 `full.dist-data` 會呼叫）會比對，上游新增詞包或模型時它會失敗，要同步更新它的清單。
+- **上游的詞庫、詞包與模型一律完整出貨，並照上游預設啟用。** 內建模型（`MODEL-SOURCES.json` 列出的檔案）完整放在離線安裝檔；一般安裝檔不附這些檔，由安裝畫面照同一份清單下載並校驗，內容與預設不變。同步到的新版有新增或更新的檔案，就必須接上；不得因相容、體積或偏好而停用、略過或改預設值。真的有必要時先告訴使用者，並記在 UPSTREAM-CHANGES.md。`scripts/verify-upstream-data.ps1`（CTest 的 `fast.upstream-data` 與 `full.dist-data` 會呼叫）會比對，上游新增詞包或模型時它會失敗，要同步更新它的清單。
 - Windows 對核心的變更放在 `platform/` 與 `scripts/prepare-*.ps1`。`build/core` 是產生檔，不手改。這些是核心擴充，不要描述成「只改 config」。
 - 升版：
   1. 本 repo 與子模組都乾淨。
@@ -38,7 +38,7 @@
 
 - 一個邏輯變更一個 commit（行為連同它的測試、UI 文字、README、Changelog 各自分開），以 `git add <檔案>` 分組，訊息用英文 `type: description`。完成並測試後直接 commit，不必先問。
 - push、開 PR、Release、安裝到實機、刪除使用者資料都先問。
-- 完整建置與 Release 只產生單檔安裝程式 `Featherkey-Windows-Setup.exe`；要使用者測試時一併建好它。輕量 CI 不建置安裝包。
+- 完整建置與 Release 只產生兩個單檔安裝程式：`Featherkey-Windows-Setup.exe`（安裝時下載內建模型）與 `Featherkey-Windows-Setup-Offline.exe`（內含內建模型），兩者來自同一份校驗過的安裝包；要使用者測試時一併建好。輕量 CI 不建置安裝包。
 - **只要求編譯或建候選包時**，不啟動 FULL／RELEASE；改到程式就跑 FAST／AFFECTED，計畫擴大到 FULL 時先列為待驗並告知。
 
 ### 本機正式發布防護
