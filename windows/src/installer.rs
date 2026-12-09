@@ -187,6 +187,8 @@ pub fn verified_package(package: &Path) -> Result<Vec<PathBuf>> {
         "data/packs/it-add.tsv",
         "data/packs/beauty-add.tsv",
         "data/packs/meme-add.tsv",
+        "data/packs/medical-add.tsv",
+        "data/packs/medical-boost.tsv",
         "data/mixed-words.tsv",
         "tools/featherkey-manager.exe",
         "tools/featherkey-core.exe",
