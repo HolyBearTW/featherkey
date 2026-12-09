@@ -7,6 +7,8 @@ import pathlib
 import sys
 
 root = pathlib.Path(__file__).resolve().parents[1]
+# catalog.py imports its sibling mirror.py.
+sys.path.insert(0, str(root / "scripts/model_catalog"))
 module = importlib.util.spec_from_file_location("catalog", root / "scripts/model_catalog/catalog.py")
 catalog = importlib.util.module_from_spec(module)
 module.loader.exec_module(catalog)
@@ -23,7 +25,7 @@ for item in manifest["builtin"]["assets"]:
     with source.open("rb") as stream:
         magic = "TEXT0001" if item["role"] == "attribution" else stream.read(8).decode("ascii")
     asset = {key: item[key] for key in ("role", "release", "filename", "size", "sha256")}
-    asset.update(repository=catalog.MIRROR, format_magic=magic, requires_assets=[])
+    asset.update(repository=catalog.LEGACY_MIRROR, format_magic=magic, requires_assets=[])
     all_assets.append(asset)
     target = assets_folder / item["sha256"]
     if not target.exists():
