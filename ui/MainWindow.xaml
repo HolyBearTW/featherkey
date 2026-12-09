@@ -250,11 +250,11 @@
                         <TextBlock Style="{StaticResource SjNote}" Text="每行填「注音 字詞」，例如：ㄑㄧㄥ-ㄩˇ 輕羽。可在第三欄指定非正數分數，預設 -0.01。儲存後先提交組字再載入。"/>
                     </StackPanel>
                     <StackPanel x:Name="About" Visibility="Collapsed">
-                        <controls:SettingCard Margin="0,20,0,0" Padding="14,20,14,16" Spacing="6">
-                            <Image Source="ms-appx:///Assets/Square150x150Logo.scale-200.png" Width="88" Height="88" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
-                            <TextBlock Text="輕羽注音" FontSize="20" FontWeight="SemiBold" Foreground="{ThemeResource SjText1Brush}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                        <controls:SettingCard Margin="0,20,0,0" Padding="14,20,14,16" Spacing="4">
+                            <Image Source="ms-appx:///Assets/Square150x150Logo.scale-200.png" Width="56" Height="56" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
+                            <TextBlock Text="輕羽注音" FontSize="20" FontWeight="SemiBold" Foreground="{ThemeResource SjText1Brush}" HorizontalAlignment="Center" Margin="0,8,0,0"/>
                             <TextBlock x:Name="AboutVersion" Style="{StaticResource SjBody}" HorizontalAlignment="Center" TextAlignment="Center" IsTextSelectionEnabled="True"/>
-                            <HyperlinkButton Content="問題回報" NavigateUri="https://github.com/tavricccc/featherkey/issues" HorizontalAlignment="Center" Padding="0,2,0,0"/>
+                            <HyperlinkButton Content="問題回報" NavigateUri="https://github.com/tavricccc/featherkey/issues" HorizontalAlignment="Center" Margin="0,4,0,0" Padding="0"/>
                         </controls:SettingCard>
                         <TextBlock Text="更新" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
