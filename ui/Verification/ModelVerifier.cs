@@ -179,6 +179,8 @@ internal static class ModelVerifier
                 Check(settings.Vm.ModelId==choice.Id,"saved selection survives reload with damaged note cache");
             } finally { await File.WriteAllTextAsync(cache,validCache); }
             Check(ModelCatalog.Installed().Any(m=>m.Id==choice.Id&&m.Catalog?.Advisories.Count>0),"valid cache restores advisory metadata without redownloading");
+            await ModelCatalog.Remove(ModelCatalog.Installed().Single(m=>m.Id==legacyFirst.Id));
+            Check(ModelCatalog.Installed().All(m=>m.Id!=legacyFirst.Id)&&ModelCatalog.Installed().Any(m=>m.Id==legacyUpdated.Id),"deleting an old package removes only that package");
         }finally{ModelCatalog.VerifyWith(null);}
     }
     private sealed class ProgressLog(Action<string> write):IProgress<string>{public void Report(string text)=>write(text);}

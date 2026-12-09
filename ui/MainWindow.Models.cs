@@ -61,29 +61,41 @@ public sealed partial class MainWindow
         try{if(File.Exists(note)){notice=$"這版不再支援先前選用的模型「{File.ReadAllText(note).Trim()}」，已改用內建的{ModelCatalog.BuiltinName}。";File.Delete(note);}}
         catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
         var chosen=Vm.AvailableModels.FirstOrDefault(m=>m.Id==Vm.ModelId);
-        if(notice.Length==0&&chosen is not null&&chosen.Id!=ModelCatalog.Builtin&&chosen.InstalledSpec is {} saved)
-        {
-            var parts=saved.Catalog?.Assets.Select(a=>(a.Role,a.Release))
-                ??new[]{(Role:"bigram",Release:saved.ModelRelease),(Role:"classes",Release:saved.ClassesRelease)};
-            bool older=false,newer=false;
-            foreach(var part in parts)
-            {
-                var builtin=ModelCatalog.BuiltinAssets.Value.FirstOrDefault(a=>a.Role==part.Role);
-                if(builtin is not null&&ModelCatalog.ReleaseVersion(part.Release) is {} selectedVersion
-                    &&ModelCatalog.ReleaseVersion(builtin.Release) is {} builtinVersion&&selectedVersion.Family==builtinVersion.Family)
-                {older|=selectedVersion.Generation<builtinVersion.Generation;newer|=selectedVersion.Generation>builtinVersion.Generation;}
-            }
-            if(older&&!newer)notice=$"目前使用「{chosen.Name}」。內建模型已有較新配套 {ModelCatalog.BuiltinName}；要改用，在「模型配置」選內建後儲存。";
-        }
+        if(notice.Length==0&&chosen is not null&&ModelCatalog.OlderThanBuiltin(chosen))
+            notice=$"目前使用「{chosen.Name}」。內建模型已有較新配套 {ModelCatalog.BuiltinName}；要改用，在「模型配置」選內建後儲存。";
         if(notice.Length==0)return;
         Vm.Status=string.IsNullOrWhiteSpace(Vm.Status)?notice:Vm.Status+"\n"+notice;ShowLoadFeedback();
+    }
+    /// Once per built-in set: when the chosen package is older, ask whether to switch to the built-in set, then
+    /// whether to delete the package. Declining keeps it chosen; the notice above still points out the newer set.
+    private async Task OfferBuiltinSwitch()
+    {
+        var chosen=Vm.AvailableModels.FirstOrDefault(m=>m.Id==Vm.ModelId);
+        if(chosen is null||!ModelCatalog.TakeSwitchOffer(chosen))return;
+        var ask=new ContentDialog{XamlRoot=Root.XamlRoot,Title="改用新的內建模型？",
+            Content=new TextBlock{Text=$"這一版內建 {ModelCatalog.BuiltinName}，比目前使用的「{chosen.Name}」新。",TextWrapping=TextWrapping.Wrap},
+            PrimaryButtonText="改用",CloseButtonText="保留目前模型",DefaultButton=ContentDialogButton.Primary};
+        if(await ask.ShowAsync()!=ContentDialogResult.Primary)return;
+        try{Vm.SelectModel(ModelCatalog.Builtin);Vm.Save();}
+        catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException){Vm.Status="尚未改用內建模型："+error.Message;ShowLoadFeedback();return;}
+        var remove=new ContentDialog{XamlRoot=Root.XamlRoot,Title="刪除舊模型？",
+            Content=new TextBlock{Text=$"已改用內建模型。「{chosen.Name}」不再使用，刪除可釋放 {ModelCatalog.FolderSize(chosen)/1048576d:F0} MB；之後需要可再從「取得其他模型」下載。",TextWrapping=TextWrapping.Wrap},
+            PrimaryButtonText="刪除",CloseButtonText="保留",DefaultButton=ContentDialogButton.Close};
+        if(await remove.ShowAsync()!=ContentDialogResult.Primary){ShowLoadFeedback();return;}
+        try{await ModelCatalog.Remove(chosen);Vm.Status=$"已改用內建模型，並刪除「{chosen.Name}」。";}
+        catch(OperationCanceledException){Vm.Status=$"已改用內建模型；「{chosen.Name}」保留。";}
+        catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException){Vm.Status=$"已改用內建模型；「{chosen.Name}」未能刪除："+error.Message;}
+        await RefreshModels();ShowLoadFeedback();
     }
     private async void InitializeModels(object sender,RoutedEventArgs args)
     {
         Root.Loaded-=InitializeModels;
         try
         {
-            await RefreshModels();ShowModelNotice();Directory.CreateDirectory(ModelCatalog.Folder);
+            await RefreshModels();ShowModelNotice();
+            // Another dialog already open (ContentDialog allows one) leaves the offer for the next start.
+            try{await OfferBuiltinSwitch();}catch(System.Runtime.InteropServices.COMException){}
+            Directory.CreateDirectory(ModelCatalog.Folder);
             modelWatcher=new(ModelCatalog.Folder,"*"){IncludeSubdirectories=true,EnableRaisingEvents=true};
             modelWatcher.Changed+=ModelsChanged;modelWatcher.Created+=ModelsChanged;modelWatcher.Deleted+=ModelsChanged;
             modelWatcher.Renamed+=ModelsChanged;

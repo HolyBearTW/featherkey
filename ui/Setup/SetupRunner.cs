@@ -55,7 +55,10 @@ internal static class SetupRunner
     /// the machine-wide folder inside the test profile, so it runs without UAC.
     /// </summary>
     internal static Task<SetupResult> AddModel(string folder) =>
-        Run($"{(Environment.GetEnvironmentVariable("SHANJIE_TEST_PROFILE") == "1" ? "" : "--elevate ")}model-add \"{folder}\"", _ => { }, false);
+        Run($"{Elevate}model-add \"{folder}\"", _ => { }, false);
+    /// <summary>Deletes a package from the install folder.</summary>
+    internal static Task<SetupResult> RemoveModel(string id) => Run($"{Elevate}model-remove {id}", _ => { }, false);
+    private static string Elevate => Environment.GetEnvironmentVariable("SHANJIE_TEST_PROFILE") == "1" ? "" : "--elevate ";
 
     private static async Task<SetupResult> Run(string arguments, Action<SetupEvent> report, bool runtime)
     {

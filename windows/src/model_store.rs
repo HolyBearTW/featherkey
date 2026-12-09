@@ -111,7 +111,7 @@ pub fn reindex(data: &Path) {
         index(&root.join(&item.spec.id), &item, data);
     }
 }
-/// Removes a machine-wide package. The settings never offer the one in use.
+/// Removes a machine-wide package. The settings offer it only after switching away from it.
 pub fn remove(id: &str) -> Result<()> {
     if !valid_id(id) || id == BUILTIN {
         return Err("無效的模型識別。".into());
@@ -120,7 +120,8 @@ pub fn remove(id: &str) -> Result<()> {
     if fs::symlink_metadata(&folder)?.file_type().is_symlink() {
         return Err("模型資料夾不可為符號連結。".into());
     }
-    fs::remove_dir_all(folder)?;
+    // A running core may still map the package; what it holds goes at the next restart.
+    crate::installer::remove_tree(&folder)?;
     Ok(())
 }
 /// After an update, a chosen package this version no longer validates is replaced by the built-in set,

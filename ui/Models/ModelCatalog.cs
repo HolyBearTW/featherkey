@@ -116,6 +116,51 @@ public static partial class ModelCatalog
         return named.FirstOrDefault(m=>!HasUpdate(m.InstalledSpec!,offered))??named.FirstOrDefault()
             ??installed.FirstOrDefault(m=>m.Id==offered.Id||m.Catalog?.Id==offered.Id);
     }
+    /// A downloaded package whose models are an older generation of the built-in set's, and none newer.
+    internal static bool OlderThanBuiltin(ModelChoice chosen)
+    {
+        if(chosen.Id==Builtin||chosen.InstalledSpec is not {} saved)return false;
+        var parts=saved.Catalog?.Assets.Select(a=>(a.Role,a.Release))
+            ??new[]{(Role:"bigram",Release:saved.ModelRelease),(Role:"classes",Release:saved.ClassesRelease)};
+        bool older=false,newer=false;
+        foreach(var part in parts)
+        {
+            var builtin=BuiltinAssets.Value.FirstOrDefault(a=>a.Role==part.Role);
+            if(builtin is not null&&ReleaseVersion(part.Release) is {} selectedVersion
+                &&ReleaseVersion(builtin.Release) is {} builtinVersion&&selectedVersion.Family==builtinVersion.Family)
+            {older|=selectedVersion.Generation<builtinVersion.Generation;newer|=selectedVersion.Generation>builtinVersion.Generation;}
+        }
+        return older&&!newer;
+    }
+    /// Whether to offer switching from <paramref name="chosen"/> to the built-in set: once per built-in set and
+    /// package, remembered beside the profile whatever the answer.
+    internal static bool TakeSwitchOffer(ModelChoice chosen)
+    {
+        if(!OlderThanBuiltin(chosen))return false;
+        string marker=Path.Combine(Path.GetDirectoryName(ProfileStore.Path)!,"model-offer.txt");
+        string offer=BuiltinSpec.ModelSha256+" "+chosen.Id;
+        try
+        {
+            if(File.Exists(marker)&&File.ReadAllText(marker).Trim()==offer)return false;
+            File.WriteAllText(marker,offer);return true;
+        }
+        catch(Exception error)when(error is IOException or UnauthorizedAccessException){return false;}
+    }
+    internal static long FolderSize(ModelChoice choice)
+    {
+        try{return choice.InstalledSpec?.Folder is {} folder?new DirectoryInfo(folder).EnumerateFiles().Sum(f=>f.Length):0;}
+        catch(Exception error)when(error is IOException or UnauthorizedAccessException){return 0;}
+    }
+    /// Deletes a downloaded package: the manager removes one in the install folder (with UAC); one an earlier
+    /// version left in the user folder is the user's own to delete.
+    internal static async Task Remove(ModelChoice choice)
+    {
+        string folder=choice.InstalledSpec?.Folder??throw new InvalidDataException("找不到模型資料夾。");
+        if(string.Equals(Path.GetDirectoryName(folder),Folder,StringComparison.OrdinalIgnoreCase)){await Task.Run(()=>Directory.Delete(folder,true));return;}
+        var result=await Setup.SetupRunner.RemoveModel(choice.Id);
+        if(result.Outcome==Setup.SetupOutcome.Cancelled)throw new OperationCanceledException(result.Message);
+        if(result.Outcome==Setup.SetupOutcome.Failed)throw new InvalidDataException(result.Message);
+    }
     public static string[] Issues()=>JsonSerializer.Deserialize(Interop.Native.Take(Interop.Native.sj_models_errors()),ModelJson.Default.StringArray)??[];
     private static async Task<string> Fetch(string url,CancellationToken token)
     {
