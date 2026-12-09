@@ -35,7 +35,7 @@ public sealed partial class MainWindow
         }
         finally{selectingModel=false;}
     }
-    private FileSystemWatcher? modelWatcher;
+    private FileSystemWatcher? modelWatcher,machineWatcher;
     private CancellationTokenSource? modelScan;
     private CancellationTokenSource? modelOperation;
     private bool modelsClosed;
@@ -87,6 +87,13 @@ public sealed partial class MainWindow
             modelWatcher=new(ModelCatalog.Folder,"*"){IncludeSubdirectories=true,EnableRaisingEvents=true};
             modelWatcher.Changed+=ModelsChanged;modelWatcher.Created+=ModelsChanged;modelWatcher.Deleted+=ModelsChanged;
             modelWatcher.Renamed+=ModelsChanged;
+            // The install folder appears with the first package added there; until then a rescan finds it.
+            if(Directory.Exists(ModelCatalog.MachineFolder))
+            {
+                machineWatcher=new(ModelCatalog.MachineFolder,"*"){IncludeSubdirectories=true,EnableRaisingEvents=true};
+                machineWatcher.Changed+=ModelsChanged;machineWatcher.Created+=ModelsChanged;machineWatcher.Deleted+=ModelsChanged;
+                machineWatcher.Renamed+=ModelsChanged;
+            }
         }
         catch(Exception error) when(error is IOException or UnauthorizedAccessException or InvalidDataException)
         {modelListReady=true;Vm.Status="模型清單無法更新，內建模型仍可使用："+error.Message;ShowLoadFeedback();}
@@ -94,7 +101,9 @@ public sealed partial class MainWindow
     private void ModelsChanged(object sender,FileSystemEventArgs args)
     {
         string name=Path.GetFileName(args.FullPath);
-        if(name is not ("model.json" or "bigram.sjlm" or "classes.sjc") && !string.Equals(Path.GetDirectoryName(args.FullPath),ModelCatalog.Folder,StringComparison.OrdinalIgnoreCase))return;
+        string? parent=Path.GetDirectoryName(args.FullPath);
+        if(name is not ("model.json" or "bigram.sjlm" or "classes.sjc") && !string.Equals(parent,ModelCatalog.Folder,StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(parent,ModelCatalog.MachineFolder,StringComparison.OrdinalIgnoreCase))return;
         DispatcherQueue.TryEnqueue(async()=>{
             if(modelsClosed)return;modelScan?.Cancel();modelScan=new();var token=modelScan.Token;
             try{await Task.Delay(700,token);await RefreshModels();}catch(OperationCanceledException){}
@@ -109,7 +118,8 @@ public sealed partial class MainWindow
     }
     private void OpenModelsFolder(object sender,RoutedEventArgs args)
     {
-        try{Directory.CreateDirectory(ModelCatalog.Folder);Process.Start(new ProcessStartInfo(ModelCatalog.Folder){UseShellExecute=true});}
+        // Downloads go to the install folder; a user folder that still holds earlier downloads opens when there is none.
+        try{string folder=Directory.Exists(ModelCatalog.MachineFolder)?ModelCatalog.MachineFolder:ModelCatalog.Folder;Directory.CreateDirectory(folder);Process.Start(new ProcessStartInfo(folder){UseShellExecute=true});}
         catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){Vm.Status="無法開啟模型資料夾："+error.Message;ShowLoadFeedback();}
     }
     /// Name, state and advisory titles on their own wrapped lines, so long entries stay readable in a narrow dialog.

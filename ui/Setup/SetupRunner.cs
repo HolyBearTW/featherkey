@@ -50,6 +50,13 @@ internal static class SetupRunner
     internal static Task<SetupResult> Uninstall(bool deleteUserData, Action<SetupEvent> report) =>
         Run($"--elevate uninstall {(deleteUserData ? "--delete-user-data" : "--keep-user-data")}", report, false);
 
+    /// <summary>
+    /// Adds a downloaded package in <paramref name="folder"/> to the install folder. Isolated verification keeps
+    /// the machine-wide folder inside the test profile, so it runs without UAC.
+    /// </summary>
+    internal static Task<SetupResult> AddModel(string folder) =>
+        Run($"{(Environment.GetEnvironmentVariable("SHANJIE_TEST_PROFILE") == "1" ? "" : "--elevate ")}model-add \"{folder}\"", _ => { }, false);
+
     private static async Task<SetupResult> Run(string arguments, Action<SetupEvent> report, bool runtime)
     {
         string name = "ShanjieSetup-" + RandomNumberGenerator.GetHexString(32, true);
