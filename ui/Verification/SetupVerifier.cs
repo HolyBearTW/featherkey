@@ -41,8 +41,8 @@ internal static class SetupVerifier
         var uri = new Uri($"http://127.0.0.1:{port}/");
         try
         {
-            // Stable channel (default for a stable build) hides a newer beta; switching shows it and is remembered.
-            body = $"[{Release("0.15.3", false)},{Release("0.15.4-beta.1", true)}]";
+            // Stable channel (default for a stable build) hides newer nightly and old beta builds; the nightly channel shows only the nightly, and is remembered.
+            body = $"[{Release("0.15.3", false)},{Release("0.15.4-beta.1", true)},{Release("0.15.4-nightly.7", true)}]";
             // Installers for the running or an older version, under either name, go; a newer download and other files stay.
             string updates = Path.Combine(data[0], "updates");
             Directory.CreateDirectory(updates);
@@ -54,47 +54,40 @@ internal static class SetupVerifier
                 Check(installed.All(name => !File.Exists(Path.Combine(updates, name))), "Installers for the installed version were kept");
                 Check(untouched.All(name => File.Exists(Path.Combine(updates, name))), "A newer download or an unrelated file was removed");
                 await service.CheckAsync(CancellationToken.None);
-                Check(service.Channel == UpdateChannel.Stable && service.State == UpdateState.UpToDate && service.Choices.Count == 0, "Stable channel offered a beta");
-                Check(service.SetChannel(UpdateChannel.Prerelease), "Channel could not be switched");
+                Check(service.Channel == UpdateChannel.Stable && service.State == UpdateState.UpToDate && service.Choices.Count == 0, "Stable channel offered a beta or nightly build");
+                Check(service.SetChannel(UpdateChannel.Nightly), "Channel could not be switched to nightly");
                 await service.CheckAsync(CancellationToken.None);
-                Check(service.Latest?.Version == "0.15.4-beta.1" && service.Latest.Prerelease, "Beta channel did not offer the beta");
+                Check(service.Choices.Count == 1 && service.Latest is { Nightly: true, Version: "0.15.4-nightly.7", Label: "開發版" }, "The nightly channel did not offer only the nightly build");
                 // Leaving the channel drops its release, so a failed re-check cannot download it.
                 Check(service.SetChannel(UpdateChannel.Stable), "Channel could not be switched back");
                 Check(service.Latest is null && service.Choices.Count == 0 && service.State == UpdateState.Idle, "Switching channel kept the old channel's release");
-                Check(service.SetChannel(UpdateChannel.Prerelease), "Channel could not be switched again");
-            }
-            using (var again = new UpdateService("0.15.3", data[0], uri)) Check(again.Channel == UpdateChannel.Prerelease, "Update channel was not remembered");
-
-            // A beta build defaults to the beta channel, sees the next beta, and prefers its own stable release over later betas.
-            body = $"[{Release("0.15.3", false)},{Release("0.15.4-beta.1", true)},{Release("0.15.4-beta.2", true)}]";
-            using (var beta = new UpdateService("0.15.4-beta.1", data[1], uri))
-            {
-                Check(beta.Channel == UpdateChannel.Prerelease, "A beta build did not default to the beta channel");
-                await beta.CheckAsync(CancellationToken.None);
-                Check(beta.Latest?.Version == "0.15.4-beta.2", "Beta build was not offered the next beta");
-                body = $"[{Release("0.15.3", false)},{Release("0.15.4-beta.2", true)},{Release("0.15.4", false)}]";
-                await beta.CheckAsync(CancellationToken.None);
-                Check(beta.Choices.Count == 1 && beta.Latest?.Version == "0.15.4" && !beta.Latest.Prerelease, "Stable release did not replace the older beta");
-            }
-            // Without a manual choice the channel follows the installed build, so upgrading to the stable release leaves the beta channel.
-            using (var upgraded = new UpdateService("0.15.4", data[1], uri)) Check(upgraded.Channel == UpdateChannel.Stable, "A stable build without a manual choice stayed on the beta channel");
-            // A manual choice is kept across upgrades.
-            using (var chosen = new UpdateService("0.15.4-beta.2", data[0], uri)) Check(chosen.Channel == UpdateChannel.Prerelease, "A manual channel choice was lost on upgrade");
-            File.WriteAllText(Path.Combine(data[0], "update-channel.txt"), "stable");
-            using (var kept = new UpdateService("0.15.4-beta.2", data[0], uri)) Check(kept.Channel == UpdateChannel.Stable, "A beta build overrode the manual stable choice");
-
-            // Nightly builds reach only the nightly channel; it also offers a newer beta and the stable release.
-            body = $"[{Release("0.15.3", false)},{Release("0.15.4-beta.1", true)},{Release("0.15.4-nightly.7", true)}]";
-            File.WriteAllText(Path.Combine(data[0], "update-channel.txt"), "prerelease");
-            using (var tester = new UpdateService("0.15.3", data[0], uri))
-            {
-                await tester.CheckAsync(CancellationToken.None);
-                Check(tester.Choices.Count == 1 && tester.Latest?.Version == "0.15.4-beta.1", "The beta channel offered a nightly build");
-                Check(tester.SetChannel(UpdateChannel.Nightly), "Channel could not be switched to nightly");
-                await tester.CheckAsync(CancellationToken.None);
-                Check(tester.Latest is { Nightly: true, Version: "0.15.4-nightly.7", Label: "開發版" }, "The nightly channel did not offer the nightly build");
+                Check(service.SetChannel(UpdateChannel.Nightly), "Channel could not be switched again");
             }
             using (var again = new UpdateService("0.15.3", data[0], uri)) Check(again.Channel == UpdateChannel.Nightly, "The nightly channel was not remembered");
+
+            // The beta channel is gone: a saved "prerelease" choice becomes stable and is rewritten.
+            string choice = Path.Combine(data[1], "update-channel.txt");
+            Directory.CreateDirectory(data[1]);
+            File.WriteAllText(choice, "prerelease");
+            using (var migrated = new UpdateService("0.15.3", data[1], uri))
+            {
+                Check(migrated.Channel == UpdateChannel.Stable, "A saved beta channel choice did not become stable");
+                await migrated.CheckAsync(CancellationToken.None);
+                Check(migrated.State == UpdateState.UpToDate, "A migrated beta channel still offered a beta or nightly build");
+            }
+            Check(File.ReadAllText(choice).Trim() == "stable", "A saved beta channel choice was not rewritten");
+            File.Delete(choice);
+            // An installed beta build without a choice follows the stable channel and gets its own stable release, not a later beta.
+            body = $"[{Release("0.15.4-beta.2", true)},{Release("0.15.4-beta.3", true)},{Release("0.15.4", false)}]";
+            using (var beta = new UpdateService("0.15.4-beta.2", data[1], uri))
+            {
+                Check(beta.Channel == UpdateChannel.Stable, "A beta build did not default to the stable channel");
+                await beta.CheckAsync(CancellationToken.None);
+                Check(beta.Choices.Count == 1 && beta.Latest is { Version: "0.15.4", Prerelease: false }, "A beta build was not offered its stable release alone");
+            }
+            // A manual choice is kept across upgrades.
+            File.WriteAllText(Path.Combine(data[0], "update-channel.txt"), "stable");
+            using (var kept = new UpdateService("0.15.4-nightly.8", data[0], uri)) Check(kept.Channel == UpdateChannel.Stable, "A nightly build overrode the manual stable choice");
             // data[1] has no manual channel choice, so the channel follows the running build.
             Check(!File.Exists(Path.Combine(data[1], "update-channel.txt")), "The second profile already has a channel choice");
             body = $"[{Release("0.15.4-nightly.7", true)},{Release("0.15.4-nightly.9", true)}]";

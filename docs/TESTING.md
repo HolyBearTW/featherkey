@@ -24,7 +24,7 @@ ctest --preset windows-x64 -R <名稱> --output-on-failure            # 單跑�
 | FULL | x64 全部 `full` 案例：上游核心、混打、TSF、英文鍵、提交、私人桌面 | PR／整合前 |
 | RELEASE | FULL＋WinUI（`release.ui.*` 10 項）＋x86 TSF smoke＋安裝包 | 正式版發布前 |
 
-`-ChangeScope` 可選 `Branch`（預設，相對 `origin/main`）、`Commit`、`Worktree`。beta 由升版合入後的 Actions `RELEASE -CiSafe` 驗收，本機只補它略過的互動項目：`ctest --preset windows-x64 -L ui -LE ci-safe`。
+`-ChangeScope` 可選 `Branch`（預設，相對 `origin/main`）、`Commit`、`Worktree`。
 
 x86 只確認 32 位元 DLL 能經 TSF 載入並打字（`release.tsf-smoke.{standard,cold}.x86`）；行為與架構無關，由 x64 覆蓋。
 

@@ -4,7 +4,7 @@
 
 輕羽注音是基於 [善解輸入法（BopoMola）](https://github.com/Nanako0129/BopoMola)的輸入法。輸入核心、詞庫與模型都來自上游，本專案負責平台整合，另外加了部分功能。
 
-- **Windows**：原生 Rust TSF 輸入法，設定程式為 WinUI 3，支援 x64 Windows（含 32 位元 App），尚不支援 ARM。此分支的原始碼版本見 [RELEASE-CHANNEL.json](RELEASE-CHANNEL.json)；下載已發布的正式版或測試版請到 [Releases](https://github.com/tavricccc/featherkey/releases)。
+- **Windows**：原生 Rust TSF 輸入法，設定程式為 WinUI 3，支援 x64 Windows（含 32 位元 App），尚不支援 ARM。此分支的原始碼版本見 [RELEASE-CHANNEL.json](RELEASE-CHANNEL.json)；下載已發布的版本請到 [Releases](https://github.com/tavricccc/featherkey/releases)。
 - **核心**使用善解輸入法 v1.0.0（`391a31d9`），出貨完整詞庫、詞包與上游指定的模型配套。固定提交見 [UPSTREAM.json](UPSTREAM.json)，Windows 差異見 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md)。
 - **Linux**：不再維護。
 
@@ -22,11 +22,11 @@
 
 安裝只把輕羽注音加到輸入法清單最後（沒有中文（台灣）時一併加入），不改動其他語言與輸入法。所有 App 共用一個登入時啟動的常駐核心。
 
-輕羽注音預設在登入時與之後每天檢查新版（只查詢 GitHub，不傳送輸入內容），有新版時在螢幕右下角通知，不會自動下載；可在設定的「關於」關閉「自動檢查更新」。也可在「關於」按「檢查更新」，下載並核對後自動安裝並重新開啟設定；「更新通道」預設只看正式版，改成測試版才會列出較新的測試版；也可以直接執行新版安裝程式。個人詞庫、學習、設定與下載的模型都會沿用。已開啟的 App 要重新開啟才會用到新版；任何一步失敗都會嘗試完整回復。
+輕羽注音預設在登入時與之後每天檢查新版（只查詢 GitHub，不傳送輸入內容），有新版時在螢幕右下角通知，不會自動下載；可在設定的「關於」關閉「自動檢查更新」。也可在「關於」按「檢查更新」，下載並核對後自動安裝並重新開啟設定；「更新通道」預設只看正式版，改成開發版才會列出較新的開發版；也可以直接執行新版安裝程式。個人詞庫、學習、設定與下載的模型都會沿用。已開啟的 App 要重新開啟才會用到新版；任何一步失敗都會嘗試完整回復。
 
 ### 開發版（nightly）
 
-main 每次合入程式變更後自動建置，版本號是 `X.Y.Z-nightly.N`，只做過封裝完整性檢查，沒有經過發布驗收，可能不穩定。可以從 [Releases](https://github.com/tavricccc/featherkey/releases) 最新的開發版，或[這個固定連結](https://nightly.link/tavricccc/featherkey/workflows/nightly/main/Featherkey-Windows-Nightly.zip)下載。裝了開發版後，「關於」的「更新通道」會自動跟隨開發版，之後的開發版、測試版與正式版都會提示更新。0.17.0 之後的版本也可以在「關於」把通道改成「開發版」。
+main 每次合入程式變更後自動建置，版本號是 `X.Y.Z-nightly.N`，只做過封裝完整性檢查，沒有經過發布驗收，可能不穩定。可以從 [Releases](https://github.com/tavricccc/featherkey/releases) 最新的開發版，或[這個固定連結](https://nightly.link/tavricccc/featherkey/workflows/nightly/main/Featherkey-Windows-Nightly.zip)下載。裝了開發版後，「關於」的「更新通道」會自動跟隨開發版，之後的開發版與正式版都會提示更新。0.17.0 之後的版本也可以在「關於」把通道改成「開發版」。
 
 ### 解除安裝
 
