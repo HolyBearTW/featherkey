@@ -20,9 +20,14 @@
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
-    <PublishTrimmed>false</PublishTrimmed>
-    <!-- JSON goes through the source-generated contexts (Models/JsonContexts.cs); a type left out fails at once
-         instead of falling back to reflection. The analyzers list what still blocks trimming and NativeAOT. -->
+    <!-- Published as one trimmed native executable. Nothing may rely on reflection: JSON goes through the
+         source-generated contexts (Models/JsonContexts.cs), {Binding} targets carry [GeneratedBindableCustomProperty],
+         and the analyzers fail loudly on anything new that would break under trimming. -->
+    <PublishAot>true</PublishAot>
+    <!-- The native PDB is about 70 MB; it stays in obj/ for local debugging and does not ship. -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <!-- CsWinRT generates unsafe vtables for app types passed across the WinRT ABI (lists bound to ItemsSource). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
     <EnableAotAnalyzer>true</EnableAotAnalyzer>

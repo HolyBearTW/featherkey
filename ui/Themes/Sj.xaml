@@ -85,6 +85,7 @@
     <CornerRadius x:Key="SjRadiusItem">12</CornerRadius>
     <CornerRadius x:Key="SjRadiusControl">10</CornerRadius>
 
+    <!-- {Binding} rather than x:Bind: this dictionary has no code-behind. ModelAdvisory carries [GeneratedBindableCustomProperty]. -->
     <DataTemplate x:Key="SjModelAdvisory">
         <Border Background="{ThemeResource SjFillControlBrush}" BorderBrush="{ThemeResource SjStrokeBrush}" BorderThickness="1" CornerRadius="12" Padding="14,12" Margin="0,8,0,0">
             <StackPanel Spacing="6">
