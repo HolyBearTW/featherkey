@@ -79,6 +79,9 @@ pub struct Config {
     pub tone3: bool,
     #[serde(default)]
     pub quotes: bool,
+    /// The medical and drug-name pack, off as upstream ships it.
+    #[serde(default)]
+    pub medical: bool,
 }
 fn on() -> bool { true }
 fn standard() -> u32 { 1 }
@@ -87,6 +90,7 @@ pub const PACK_QUOTES: u32 = 2;
 pub const PACK_IT: u32 = 4;
 pub const PACK_MEME: u32 = 8;
 pub const PACK_BEAUTY: u32 = 16;
+pub const PACK_MEDICAL: u32 = 32;
 impl Default for Config {
     /// The built-in model with upstream's defaults, Standard layout, chat profile.
     fn default() -> Self {
@@ -108,12 +112,13 @@ impl Default for Config {
             abbreviation: false,
             tone3: true,
             quotes: false,
+            medical: false,
         }
     }
 }
 impl Config {
     pub fn packs(&self) -> u32 {
-        (if self.acg { PACK_ACG } else { 0 }) | (if self.quotes { PACK_QUOTES } else { 0 }) | (if self.it { PACK_IT } else { 0 }) | (if self.meme { PACK_MEME } else { 0 }) | (if self.beauty { PACK_BEAUTY } else { 0 })
+        (if self.acg { PACK_ACG } else { 0 }) | (if self.quotes { PACK_QUOTES } else { 0 }) | (if self.it { PACK_IT } else { 0 }) | (if self.meme { PACK_MEME } else { 0 }) | (if self.beauty { PACK_BEAUTY } else { 0 }) | (if self.medical { PACK_MEDICAL } else { 0 })
     }
     /// The engine settings of a profile; the platform decides the layout from its keyboard choice.
     pub fn from_profile(p: &crate::profile::Document, layout: u32) -> Self {
@@ -135,6 +140,7 @@ impl Config {
             abbreviation: p.abbreviation(),
             tone3: p.flag("engine", "tone3_sandhi", true),
             quotes: p.flag("engine", "quote_pack", false),
+            medical: p.flag("engine", "medical_pack", false),
         }
     }
 }

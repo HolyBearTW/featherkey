@@ -78,6 +78,8 @@ try {
             Copy-Item "$exportRoot/data/packs/$pack-add.tsv","$exportRoot/data/packs/$pack-sources.tsv","$exportRoot/data/packs/$pack.json" "$data/packs" -Force
         }
         Copy-Item "$exportRoot/data/packs/quotes-add.tsv","$exportRoot/data/packs/quotes.json" "$data/packs" -Force
+        # Off until chosen, but always shipped as upstream's app bundles it, with the pack's own word-boost table.
+        Copy-Item "$exportRoot/data/packs/medical-add.tsv","$exportRoot/data/packs/medical-boost.tsv","$exportRoot/data/packs/medical-sources.tsv","$exportRoot/data/packs/medical.json" "$data/packs" -Force
         # The English list of Windows mixed input is compiled into the core; its notices live in this repo since upstream 0.6.1 dropped the list.
         Copy-Item "$upstream/LICENSE","$exportRoot/LICENSES/*","$root/LICENSES/windows-models.md","$root/LICENSES/mode-icons.md","$root/LICENSES/english-words-attribution.txt","$root/LICENSES/SCOWL.txt","$root/LICENSES/SymSpell-MIT.txt" $licenseDir -Force
         Copy-Item "$root/data/README.md" (Join-Path $licenseDir 'pinyin-data.md') -Force
@@ -90,6 +92,10 @@ try {
             if (!$match.Success -or !$symspell -or $text.Contains('$')) { throw "Upstream notice changed: $notice" }
             [IO.File]::WriteAllText((Join-Path $licenseDir $notice), "$text`n", [Text.UTF8Encoding]::new($false))
         }
+        # The medical pack's attribution paragraph, which upstream appends to the same notice.
+        $medical = [regex]::Match($buildApp, "(?ms)^cat >> `"\`$RES/LICENSES/CC-BY-SA-4\.0-attribution\.txt`" <<'EOF'`n(.*?)`nEOF`n")
+        if (!$medical.Success -or !$medical.Groups[1].Value.Contains('packs/medical-add.tsv')) { throw 'Upstream notice changed: medical pack attribution' }
+        [IO.File]::AppendAllText((Join-Path $licenseDir 'CC-BY-SA-4.0-attribution.txt'), "$($medical.Groups[1].Value)`n", [Text.UTF8Encoding]::new($false))
         # The per-source attribution of 常談 ships beside the licenses, as upstream's app does.
         Copy-Item -LiteralPath $attribution -Destination $licenseDir -Force
     }
