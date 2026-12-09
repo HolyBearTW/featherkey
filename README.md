@@ -22,7 +22,7 @@
 </div>
 
 > [!NOTE]
-> 非官方移植，與善解輸入法（BopoMola）及其作者無關。問題請回報到[本專案](https://github.com/tavricccc/featherkey/issues)，不要回報給上游。
+> 與善解輸入法（BopoMola）及其作者無關。問題請回報到[本專案](https://github.com/tavricccc/featherkey/issues)，不要回報給上游。
 
 ## 特色
 
