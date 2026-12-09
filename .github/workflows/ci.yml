@@ -1,6 +1,7 @@
 name: ci
 
-# PR updates and manual runs use only the fixed, model-free CTest CI baseline.
+# PR updates and manual runs use only the fixed, model-free CTest CI baseline,
+# plus a compile-only build of the WinUI settings app (no UI tests).
 # Documentation-only PRs skip it: no CI step reads their content.
 # Full product builds, upstream core suites, TSF/UI regressions and packaging stay local/release-only.
 on:
@@ -78,6 +79,18 @@ jobs:
             cargo_x64_test = @{ hit = $env:CACHE_HIT_CARGO_X64; paths = @('shared/target', 'windows/target/debug', 'windows/target/x86_64-pc-windows-msvc/debug') }
           } | ConvertTo-Json -Depth 4 -Compress
           pwsh -NoProfile -File scripts/runner-diagnostics.ps1 -Phase pre -RunnerLabel windows-2025-vs2026 -TestLevel CI -Jobs 4 -CacheSpecJson $cacheSpec
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: windows-nuget-${{ hashFiles('NuGet.Config', 'ui/Shanjie.UI.csproj') }}
+          restore-keys: windows-nuget-
+      # Compile only: catches C#/XAML errors that the CTest baseline never builds.
+      - name: Build the WinUI settings app
+        run: dotnet build ui/Shanjie.UI.csproj -c Release -p:Platform=x64 --nologo
       # Cargo still validates its inputs and executes both suites on a cache hit.
       - name: Configure and run the fixed lightweight CTest baseline
         run: pwsh -File scripts/test.ps1 -Level CI -CiSafe
