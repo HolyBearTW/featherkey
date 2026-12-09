@@ -18,6 +18,31 @@ fn count_windows_load(model: bool) {
         loads.set(if model { (lex, lm + 1) } else { (lex + 1, lm) });
     });
 }
+/// The refusals of a model folder's `predidx-core.sjpi` that mean it was built for other inputs (another lexicon,
+/// model, capping or derivation), which an app update causes; a damaged file is still a failed load.
+fn windows_stale_index(error: crate::predidx::PredidxError) -> bool {
+    use crate::predidx::PredidxError::*;
+    matches!(error, DeriveVersion | UnseenCeil | ZeroLexHash | LexHash | LmHash | CapBits)
+}
+/// Builds `predidx-core.sjpi` beside `model` once per process on a background thread, replacing the file
+/// atomically; the next load maps it. Failures leave the in-memory tables, as before.
+fn windows_refresh_index(data: &std::path::Path, model: &std::path::Path) {
+    static STARTED: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+    let index = model.with_file_name(crate::predidx::FILE);
+    {
+        let Ok(mut started) = STARTED.lock() else { return };
+        if started.contains(&index) {
+            return;
+        }
+        started.push(index.clone());
+    }
+    let (data, model) = (data.to_owned(), model.to_owned());
+    let _ = std::thread::Builder::new().name("Featherkey prediction index".into()).spawn(move || {
+        if let Ok(image) = crate::predidx::build_image(&data, &model) {
+            let _ = crate::lexbin::write_atomic(&index, &image);
+        }
+    });
+}
 /// (lexicon, model) loads made by the current thread.
 #[cfg(test)]
 fn thread_loads() -> (u64, u64) {
@@ -483,6 +508,30 @@ mod windows_pack_cache_tests {
     }
 
     #[test]
+    fn a_stale_model_index_still_loads_and_types() {
+        let (dir, lm, lexicon) = sjlx_fixture("stale-predidx");
+        crate::lexbin::write_atomic(&lexicon, &crate::lexbin::build_image(&dir).unwrap()).unwrap();
+        // The index of one model beside another: what an update that replaces a set's model or lexicon leaves.
+        let other = dir.join("other").join("bigram.sjlm");
+        write_model(&other, &synthetic_sjlm(80, 3));
+        crate::lexbin::write_atomic(&other.with_file_name(PREDIDX_BIN_FILE), &crate::predidx::build_image(&dir, &lm).unwrap()).unwrap();
+        let mut engine = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
+        engine.load_lm(&other).unwrap();
+        assert_eq!(engine.predidx_source(), "text");
+        assert_eq!(engine.predidx_error(), None);
+        engine.key(Key::ch('s', 0)).unwrap();
+        drop(engine);
+        // A damaged index is still refused.
+        let mut bad = std::fs::read(other.with_file_name(PREDIDX_BIN_FILE)).unwrap();
+        *bad.last_mut().unwrap() ^= 1;
+        crate::lexbin::write_atomic(&other.with_file_name(PREDIDX_BIN_FILE), &bad).unwrap();
+        let mut damaged = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
+        assert_eq!(damaged.load_lm(&other), Err(EngineError::LoadFailed));
+        drop(damaged);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn sjlx_presence_invalidates_text_and_shared_caches_and_checks_personal_loads() {
         let (dir, lm, image) = sjlx_fixture("cache");
         let personal = dir.join("personal.tsv");
@@ -940,6 +989,12 @@ impl Engine {
                 self.install_lm_with_index(lm.clone(), Some(&temp_shared), Some(folder))?;
             } else {
                 self.install_lm_with_index(lm.clone(), None, Some(folder))?;
+            }
+        }
+        // A downloaded set (outside the data folder) whose index was missing or stale: write one for the next load.
+        if !self.windows_personal_lexicon && self.predidx_source() == "text" {
+            if let Some(data) = self.data_dir.as_deref().filter(|data| !folder.starts_with(data)) {
+                windows_refresh_index(data, path);
             }
         }
         let state = self.lm.as_ref().unwrap();

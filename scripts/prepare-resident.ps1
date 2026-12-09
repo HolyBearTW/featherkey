@@ -26,7 +26,12 @@ $content = $content.Replace($install, @'
 $content = $content.Replace($attach, @'
                 // A personal core has different word IDs and scores; build its index in memory.
                 let mapped = if !self.windows_personal_lexicon {
-                    attach_predidx(&view, &core, index_dir.unwrap_or(dir), &lm)
+                    match attach_predidx(&view, &core, index_dir.unwrap_or(dir), &lm) {
+                        // An index built for another lexicon, model or derivation (a downloaded set after an
+                        // update) is stale, not damaged: build the tables in memory as without a file.
+                        Err(e) if index_dir.is_some() && windows_stale_index(e) => Ok(()),
+                        other => other,
+                    }
                 } else { Ok(()) };
                 if let Err(e) = mapped {
 '@.TrimEnd())
