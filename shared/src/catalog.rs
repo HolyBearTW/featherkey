@@ -56,8 +56,9 @@ pub fn safe_name(s:&str,max:usize)->bool {
         &&s.bytes().all(|c|c.is_ascii_alphanumeric()||b"._-".contains(&c))&&!s.contains("..")
 }
 fn fail<T>(s:&str)->Result<T>{Err(s.into())}
-// Receipts retain their original repository as part of their immutable bundle ID.
-// Downloads try upstream first, then the mirror; routing never rewrites receipts.
+// Receipts retain their original repository as part of their immutable bundle ID; the retired
+// tavricccc/shanjie-upstream-backup stays here only so bundles found through it keep validating.
+// Downloads try upstream first, then featherkey's upstream-models release; routing never rewrites receipts.
 fn trusted_repository(repository:&str)->bool {
     matches!(repository,"tavricccc/shanjie-upstream-backup"|"Nanako0129/BopoMola"|"Nanako0129/shanjie")
 }

@@ -1,0 +1,36 @@
+name: upstream-mirror
+# Keeps this repository's copy of the author's work in the upstream-models release, read only when
+# Nanako0129/BopoMola cannot be: every model and data release asset, and the source history as a
+# git bundle (scripts/sync-upstream.ps1). See scripts/model_catalog/mirror.py. Nothing is
+# overwritten: a file replaced upstream under the same name fails the run for review.
+on:
+  schedule:
+    - cron: '41 0 * * *'
+  push:
+    branches: [main]
+    paths: ['scripts/model_catalog/mirror.py', '.github/workflows/upstream-mirror.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: upstream-mirror
+  cancel-in-progress: false
+jobs:
+  mirror:
+    name: Mirror
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0 (Node.js 24)
+        with:
+          python-version: '3.12'
+      - name: Mirror upstream release assets and source history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONUTF8: '1'
+        run: python scripts/model_catalog/mirror.py sync

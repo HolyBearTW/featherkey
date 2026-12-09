@@ -1,21 +1,28 @@
 """Source-verified discovery, native probes, advisory evaluation and atomic catalog publication.
 
-Model assets come from Nanako0129/shanjie (now served as Nanako0129/BopoMola), with tavricccc/shanjie-upstream-backup as a read fallback. No upstream script is executed.
+Model assets come from Nanako0129/shanjie (now served as Nanako0129/BopoMola), with this repository's
+upstream-models release (mirror.py) as a read fallback. No upstream script is executed.
 All native parsers run in disposable child processes with a private LOCALAPPDATA.
 """
 from __future__ import annotations
 import argparse, copy, datetime, hashlib, json, os, pathlib, re, shutil, subprocess, sys, time
 import urllib.request, urllib.error
+import mirror
 if hasattr(sys.stdout,"reconfigure"):sys.stdout.reconfigure(encoding="utf-8")
 
 REPO = "tavricccc/featherkey"
 UPSTREAM = "Nanako0129/shanjie"
-MIRROR = "tavricccc/shanjie-upstream-backup"
-SOURCES = (UPSTREAM, MIRROR)
+# A retired mirror repository: bundles discovered through it keep it as part of their identity, so
+# receipts still accept the name. Nothing is read from it; the mirror is now mirror.py's release.
+LEGACY_MIRROR = "tavricccc/shanjie-upstream-backup"
+SOURCES = (UPSTREAM, LEGACY_MIRROR)
 # The author renamed the repository; receipts and bundle IDs keep the original name as the source's identity.
-HOSTS = {UPSTREAM: ("Nanako0129/BopoMola", UPSTREAM), MIRROR: (MIRROR,)}
+HOSTS = {UPSTREAM: ("Nanako0129/BopoMola", UPSTREAM)}
 def asset_url(host,tag,name): return f"https://github.com/{host}/releases/download/{tag}/{name}"
-def url_source(url,tag,name): return next((source for source in SOURCES for host in HOSTS[source] if url==asset_url(host,tag,name)),None)
+# The mirror holds byte-identical copies checked against upstream's digests, so they keep the author's identity.
+def url_source(url,tag,name):
+    return UPSTREAM if url==mirror.asset_url(tag,name) or any(url==asset_url(host,tag,name) for host in HOSTS[UPSTREAM]) else None
+def via(url): return "mirror" if url.startswith(f"https://github.com/{mirror.REPO}/") else "upstream"
 PROFILE = "windows-bundle-v1"
 BRANCH = "model-catalog"
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -51,7 +58,7 @@ def request(url,method="GET",body=None):
     urls=[url]
     for host in HOSTS[UPSTREAM]:
         prefix=f"https://github.com/{host}/releases/download/"
-        if method=="GET" and url.startswith(prefix):urls.append(url.replace(prefix,f"https://github.com/{MIRROR}/releases/download/",1));break
+        if method=="GET" and url.startswith(prefix) and len(parts:=url[len(prefix):].split("/"))==2:urls.append(mirror.asset_url(*parts));break
     for source in urls:
         for attempt in range(4):
             try: return urllib.request.urlopen(urllib.request.Request(source,data=raw,headers=headers,method=method),timeout=50)
@@ -65,17 +72,18 @@ def request(url,method="GET",body=None):
                 break
 def api(path,method="GET",body=None):
     with request("https://api.github.com/"+path,method,body) as response:return json.load(response)
+def mirror_manifest():
+    with request(mirror.MANIFEST_URL) as response:return json.load(response)
 def releases():
-    for repository in SOURCES:
-        out=[]
-        try:
-            for page in range(1,101):
-                rows=api(f"repos/{HOSTS[repository][0]}/releases?per_page=100&page={page}")
-                out.extend(r for r in rows if not r["draft"])
-                if len(rows)<100:return out
-            raise ValueError("Release pagination exceeded bound; refusing a partial snapshot")
-        except (urllib.error.URLError, TimeoutError):
-            if repository==MIRROR:raise
+    out=[]
+    try:
+        for page in range(1,101):
+            rows=api(f"repos/{HOSTS[UPSTREAM][0]}/releases?per_page=100&page={page}")
+            out.extend(r for r in rows if not r["draft"])
+            if len(rows)<100:return out
+        raise ValueError("Release pagination exceeded bound; refusing a partial snapshot")
+    except (urllib.error.URLError, TimeoutError):
+        return mirror.releases(mirror_manifest())
 def branch_head():
     try:return api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"]
     except urllib.error.HTTPError as e:
@@ -146,8 +154,8 @@ def discover(out):
                     pair=header[68:100].hex()
                     if magic in ("SJTL0004","SJTL0005","SJTL0006") and header[212:244]!=bytes(32):kn=header[212:244].hex()
                 found.append({"asset":item,"pair":pair,"kn":kn,"prerelease":r["prerelease"]})
-                sources.append({"repository":repository,"release_id":r["id"],"asset_id":a["id"],"release":r["tag_name"],"filename":a["name"],
-                                "size":a["size"],"digest":a["digest"]})
+                sources.append({"repository":repository,"via":via(a["browser_download_url"]),"release_id":r["id"],"asset_id":a["id"],
+                                "release":r["tag_name"],"filename":a["name"],"size":a["size"],"digest":a["digest"]})
             except Exception as e:
                 pending.append({"release":r["tag_name"],"filename":a["name"],"state":"unsupported" if isinstance(e,NotImplementedError) else "unverified","reason":str(e)[:600]})
     candidates=[]
@@ -403,11 +411,14 @@ def publish(out):
     for name,sha in plan["files"].items():
         if name not in ("MODEL-CATALOG-V2.json","MODEL-CATALOG-STATE.json") and not re.fullmatch(r"reports/[a-f0-9]{64}\.json",name):raise ValueError("Publication path not allowed")
         if filehash(folder/name)!=sha:raise ValueError("Publication plan content changed")
+    mirrored=None
     for a in plan["sources"]:
-        repository=a["repository"]
-        if repository not in SOURCES:raise ValueError("Unexpected publication source")
-        current=api(f"repos/{HOSTS[repository][0]}/releases/assets/{a['asset_id']}")
-        if url_source(current["browser_download_url"],a['release'],a['filename'])!=repository or any(current[k]!=a[v] for k,v in (("size","size"),("name","filename"),("digest","digest"))):raise ValueError("Upstream asset changed; rediscover before publishing")
+        if a["repository"]!=UPSTREAM:raise ValueError("Unexpected publication source")
+        if a.get("via")=="mirror":
+            if mirrored is None:mirrored={(r["tag_name"],x["name"]):x for r in mirror.releases(mirror_manifest()) for x in r["assets"]}
+            current=dict(mirrored.get((a["release"],a["filename"]),{}),name=a["filename"])
+        else:current=api(f"repos/{HOSTS[UPSTREAM][0]}/releases/assets/{a['asset_id']}")
+        if url_source(current.get("browser_download_url",""),a['release'],a['filename'])!=UPSTREAM or any(current.get(k)!=a[v] for k,v in (("size","size"),("name","filename"),("digest","digest"))):raise ValueError("Upstream asset changed; rediscover before publishing")
     for attempt in range(3):
         head,old,old_state=previous();catalog=read(folder/"MODEL-CATALOG-V2.json");validate(catalog)
         if head!=plan["head"]:

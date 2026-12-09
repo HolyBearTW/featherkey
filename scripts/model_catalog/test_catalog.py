@@ -150,22 +150,35 @@ class Contract(unittest.TestCase):
     def test_complete_release_pagination(self):
         with patch.object(c,"api",side_effect=[[{"draft":False}]*100,[{"draft":True},{"draft":False}]]) as call:
             self.assertEqual(len(c.releases()),101);self.assertEqual(call.call_count,2)
+    def manifest(self):
+        return {"format":1,"source":c.mirror.SOURCE,"releases":[{"id":7,"tag_name":"sj-1","prerelease":True,
+                "assets":[{"id":8,"name":"bigram.sjlm","size":128,"digest":"sha256:"+"a"*64}]}]}
     def test_model_releases_try_author_then_mirror_only_on_read_failure(self):
-        with patch.object(c,"api",return_value=[]) as call:
+        with patch.object(c,"api",return_value=[]) as call,patch.object(c,"mirror_manifest") as manifest:
             self.assertEqual(c.releases(),[])
             call.assert_called_once_with(f"repos/{c.HOSTS[c.UPSTREAM][0]}/releases?per_page=100&page=1")
-        with patch.object(c,"api",side_effect=[urllib.error.URLError("unavailable"),[{"draft":False}]]) as call:
-            self.assertEqual(c.releases(),[{"draft":False}])
-            self.assertIn(c.HOSTS[c.UPSTREAM][0],call.call_args_list[0].args[0])
-            self.assertIn(c.MIRROR,call.call_args_list[1].args[0])
-        with patch.object(c,"api",side_effect=urllib.error.URLError("unavailable")):
+            manifest.assert_not_called()
+        with patch.object(c,"api",side_effect=urllib.error.URLError("unavailable")),patch.object(c,"mirror_manifest",return_value=self.manifest()):
+            [release]=c.releases()
+            self.assertEqual((release["tag_name"],release["prerelease"],release["draft"]),("sj-1",True,False))
+            asset=release["assets"][0]
+            self.assertEqual(asset["browser_download_url"],f"https://github.com/{c.REPO}/releases/download/upstream-models/sj-1--bigram.sjlm")
+            self.assertEqual(c.url_source(asset["browser_download_url"],"sj-1","bigram.sjlm"),c.UPSTREAM,"a mirrored copy keeps the author's identity")
+        with patch.object(c,"api",side_effect=urllib.error.URLError("unavailable")),patch.object(c,"mirror_manifest",side_effect=urllib.error.URLError("unavailable")):
             with self.assertRaises(urllib.error.URLError):c.releases()
+    def test_mirror_keeps_files_upstream_removed(self):
+        old=self.manifest();old["releases"].append({"id":9,"tag_name":"gone","prerelease":False,"assets":[{"id":10,"name":"kn.sjkn","size":1,"digest":"sha256:"+"c"*64}]})
+        now=[{"id":7,"tag_name":"sj-1","prerelease":True,"assets":[]}]
+        merged=c.mirror.merge(now,old)
+        self.assertEqual([r["tag_name"] for r in merged["releases"]],["sj-1","gone"])
+        self.assertEqual([a["name"] for a in merged["releases"][0]["assets"]],["bigram.sjlm"])
+        self.assertTrue(c.mirror.app_release("v1.1.0") and not c.mirror.app_release("sj-lm-7-9.7m"))
     def test_only_model_downloads_use_the_asset_mirror(self):
         response=object()
         url=f"https://github.com/{c.UPSTREAM}/releases/download/model-v6/bigram.sjlm"
         with patch.object(c.urllib.request,"urlopen",side_effect=[urllib.error.URLError("offline"),response]) as call:
             self.assertIs(c.request(url),response)
-            self.assertEqual([x.args[0].full_url for x in call.call_args_list],[url,url.replace(c.UPSTREAM,c.MIRROR)])
+            self.assertEqual([x.args[0].full_url for x in call.call_args_list],[url,c.mirror.asset_url("model-v6","bigram.sjlm")])
         url=f"https://api.github.com/repos/{c.REPO}/releases"
         with patch.object(c.urllib.request,"urlopen",side_effect=urllib.error.URLError("offline")) as call:
             with self.assertRaises(urllib.error.URLError):c.request(url)
@@ -175,16 +188,16 @@ class Contract(unittest.TestCase):
         self.assertEqual(c.HOSTS[c.UPSTREAM][0],renamed)
         for host in (renamed,c.UPSTREAM):
             self.assertEqual(c.url_source(f"https://github.com/{host}/releases/download/sj-1/bigram.sjlm","sj-1","bigram.sjlm"),c.UPSTREAM)
-        self.assertEqual(c.url_source(f"https://github.com/{c.MIRROR}/releases/download/sj-1/bigram.sjlm","sj-1","bigram.sjlm"),c.MIRROR)
+        self.assertIsNone(c.url_source(f"https://github.com/{c.LEGACY_MIRROR}/releases/download/sj-1/bigram.sjlm","sj-1","bigram.sjlm"),"the retired mirror is never read")
         self.assertIsNone(c.url_source("https://github.com/someone/BopoMola/releases/download/sj-1/bigram.sjlm","sj-1","bigram.sjlm"))
         self.assertIsNone(c.url_source(f"https://github.com/{renamed}/releases/download/sj-2/bigram.sjlm","sj-1","bigram.sjlm"))
         response=object();url=f"https://github.com/{renamed}/releases/download/model-v6/bigram.sjlm"
         with patch.object(c.urllib.request,"urlopen",side_effect=[urllib.error.URLError("offline"),response]) as call:
             self.assertIs(c.request(url),response)
-            self.assertEqual([x.args[0].full_url for x in call.call_args_list],[url,url.replace(renamed,c.MIRROR)])
+            self.assertEqual([x.args[0].full_url for x in call.call_args_list],[url,c.mirror.asset_url("model-v6","bigram.sjlm")])
     def test_existing_mirror_bundle_keeps_its_identity(self):
         author=self.bundle();mirror=copy.deepcopy(author)
-        mirror["assets"][0]["repository"]=c.MIRROR
+        mirror["assets"][0]["repository"]=c.LEGACY_MIRROR
         mirror["id"]=c.model(mirror["assets"],mirror["name"])["id"]
         before=copy.deepcopy(mirror)
         c.validate(self.catalog(mirror))
@@ -222,6 +235,14 @@ class Contract(unittest.TestCase):
             with patch.object(c,"api",return_value=changed) as api:
                 with self.assertRaisesRegex(ValueError,"changed"):c.publish(p)
                 self.assertEqual(api.call_count,1)
+    def test_asset_found_through_the_mirror_is_rechecked_there(self):
+        with fixture() as tmp:
+            p=pathlib.Path(tmp);_,_,plan=self.publication(p)
+            plan["sources"]=[{"repository":c.UPSTREAM,"via":"mirror","asset_id":8,"release":"sj-1","filename":"bigram.sjlm","size":128,"digest":"sha256:"+"b"*64}]
+            c.write(p/"publication-plan.json",plan)
+            with patch.object(c,"mirror_manifest",return_value=self.manifest()),patch.object(c,"api") as api:
+                with self.assertRaisesRegex(ValueError,"changed"):c.publish(p)
+                api.assert_not_called()
     def test_forbidden_write_fails_without_force_or_retry(self):
         self.publication_failure(403,1)
     def test_branch_race_rechecks_before_retry(self):
