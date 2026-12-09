@@ -1,6 +1,7 @@
 輕羽注音 Windows 版 v0.12.1 測試版
 
 1. 雙擊 Featherkey-Windows-Setup.exe；用 zip 時先完整解壓，再雙擊「安裝輕羽注音.exe」。
+   一般安裝檔在安裝時下載內建模型；沒有網路時改用 Featherkey-Windows-Setup-Offline.exe。
    選擇標準注音或倚天（升級時預選目前配置），按「安裝」後會要求 UAC。
    畫面逐步顯示進度；失敗時顯示回復結果與紀錄位置。只安裝所選配置。
    更換鍵盤時重新執行安裝程式即可；命令列腳本在 scripts 資料夾。

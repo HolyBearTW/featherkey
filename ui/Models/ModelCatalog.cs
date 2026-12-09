@@ -191,9 +191,14 @@ public static partial class ModelCatalog
             rows.Add(new(release.TagName,release.Prerelease?"預覽資料，尚未支援":"尚未確認相容配套",null,false));
         return new(rows,status);
     }
-    private static async Task<string> AssetFile(string tag,string name,long size,string sha,IProgress<string> progress,CancellationToken token)
+    /// Verified downloads, each named by its SHA-256; the installer reads the built-in set from here.
+    internal static string AssetsFolder=>Path.Combine(Folder,"Assets");
+    /// A built-in model file the package leaves out, downloaded and verified for the installer.
+    internal static Task<string> BuiltinAsset(string tag,string name,long size,string sha,Action<long> received,CancellationToken token)=>
+        AssetFile(tag,name,size,sha,new Progress<string>(_=>{}),token,received);
+    private static async Task<string> AssetFile(string tag,string name,long size,string sha,IProgress<string> progress,CancellationToken token,Action<long>? received=null)
     {
-        string assets=Path.Combine(Folder,"Assets");Directory.CreateDirectory(assets);
+        string assets=AssetsFolder;Directory.CreateDirectory(assets);
         string complete=Path.Combine(assets,sha),partial=complete+".download";
         if(File.Exists(complete)&&await Matches(complete,size,sha,token))return complete;
         long offset=File.Exists(partial)?new FileInfo(partial).Length:0;
@@ -218,7 +223,7 @@ public static partial class ModelCatalog
                     while((count=await input.ReadAsync(buffer,deadline.Token))>0)
                     {
                         if(offset+count>size)throw new InvalidDataException("下載檔案超過預期大小，尚未套用。");
-                        await output.WriteAsync(buffer.AsMemory(0,count),deadline.Token);offset+=count;
+                        await output.WriteAsync(buffer.AsMemory(0,count),deadline.Token);offset+=count;received?.Invoke(offset);
                         progress.Report($"下載 {tag}：{offset/1048576d:F1} / {size/1048576d:F1} MiB（{100d*offset/size:F0}%）");
                     }
                     break;

@@ -37,7 +37,7 @@
 
 ## 安裝
 
-1. 從 [Releases](https://github.com/tavricccc/featherkey/releases/latest) 下載 `Featherkey-Windows-Setup.exe` 並執行。
+1. 從 [Releases](https://github.com/tavricccc/featherkey/releases/latest) 下載 `Featherkey-Windows-Setup.exe` 並執行。安裝時會下載約 280 MB 的內建模型；沒有網路的電腦請改用 `Featherkey-Windows-Setup-Offline.exe`。
 2. 選擇標準注音或倚天注音，按「安裝」並同意 UAC。之後要換鍵盤，重新執行安裝程式即可。
 3. 登出再登入，在輸入法清單選「輕羽注音」。
 
@@ -45,7 +45,7 @@
 
 ### 更新
 
-輕羽注音預設在登入時與之後每天檢查新版，有新版時在螢幕右下角通知，不會自動下載；可在設定的「關於」關閉「自動檢查更新」。按「檢查更新」會下載、核對後自動安裝並重新開啟設定，也可以直接執行新版安裝程式。個人詞庫、學習、設定與下載的模型都會沿用；已開啟的 App 要重新開啟才會用到新版，任何一步失敗都會嘗試完整回復。
+輕羽注音預設在登入時與之後每天檢查新版，有新版時在螢幕右下角通知，不會自動下載；可在設定的「關於」關閉「自動檢查更新」。按「檢查更新」會下載、核對後自動安裝並重新開啟設定，也可以直接執行新版安裝程式。個人詞庫、學習、設定與下載的模型都會沿用，沒有改版的內建模型也不會重新下載；已開啟的 App 要重新開啟才會用到新版，任何一步失敗都會嘗試完整回復。
 
 ### 開發版（nightly）
 
@@ -124,9 +124,9 @@ pwsh -File scripts/test.ps1 -Level FULL       # x64 完整回歸
 pwsh -File scripts/test.ps1 -Level RELEASE    # x64/x86、UI 與安裝包驗收
 ```
 
-推送到 main 且 `windows/Cargo.toml` 的版本號變更時，GitHub Actions 會建立 Release 並附上 Windows 單檔安裝程式；手動執行 workflow 預設只建置驗證，不覆寫既有 Release。
+推送到 main 且 `windows/Cargo.toml` 的版本號變更時，GitHub Actions 會建立 Release 並附上 Windows 的一般與離線安裝程式；手動執行 workflow 預設只建置驗證，不覆寫既有 Release。
 
-`build.ps1` 的 `-UseExistingCore` 略過 prepare，`-SkipSettings` 重用已發佈的設定程式；`package.ps1 -UseExistingBuild` 只把現有 `dist/` 封裝為候選包。正式本機安裝包由 `release.ps1` 核對乾淨 commit、四處版本、完整雙架構 CTest／JUnit 與產物雜湊後提升至 `dist/Featherkey-Windows-Setup.exe`；CI-safe 或失效紀錄不能代替。一般 PR CI 固定執行必要輕量基線，不擴大成完整驗收。
+`build.ps1` 的 `-UseExistingCore` 略過 prepare，`-SkipSettings` 重用已發佈的設定程式；`package.ps1 -UseExistingBuild` 只把現有 `dist/` 封裝為候選包。正式本機安裝包由 `release.ps1` 核對乾淨 commit、四處版本、完整雙架構 CTest／JUnit 與產物雜湊後提升至 `dist/Featherkey-Windows-Setup.exe` 與 `dist/Featherkey-Windows-Setup-Offline.exe`；CI-safe 或失效紀錄不能代替。一般 PR CI 固定執行必要輕量基線，不擴大成完整驗收。
 
 </details>
 

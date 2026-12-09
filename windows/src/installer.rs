@@ -18,6 +18,7 @@ mod cleanup_task;
 mod journal;
 mod language_list;
 mod logon_task;
+pub mod models;
 mod permissions;
 pub mod progress;
 mod transaction;
@@ -168,14 +169,9 @@ pub fn verified_package(package: &Path) -> Result<Vec<PathBuf>> {
         "x64/Featherkey.dll",
         "x86/Featherkey.dll",
         "ui/Featherkey.UI.exe",
-        // The built-in model set of MODEL-SOURCES.json, as upstream's app carries it.
-        "data/models/builtin/bigram.sjlm",
-        "data/models/builtin/classes.sjc",
-        "data/models/builtin/kn.sjkn",
-        "data/models/builtin/trigram.sjt3",
-        "data/models/builtin/trigram-chat.sjt3",
-        "data/models/builtin/tinylm.sjtl",
-        "data/models/builtin/colloquial.sjlm",
+        // The built-in model set of MODEL-SOURCES.json comes with the offline installer or is
+        // downloaded (models.rs); the index this build derived from it always ships.
+        "MODEL-SOURCES.json",
         "data/models/builtin/predidx-core.sjpi",
         // Optional to the core (a missing file silently turns its feature off), so the package must
         // carry them, as upstream's check-app requires the image and digits.tsv.
@@ -207,6 +203,7 @@ pub fn verified_package(package: &Path) -> Result<Vec<PathBuf>> {
     {
         return Err("安裝包只內建一套模型；其他配套由使用者另行取得。".into());
     }
+    models::check_package(&listed, &models::listed(package)?)?;
     Ok(listed)
 }
 fn regsvr(dll: &Path, arch: &str, remove: bool) -> Result<()> {
@@ -518,6 +515,7 @@ pub fn install(
     target: &Path,
     explicit: Option<u32>,
     choose: bool,
+    downloads: Option<&Path>,
 ) -> Result<Option<usize>> {
     reject_live_test_mutation()?;
     if !unsafe { windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() } {
@@ -572,6 +570,13 @@ pub fn install(
         return Err(error);
     }
     progress::step("Copy", "succeeded", "");
+    let placed = current_binaries()
+        .and_then(|installed| models::place(package, downloads, installed.as_deref(), &binaries));
+    if let Err(error) = placed {
+        progress::step("Models", "failed", &error.to_string());
+        let _ = remove_tree(&binaries);
+        return Err(error);
+    }
     let backup = target
         .join(".installer-recovery")
         .join(format!("{stamp:x}"));

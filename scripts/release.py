@@ -337,6 +337,9 @@ def plan(api, config, verify, event_name='workflow_dispatch', before=None, targe
 # Builds from before the rename look for this name when they check for updates; the same installer is
 # also published under it, with its own checksum file, until those builds have updated.
 LEGACY_PACKAGE = 'Shanjie-Windows-Setup.exe'
+# The installer above downloads the built-in models; this one carries them, for offline installs.
+OFFLINE_PACKAGE = 'Featherkey-Windows-Setup-Offline.exe'
+ASSET_NAMES = {name + suffix for name in ('Featherkey-Windows-Setup.exe', LEGACY_PACKAGE, OFFLINE_PACKAGE) for suffix in ('', '.sha256')}
 
 def manifest(config, platform, folder):
     pattern = 'Featherkey-Windows-Setup.exe'
@@ -344,16 +347,19 @@ def manifest(config, platform, folder):
     if len(packages) != 1:
         raise ValueError('Expected one installer/package')
     package = packages[0]
-    checksum = package.with_name(package.name + '.sha256')
-    if checksum.read_text(encoding='utf-8-sig').strip() != f'{filehash(package)}  {package.name}':
-        raise ValueError('Package checksum does not match')
+    offline = package.with_name(OFFLINE_PACKAGE)
+    for installer in (package, offline):
+        checksum = installer.with_name(installer.name + '.sha256')
+        if not installer.is_file() or checksum.read_text(encoding='utf-8-sig').strip() != f'{filehash(installer)}  {installer.name}':
+            raise ValueError('Package checksum does not match')
     legacy = package.with_name(LEGACY_PACKAGE)
     legacy.write_bytes(package.read_bytes())
     legacy_checksum = legacy.with_name(LEGACY_PACKAGE + '.sha256')
     legacy_checksum.write_text(f'{filehash(legacy)}  {LEGACY_PACKAGE}\n', encoding='utf-8')
     data = {'sha': config['sha'], 'tag': config['tag'], 'platform': platform,
             'assets': [{'name': p.name, 'size': p.stat().st_size, 'sha256': filehash(p)}
-                       for p in [package, checksum, legacy, legacy_checksum]]}
+                       for p in [package, package.with_name(package.name + '.sha256'), legacy, legacy_checksum,
+                                 offline, offline.with_name(OFFLINE_PACKAGE + '.sha256')]]}
     (folder / 'release-source.json').write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
 
 def assets_for(config, folder, platform=None):
@@ -364,8 +370,8 @@ def assets_for(config, folder, platform=None):
         if data['sha'] != config['sha'] or data['tag'] != config['tag'] or data['platform'] in platforms:
             raise ValueError('Artifact source, version or platform differs')
         platforms.add(data['platform'])
-        if len(data['assets']) != 4:
-            raise ValueError('Artifact must contain package and checksum under the current and legacy names')
+        if len(data['assets']) != len(ASSET_NAMES):
+            raise ValueError('Artifact must contain the online installer under the current and legacy names, the offline installer, and their checksums')
         for asset in data['assets']:
             name = asset['name']
             if name in files or pathlib.Path(name).name != name or '/' in name or '\\' in name:
@@ -377,10 +383,9 @@ def assets_for(config, folder, platform=None):
         # Recheck the relationship, not just two independently valid hashes.
         pattern = 'Featherkey-Windows-Setup.exe'
         packages = list(path.parent.glob(pattern))
-        names = {packages[0].name, packages[0].name + '.sha256', LEGACY_PACKAGE, LEGACY_PACKAGE + '.sha256'} if len(packages) == 1 else set()
-        if not names or set(a['name'] for a in data['assets']) != names:
+        if len(packages) != 1 or set(a['name'] for a in data['assets']) != ASSET_NAMES:
             raise ValueError('Unexpected release asset names')
-        for package in [packages[0], path.parent / LEGACY_PACKAGE]:
+        for package in [packages[0], path.parent / LEGACY_PACKAGE, path.parent / OFFLINE_PACKAGE]:
             checksum = package.with_name(package.name + '.sha256')
             if checksum.read_text(encoding='utf-8-sig').strip() != f'{filehash(package)}  {package.name}':
                 raise ValueError('Artifact checksum does not match its package')

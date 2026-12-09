@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Shanjie_UI.Models;
 using Shanjie_UI.Setup;
 using Windows.Graphics;
 namespace Shanjie_UI;
@@ -102,11 +103,7 @@ public sealed partial class SetupWindow : UserControl
             case Page.Welcome: Show(Page.Keyboard); break;
             case Page.Keyboard:
                 uint keyboard = KeyboardChoice.SelectedIndex == 1 ? 2u : 1u;
-                await Execute(async () =>
-                {
-                    await BundleExtraction.WaitReady(ShowExtraction);
-                    return await SetupRunner.Install(keyboard, Apply);
-                });
+                await Execute(() => InstallWithModels(keyboard));
                 break;
             case Page.Uninstall: await Execute(() => SetupRunner.Uninstall(DataChoice.SelectedIndex == 1, Apply)); break;
             case Page.Done when !uninstalling && result?.Outcome == SetupOutcome.Succeeded: OpenSettings(); break;
@@ -121,12 +118,34 @@ public sealed partial class SetupWindow : UserControl
         if (status is null) return;
         updating = true;
         uint keyboard = status.SuggestedKeyboard == 2 ? 2u : 1u;
-        await Execute(async () =>
-        {
-            await BundleExtraction.WaitReady(ShowExtraction);
-            return await SetupRunner.Install(keyboard, Apply);
-        });
+        await Execute(() => InstallWithModels(keyboard));
         if (result?.Outcome == SetupOutcome.Succeeded) OpenSettings();
+    }
+
+    /// <summary>Downloads the built-in models the package leaves out and the current install lacks, then installs.
+    /// The online installer carries none; an update usually needs none, since unchanged files are reused.</summary>
+    private async Task<SetupResult> InstallWithModels(uint keyboard)
+    {
+        await BundleExtraction.WaitReady(ShowExtraction);
+        var needed = await SetupRunner.ModelsNeeded();
+        if (needed.Count > 0)
+        {
+            int total = (int)Math.Ceiling(needed.Sum(m => m.Size) / 1048576d);
+            long before = 0;
+            Apply(new(SetupStages.Download, "started", "", 0, total));
+            foreach (var model in needed)
+            {
+                await ModelCatalog.BuiltinAsset(model.Release, model.Filename, model.Size, model.Sha256,
+                    received => Apply(new(SetupStages.Download, "running", "", (int)((before + received) / 1048576), total)), CancellationToken.None);
+                before += model.Size;
+            }
+        }
+        Apply(new(SetupStages.Download, "succeeded", "", null, null));
+        var outcome = await SetupRunner.Install(keyboard, Apply, needed.Count > 0 ? ModelCatalog.AssetsFolder : null);
+        // Installed now; the copies under the user's folder are no longer needed.
+        if (outcome.Outcome == SetupOutcome.Succeeded)
+            foreach (var model in needed) { try { File.Delete(Path.Combine(ModelCatalog.AssetsFolder, model.Sha256)); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        return outcome;
     }
 
     private async Task Execute(Func<Task<SetupResult>> operation)
@@ -161,6 +180,7 @@ public sealed partial class SetupWindow : UserControl
             bool counted = item.Done is { } done && item.Total is > 0;
             Progress.IsIndeterminate = !counted;
             if (counted) Progress.Value = 100.0 * item.Done!.Value / item.Total!.Value;
+            if (counted && item.Stage == SetupStages.Download) ProgressText.Text = $"{step.Label}… {item.Done} / {item.Total} MB";
         }
     }
 

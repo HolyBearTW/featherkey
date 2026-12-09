@@ -106,6 +106,16 @@ fn run() -> Result<()> {
         None
     };
     let choose = args.iter().any(|value| value == "--choose-keyboard");
+    // Where the setup window downloaded the built-in models the package leaves out, by SHA-256.
+    let downloads = match args.iter().position(|value| value == "--models") {
+        Some(at) => Some(std::path::PathBuf::from(
+            args.get(at + 1).ok_or("--models 請指定下載資料夾。")?,
+        )),
+        None => None,
+    };
+    let forward_downloads = downloads
+        .as_ref()
+        .map_or(String::new(), |folder| format!(" --models \"{}\"", folder.display()));
     // The WinUI setup window reads results from its pipe instead of message boxes.
     let pipe = match args.iter().position(|value| value == "--progress") {
         Some(at) => {
@@ -129,7 +139,7 @@ fn run() -> Result<()> {
                 return Ok(());
             };
             elevate(&format!(
-                "install --keyboard {}{report}",
+                "install --keyboard {}{forward_downloads}{report}",
                 if mask == 1 { "standard" } else { "eten" }
             ))?;
             after_update();
@@ -169,6 +179,11 @@ fn run() -> Result<()> {
             println!("PASS: {} verified package files, latest model only",files.len());
         }
         Some("install-status") => println!("{}", installer::status(&target)?),
+        Some("models-needed") => {
+            let package=std::env::current_exe()?.parent().unwrap().parent().unwrap().to_owned();
+            let installed=installer::current_binaries()?;
+            println!("{}",serde_json::to_string(&installer::models::needed(&package,installed.as_deref())?)?);
+        }
         Some("models") => println!("{}",serde_json::to_string(&featherkey_windows::model_store::scan())?),
         Some("model-prepare") => {
             let id=args.get(1).ok_or("請指定下載工作識別。")?;
@@ -183,7 +198,7 @@ fn run() -> Result<()> {
         Some("profiles") => installer::profiles(args.iter().any(|s|s=="--remove"))?,
         Some("install") => {
             let package=std::env::current_exe()?.parent().unwrap().parent().unwrap().to_owned();
-            match installer::install(&package,&target,explicit,choose)? {
+            match installer::install(&package,&target,explicit,choose,downloads.as_deref())? {
                 Some(pending)=>announce(&format!("已更新輕羽注音，並設定登入後啟動常駐核心。\n舊版本與舊安裝紀錄已清除，只保留最新一份。\n另有 {pending} 個仍被開啟中程式使用的檔案，會在重新登入或重新開機後刪除。\n請重新開啟使用輸入法的程式，並登出再登入。"),dialog),
                 None=>announce("已取消安裝，現有安裝及資料已保留。",dialog),
             }
@@ -198,7 +213,7 @@ fn run() -> Result<()> {
                 None=>announce("已取消解除安裝，沒有修改任何資料。",dialog),
             }
         }
-        _=>return Err("用法：featherkey-manager [--elevate] install [--keyboard standard|eten|--choose-keyboard]；uninstall [--keep-user-data|--delete-user-data]；可加 --progress 管道；另支援 install-status、verify-package、apply-profile、profiles、refresh-runtime。".into()),
+        _=>return Err("用法：featherkey-manager [--elevate] install [--keyboard standard|eten|--choose-keyboard] [--models 下載資料夾]；models-needed；uninstall [--keep-user-data|--delete-user-data]；可加 --progress 管道；另支援 install-status、verify-package、apply-profile、profiles、refresh-runtime。".into()),
     }
     Ok(())
 }

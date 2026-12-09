@@ -18,6 +18,8 @@ foreach($path in 'UPSTREAM.json','README.md','Changelog.md','profiles/test.ini',
     $null=New-Item -ItemType Directory -Path (Split-Path $file -Parent) -Force
     [IO.File]::WriteAllText($file,"synthetic source: $path")
 }
+# One synthetic built-in model: the full package carries it, the online one leaves it out.
+[IO.File]::WriteAllText("$fixture/MODEL-SOURCES.json",'{"format":2,"builtin":{"id":"builtin","assets":[{"role":"bigram","release":"synthetic","filename":"synthetic.sjlm","size":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}}')
 foreach($name in 'install.ps1','uninstall.ps1','install.cmd','uninstall.cmd','profiles.ps1','apply-profile.ps1','apply-windows.cmd','apply-upstream.cmd','settings.cmd','重新選擇鍵盤.cmd'){
     $null=New-Item -ItemType Directory -Path "$fixture/scripts" -Force
     [IO.File]::WriteAllText("$fixture/scripts/$name","synthetic script: $name")
@@ -30,7 +32,7 @@ if($LASTEXITCODE){throw 'Could not initialize the isolated guard fixture.'}
 $identity=Get-ReleaseIdentity $fixture
 $candidateId=[guid]::NewGuid().ToString('N')
 $candidateRoot=Join-Path $fixture "build/release-candidates/$candidateId"
-foreach($path in 'dist/x64/Featherkey.dll','dist/x86/Featherkey.dll','dist/tools/featherkey-core.exe','dist/tools/featherkey-word-helper.exe','dist/ui/Featherkey.UI.exe','dist/data/model','dist/LICENSES/license','dist/setup/安裝輕羽注音.exe','dist/setup/shanjie-pack.exe',
+foreach($path in 'dist/x64/Featherkey.dll','dist/x86/Featherkey.dll','dist/tools/featherkey-core.exe','dist/tools/featherkey-word-helper.exe','dist/ui/Featherkey.UI.exe','dist/data/model','dist/data/models/builtin/synthetic.sjlm','dist/LICENSES/license','dist/setup/安裝輕羽注音.exe','dist/setup/shanjie-pack.exe',
     'windows/target/x86_64-pc-windows-msvc/release/featherkey_windows.lib','windows/target/i686-pc-windows-msvc/release/featherkey_windows.lib'){
     $file=Join-Path $fixture $path
     $null=New-Item -ItemType Directory -Path (Split-Path $file -Parent) -Force
@@ -102,7 +104,16 @@ if((Get-FileHash "$candidateRoot/package/x86/Featherkey.dll").Hash -ceq (Get-Fil
 $null=New-Item -ItemType Directory -Path $candidateRoot -Force
 [IO.File]::WriteAllText($installer,'synthetic installer; no Windows executable was run')
 $hash=(Get-FileHash -LiteralPath $installer).Hash.ToLowerInvariant()
-@{schema=2;id=$candidateId;source=$identity;integrity_verified=$true;snapshot_id=$candidateId;snapshot_sha256=$snapshot.sha256;packaging_permit_sha256=$permit.sha256;installer_sha256=$hash}|ConvertTo-Json -Depth 5|Set-Content "$candidateRoot/candidate.json" -Encoding utf8NoBOM
+$offlineInstaller=Join-Path $candidateRoot 'Featherkey-Windows-Setup-Offline.exe'
+[IO.File]::WriteAllText($offlineInstaller,'synthetic offline installer; no Windows executable was run')
+$offlineHash=(Get-FileHash -LiteralPath $offlineInstaller).Hash.ToLowerInvariant()
+Copy-ReleaseFiles "$candidateRoot/package" "$candidateRoot/package-online"
+Remove-Item -LiteralPath "$candidateRoot/package-online/data/models/builtin/synthetic.sjlm"
+$rejected=$false
+try{Assert-OnlinePackage "$candidateRoot/package" "$candidateRoot/package"}catch{$rejected=$true}
+if(!$rejected){throw 'An online package that still carries the built-in models must be refused.'}
+Assert-OnlinePackage "$candidateRoot/package" "$candidateRoot/package-online"
+@{schema=2;id=$candidateId;source=$identity;integrity_verified=$true;snapshot_id=$candidateId;snapshot_sha256=$snapshot.sha256;packaging_permit_sha256=$permit.sha256;installer_sha256=$hash;offline_installer_sha256=$offlineHash}|ConvertTo-Json -Depth 5|Set-Content "$candidateRoot/candidate.json" -Encoding utf8NoBOM
 $packageJunit=Join-Path $receiptRoot 'windows-x64-package.xml'
 $packageLog=Join-Path $receiptRoot 'windows-x64-package.log'
 & $ctest --test-dir "$fixture/build/cmake/windows-x64" -C Release -R '^release\.package$' --output-junit $packageJunit --output-log $packageLog *> $null
@@ -127,6 +138,7 @@ if(Test-Path -LiteralPath $liveDist){throw 'Fresh export fixture must not have a
 $null=Complete-ReleaseArtifact $fixture $reportPath
 $marker=Get-Content "$fixture/dist/release.json" -Raw|ConvertFrom-Json
 if(!$marker.local_release_verified -or $marker.installer_sha256 -cne $hash -or (Get-FileHash "$fixture/dist/Featherkey-Windows-Setup.exe").Hash.ToLowerInvariant() -cne $hash){throw 'Promotion must publish the exact accepted candidate and marker.'}
+if($marker.offline_installer_sha256 -cne $offlineHash -or (Get-FileHash "$fixture/dist/Featherkey-Windows-Setup-Offline.exe").Hash.ToLowerInvariant() -cne $offlineHash){throw 'Promotion must publish the exact accepted offline installer.'}
 Copy-ReleaseFiles $savedDist $liveDist
 $null=Complete-ReleaseArtifact $fixture
 if((Get-Item -LiteralPath $reports[0].junit).LastWriteTimeUtc -ne $junitTime){throw 'Receipt reuse must not rerun tests.'}
@@ -168,7 +180,7 @@ try {
 }finally{[IO.File]::WriteAllText($reports[0].junit,$junitOriginal)}
 [IO.File]::WriteAllText("$fixture/source.txt",'changed source')
 try{Assert-Rejected 'dirty source' {param($r)}}finally{[IO.File]::WriteAllText("$fixture/source.txt",'accepted source')}
-foreach($file in @($installer,"$candidateRoot/package/x86/Featherkey.dll","$($snapshot.runtime_root)/x64/Featherkey.dll","$($snapshot.runtime_root)/x86/Featherkey.dll","$($snapshot.runtime_root)/tools/featherkey-core.exe","$($snapshot.runtime_root)/data/model","$($snapshot.root)/native/x86/featherkey_windows.lib","$($snapshot.root)/snapshot.json")){
+foreach($file in @($installer,$offlineInstaller,"$candidateRoot/package-online/x86/Featherkey.dll","$candidateRoot/package/x86/Featherkey.dll","$($snapshot.runtime_root)/x64/Featherkey.dll","$($snapshot.runtime_root)/x86/Featherkey.dll","$($snapshot.runtime_root)/tools/featherkey-core.exe","$($snapshot.runtime_root)/data/model","$($snapshot.root)/native/x86/featherkey_windows.lib","$($snapshot.root)/snapshot.json")){
     $readOnly=(Get-Item -LiteralPath $file).IsReadOnly
     (Get-Item -LiteralPath $file).IsReadOnly=$false
     $bytes=[IO.File]::ReadAllBytes($file)
