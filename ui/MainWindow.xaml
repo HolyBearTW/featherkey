@@ -141,7 +141,7 @@
                                     </ItemsControl>
                                 </StackPanel>
                             </Expander>
-                            <controls:SettingToggle Label="沒有組字時，符號鍵留在組字區" Description="例如 \ 或 * 先留在組字區，可按 ↓ 選替代符號。關閉時照微軟注音直接送出。" IsEnabled="{x:Bind Vm.MicrosoftKeys, Mode=OneWay}" IsOn="{x:Bind Vm.SymbolsInComposition, Mode=TwoWay}"/>
+                            <controls:SettingToggle Label="沒有組字時，符號鍵留在組字區" Description="主鍵盤的半形符號和數字鍵盤的運算符號可按 ↓ 選替代符號。關閉後，沒有組字時這些符號會直接送出。" IsEnabled="{x:Bind Vm.MicrosoftKeys, Mode=OneWay}" IsOn="{x:Bind Vm.SymbolsInComposition, Mode=TwoWay}"/>
                         </controls:SettingCard>
                     </StackPanel>
                     <StackPanel x:Name="Composition" Visibility="Collapsed">
