@@ -1,26 +1,18 @@
 # 上游差異
 
-核心、詞庫、詞包與模型取自 [善解輸入法](https://github.com/Nanako0129/BopoMola)（原作者 Nanako0129）v1.0.0（`391a31d9`），固定提交以 `UPSTREAM.json` 為準。子模組與模型清單優先讀官方倉庫，讀不到才改用本 repo 的[鏡像](https://github.com/tavricccc/featherkey/releases/tag/upstream-models)（含原始碼歷史 bundle）；附件大小與 SHA-256 照常核對，既有收據的來源與 ID 不改寫。各版變更見 [Changelog](Changelog.md)。
+核心、詞庫、詞包與模型取自 [善解輸入法](https://github.com/Nanako0129/BopoMola)（原作者 Nanako0129）v1.1.0（`c82d102a`），固定提交以 `UPSTREAM.json` 為準。子模組與模型清單優先讀官方倉庫，讀不到才改用本 repo 的[鏡像](https://github.com/tavricccc/featherkey/releases/tag/upstream-models)（含原始碼歷史 bundle）；附件大小與 SHA-256 照常核對，既有收據的來源與 ID 不改寫。各版變更見 [Changelog](Changelog.md)。
 
 `upstream/shanjie` 的追蹤檔案保持原樣。`scripts/prepare-core.ps1` 每次把上游 core 複製到 `build/core`，再套用下表的覆蓋。**子模組沒改，不代表建出來的核心等於上游**：原鍵混打、選字學習預覽、讀音項與 128 音節上限都是核心行為變更，不是改設定就能做到。
 
 ## 直接採用上游
 
-v1.0.0 已提供的功能一律改用上游版本，移除 Windows 自己的實作：
+固定點已提供的功能一律改用上游版本，移除 Windows 自己的實作：
 
 - SJLX 主詞庫映像、模型與詞類表的唯讀映射（`core/src/mmap.rs`）。內建配套直接出貨上游的 `bigram.sjlm`，不再轉成 `.winmap`。上游映射後即關閉檔案控制代碼，映射中的檔案可以用改名替換，不能截斷。
 - 學習儲存（`core/src/learn_store.rs`，含 Windows ACL、junction 與完整性等級檢查）。檔案格式不變，`learning.tsv` 直接沿用。
 - 按鍵方案（`shanjie_engine_set_key_scheme`）、直欄三欄展開（`set_vertical_expand`）、候選翻頁（`shanjie_engine_page`，兩端循環）、標點排列（`set_punct_layout`）與部分符號半形（`set_half_punct`，27 鍵遮罩）。
 - 共用唯讀 Core 與個別 Pack Layer、串流詞庫、預測索引、WORD_BOOST、SLOWKEY-1 前綴表、Prefix KV Cache 與標點候選（含 `。` 改選 `……`）。之前因 p95 門檻沒採用的 SLOWKEY-1，現在隨上游核心一起使用。
-- v1.0.0 升版時移除了已由固定提交提供的舊回補。固定點之後的個別回補另列於本文。
-
-## 六詞補讀音
-
-回補 Nanako Tsai 的 [BopoMola #244](https://github.com/Nanako0129/BopoMola/pull/244)，保留八列手動資料、十列疊加詞庫、分數及來源授權。出貨的兩個詞庫檔與合併提交 `8d523b57` 的 Git blob 一致。同步數字層、dev302、前文重播及探針的核心比對資料，並依固定點與補丁重建 SJLX。
-
-## SJPI 主預測索引
-
-回補 [BopoMola #247](https://github.com/Nanako0129/BopoMola/pull/247) 的上游 SJPI v1（合併提交 `11c09b71`）。建置從 SJLX 與內建 `bigram.sjlm` 產生 `predidx-core.sjpi`，與相符模型放在同一目錄。載入時保留上游的格式、內容／來源雜湊與封頂驗證。Windows 的共用預測索引依模型和索引檔案快取，背景工作持有映射直到釋放。沒有索引的配套和個人詞典沿用執行時建表。
+- 六詞補讀音（[#244](https://github.com/Nanako0129/BopoMola/pull/244)）、SJPI 主預測索引（[#247](https://github.com/Nanako0129/BopoMola/pull/247)）、醫療／法律詞包位元與詞包加權（[#264](https://github.com/Nanako0129/BopoMola/pull/264)）、數字層後繼詞清單重用（[#276](https://github.com/Nanako0129/BopoMola/pull/276)），以及方案 1 全形標點的替代候選（[#299](https://github.com/Nanako0129/BopoMola/pull/299)）。v1.1.0 升版時移除了這些功能的回補與 Windows 覆蓋。
 
 ## 核心覆蓋
 
@@ -38,8 +30,6 @@ v1.0.0 已提供的功能一律改用上游版本，移除 Windows 自己的實�
 | `core/Cargo.toml` | 加入 SJLX 映像建置工具 `map-lexicon` | `prepare-lm.ps1`、`platform/map_lexicon.rs` |
 
 prepare 腳本以確切錨點核對替換位置，錨點對不上就失敗。不要為了通過而移除檢查。上游日後提供相同的正式 API 時，應遷移並刪除對應覆蓋。
-
-回補 [BopoMola #264](https://github.com/Nanako0129/BopoMola/pull/264) 的醫療／法律詞包位元及詞包專屬加權表，來源合併提交 `8366abdc`。Windows 的本機、常駐及個人詞典路徑共用基底表，再依每個引擎啟用的詞包讀取加權。這次回補涵蓋核心與測試，出貨維持既有五個詞包。
 
 ## 只在 Windows 前端
 
@@ -78,9 +68,10 @@ prepare 腳本以確切錨點核對替換位置，錨點對不上就失敗。不
 - **組字面板**（`[candidates] reading_panel`）是 Windows 專屬，預設關閉；開啟後在候選窗位置顯示整句組字並標出游標所在的字。
 - **組字反白**：上游 Windows 把作用中的詞段一律以系統反白色標出。Windows 只在游標移進句中時反白：游標在句尾、還在往後打時不反白；上游標出的範圍只是組字的一部分時反白那一段，涵蓋整句時只反白游標所在的一個字；沒有組字就不反白。
 - **候選窗方向**由 `[candidates] layout=vertical|horizontal` 決定，Windows 範本為直向，上游範本為橫向。
-- **單按 Shift 切換中英**：Windows 保留，兩個範本預設開。上游 v1.0.0 的 Windows 版刻意不做，這裡因微軟注音使用者習慣保留。
+- **單按 Shift 切換中英**：兩個範本預設開。上游 v1.1.0 的 Windows 版加入這項並預設關閉，這裡因微軟注音使用者習慣保留開啟。
+- **醫學與藥品詞**（`[engine] medical_pack`）：照上游 macOS 版出貨並預設關閉，開啟時連同詞包加權表一起載入；上游 v1.1.0 的 Windows 版暫未內附。
 - **「標點保留未完成讀音」**（`[input] punctuation_keeps_reading`）：新設定檔預設關，與上游相同；舊版升級的設定檔設為開。
-- **反引號＋標點**：Windows 範本預設開，上游範本關。打出的全形符號在方案 1 下按 ↓ 仍列上游標點表的替代項（例如「 的 『《），方案 1 原本只列符號本身。Ctrl＋符號打出的全形標點也能選替代項，聲調符號仍照上游只列自己。
+- **反引號＋標點**：Windows 範本預設開，上游範本關。打出的全形符號與 Ctrl＋符號打出的全形標點，按 ↓ 照上游方案 1 列替代項（例如「 的 『《）。
 - **單按數字後接符號**：方案 1 下單按數字（顯示為數字）或原鍵混打顯示的數字後按符號鍵，數字保留在組字區、符號接在後面（`1` 再 `Shift+5` 是 `1%`）；上游方案 1 會丟掉未完成讀音、只送出符號。
 - **全形模式**：方案 1 在沒有組字時把 Shift＋字母與符號鍵交給 App；Windows 在全形模式下改由輸入法送出全形字元。開啟 `symbols_in_composition` 時符號鍵留在組字，全形模式把組字與送出的半形符號顯示成全形。
 - **英文段的 Tab**：Windows 範本進入英文補全列後，Tab 補上反白的字並留在組字中。
