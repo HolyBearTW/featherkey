@@ -1,23 +1,127 @@
-//! User model packages are published only after complete source validation.
-//! The validation lives in shanjie_shell::models; this keeps the Windows folder, retirement and C ABI.
+//! Model packages are published only after complete source validation.
+//! The validation lives in shanjie_shell::models; this keeps the Windows folders, retirement and C ABI.
+//!
+//! Packages the settings download are machine-wide, in the install folder beside the versions, and only the
+//! elevated manager writes them (`add`). Packages earlier versions downloaded into the user folder stay usable.
+use serde::Serialize;
 use shanjie_shell::models::Installed;
 pub use shanjie_shell::models::{valid_id, BUILTIN};
 use std::{fs, path::{Path, PathBuf}};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+/// The machine-wide folder's name inside the install folder; updates keep it, uninstall removes it.
+pub const MACHINE_FOLDER: &str = "models";
+/// The user folder's packages, from versions before models moved to the install folder.
 pub fn root() -> PathBuf {
     crate::profile::folder().join("Models")
+}
+/// Isolated verification keeps it inside the test profile, so no test reads or writes Program Files.
+pub fn machine_root() -> PathBuf {
+    if std::env::var("SHANJIE_TEST_PROFILE").as_deref() == Ok("1") {
+        return crate::profile::folder().join("MachineModels");
+    }
+    crate::installer::install_root().join(MACHINE_FOLDER)
+}
+/// Where packages are looked up, the machine-wide folder first.
+fn roots() -> [PathBuf; 2] {
+    [machine_root(), root()]
 }
 pub fn checked(folder: &Path) -> Result<Installed> {
     shanjie_shell::models::checked(folder)
 }
+/// A package as the settings list it: where it is, for change times and removal.
+#[derive(Serialize)]
+pub struct Listed {
+    #[serde(flatten)]
+    pub item: Installed,
+    pub folder: PathBuf,
+}
+pub fn listed() -> Vec<Listed> {
+    let mut out: Vec<Listed> = Vec::new();
+    for root in roots() {
+        for item in shanjie_shell::models::scan(&root) {
+            if !out.iter().any(|m| m.item.spec.id == item.spec.id) {
+                let folder = root.join(&item.spec.id);
+                out.push(Listed { item, folder });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.item.spec.id.cmp(&b.item.spec.id));
+    out
+}
 pub fn scan() -> Vec<Installed> {
-    shanjie_shell::models::scan(&root())
+    listed().into_iter().map(|m| m.item).collect()
 }
 pub fn resolve(data: &Path, id: &str) -> PathBuf {
-    shanjie_shell::models::resolve(&root(), data, id)
+    let builtin = shanjie_shell::models::builtin(data);
+    roots()
+        .iter()
+        .map(|root| shanjie_shell::models::resolve(root, data, id))
+        .find(|path| *path != builtin)
+        .unwrap_or(builtin)
 }
-pub fn prepare(staging: &str) -> Result<Installed> {
-    shanjie_shell::models::prepare(&root(), staging)
+/// Files a download folder may hold: the receipt and the package's own files, none nested.
+const MAX_FILES: usize = 32;
+/// Adds the package `source` holds (a user-writable download folder) to the machine-wide folder. Its files are
+/// copied into a folder only administrators can write before anything is checked, so what is validated is
+/// what gets published. The prediction index is built for `data`, the installed version's data.
+pub fn add(source: &Path, data: &Path) -> Result<Installed> {
+    let root = machine_root();
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    let work = format!("add-{}-{stamp:x}", std::process::id());
+    let stage = root.join(".staging").join(&work);
+    fs::create_dir_all(&stage)?;
+    let result = (|| -> Result<Installed> {
+        if fs::symlink_metadata(source)?.file_type().is_symlink() {
+            return Err("下載資料夾不可為符號連結。".into());
+        }
+        let mut count = 0;
+        for entry in fs::read_dir(source)? {
+            let entry = entry?;
+            count += 1;
+            if count > MAX_FILES {
+                return Err("下載資料夾的檔案過多。".into());
+            }
+            let name = entry.file_name();
+            shanjie_shell::models::regular(&entry.path()).map_err(|_| "下載資料夾只能有一般檔案。")?;
+            fs::copy(entry.path(), stage.join(name))?;
+        }
+        shanjie_shell::models::prepare(&root, &work)
+    })();
+    let _ = fs::remove_dir_all(&stage);
+    let _ = fs::remove_dir(root.join(".staging"));
+    let item = result?;
+    index(&root.join(&item.spec.id), &item, data);
+    Ok(item)
+}
+/// Writes the package's prediction index for `data`; the core cannot write the install folder. Best effort:
+/// without one the core builds the tables in memory.
+fn index(folder: &Path, item: &Installed, data: &Path) {
+    let model = shanjie_shell::models::model_file(folder, item);
+    let written = shanjie_core::predidx::build_image(data, &model)
+        .and_then(|image| shanjie_core::lexbin::write_atomic(&model.with_file_name(shanjie_core::predidx::FILE), &image));
+    if let Err(error) = written {
+        eprintln!("未能建立「{}」的預測索引：{error}", item.spec.name);
+        crate::runtime_log::io("models.index", &std::io::Error::other(error));
+    }
+}
+/// After an update, the machine-wide packages get indexes for the new version's data.
+pub fn reindex(data: &Path) {
+    let root = machine_root();
+    for item in shanjie_shell::models::scan(&root) {
+        index(&root.join(&item.spec.id), &item, data);
+    }
+}
+/// Removes a machine-wide package. The settings never offer the one in use.
+pub fn remove(id: &str) -> Result<()> {
+    if !valid_id(id) || id == BUILTIN {
+        return Err("無效的模型識別。".into());
+    }
+    let folder = machine_root().join(id);
+    if fs::symlink_metadata(&folder)?.file_type().is_symlink() {
+        return Err("模型資料夾不可為符號連結。".into());
+    }
+    fs::remove_dir_all(folder)?;
+    Ok(())
 }
 /// After an update, a chosen package this version no longer validates is replaced by the built-in set,
 /// and `model-retired.txt` beside the profile names it for the settings to show once. A package that
@@ -60,34 +164,26 @@ mod tests {
 }
 #[no_mangle]
 pub extern "C" fn sj_models_scan() -> *mut std::ffi::c_char {
-    std::ffi::CString::new(serde_json::to_string(&scan()).unwrap())
+    std::ffi::CString::new(serde_json::to_string(&listed()).unwrap())
+        .unwrap()
+        .into_raw()
+}
+#[no_mangle]
+pub extern "C" fn sj_models_machine_root() -> *mut std::ffi::c_char {
+    std::ffi::CString::new(machine_root().to_string_lossy().into_owned())
         .unwrap()
         .into_raw()
 }
 #[no_mangle]
 pub extern "C" fn sj_models_errors() -> *mut std::ffi::c_char {
-    std::ffi::CString::new(serde_json::to_string(&shanjie_shell::models::errors(&root())).unwrap())
+    let errors: Vec<String> = roots()
+        .iter()
+        .flat_map(|root| shanjie_shell::models::errors(root))
+        .take(8)
+        .collect();
+    std::ffi::CString::new(serde_json::to_string(&errors).unwrap())
         .unwrap()
         .into_raw()
-}
-#[no_mangle]
-pub unsafe extern "C" fn sj_model_prepare(
-    staging: *const std::ffi::c_char,
-) -> *mut std::ffi::c_char {
-    let result = (|| -> Result<String> {
-        if staging.is_null() {
-            return Err("缺少下載工作識別。".into());
-        }
-        let staging = std::ffi::CStr::from_ptr(staging).to_str()?;
-        Ok(serde_json::to_string(&prepare(staging)?)?)
-    })();
-    match result {
-        Ok(text) => std::ffi::CString::new(text).unwrap().into_raw(),
-        Err(error) => {
-            crate::bridge::failure(error);
-            std::ptr::null_mut()
-        }
-    }
 }
 #[no_mangle]
 pub unsafe extern "C" fn sj_catalog_validate(text:*const std::ffi::c_char)->*mut std::ffi::c_char{

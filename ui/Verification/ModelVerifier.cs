@@ -245,7 +245,7 @@ internal static class ModelVerifier
         await ModelCatalog.Download(v5,new ProgressLog(Note),CancellationToken.None);
         Check(ModelCatalog.Installed().Any(x=>x.Id==v5.Id),"older official model-v5/classes-v3 parses, maps and validates");
         // A changed package must be rejected even after an earlier successful cache lookup.
-        string table=Path.Combine(ModelCatalog.Folder,v4.Id,"classes.sjc");byte[] original=await File.ReadAllBytesAsync(table);
+        string table=Path.Combine(ModelCatalog.Installed().Single(x=>x.Id==v4.Id).InstalledSpec!.Folder!,"classes.sjc");byte[] original=await File.ReadAllBytesAsync(table);
         byte[] changed=(byte[])original.Clone();changed[^1]^=1;await File.WriteAllBytesAsync(table,changed);
         Check(ModelCatalog.Installed().All(x=>x.Id!=v4.Id),"modified assets invalidate the local catalog cache");
         Check(ModelCatalog.Issues().Any(x=>x.Contains(v4.Id)),"invalid local packages have a visible explanation");

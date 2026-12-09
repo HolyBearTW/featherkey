@@ -12,7 +12,11 @@ public sealed record ModelChoice(string Id, string Name, string Revision="",Mode
 }
 public sealed record ModelSpec(
     string Id, string Name, string ModelRelease, string ClassesRelease,
-    string ModelSha256, string ClassesSha256, long ModelSize, long ClassesSize,ModelEntry? Catalog=null);
+    string ModelSha256, string ClassesSha256, long ModelSize, long ClassesSize,ModelEntry? Catalog=null)
+{
+    /// Where an installed package is (the install folder, or the user folder for earlier downloads); never written to a receipt.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Folder { get; init; }
+}
 public sealed record CatalogRow(string Name, string State, ModelSpec? Spec, bool Available, string Summary="",string ActionLabel="下載");
 /// ListGenerated is the maintained list's own generated_at; ListCached marks it as the offline copy.
 public sealed record CatalogResult(List<CatalogRow> Rows, string Status, DateTimeOffset? ListGenerated=null, bool ListCached=false);
@@ -31,7 +35,10 @@ public static partial class ModelCatalog
     public static string BuiltinName => string.Join("＋", BuiltinAssets.Value
         .Where(a => a.Role is "bigram" or "classes" or "semantic")
         .Select(a => a.Release[..a.Release.LastIndexOf('-')].ToUpperInvariant())) + "（內建）";
+    /// The user folder: download cache, lists and packages earlier versions downloaded.
     public static string Folder => Path.Combine(Path.GetDirectoryName(ProfileStore.Path)!, "Models");
+    /// The install folder's packages, which only the manager writes.
+    public static string MachineFolder => Interop.Native.Take(Interop.Native.sj_models_machine_root());
     /// The author's repository was renamed; receipts and bundle IDs keep the original name as its identity.
     internal const string UpstreamIdentity = "Nanako0129/shanjie";
     /// Where releases are read and downloaded first.
@@ -88,7 +95,7 @@ public static partial class ModelCatalog
     {
         var list=JsonSerializer.Deserialize(Interop.Native.Take(Interop.Native.sj_models_scan()),ModelJson.Default.ListModelSpec)??[];
         var notes=CachedNotes();
-        return list.Select(x=>new ModelChoice(x.Id,x.Name+"（已下載）",File.GetLastWriteTimeUtc(Path.Combine(Folder,x.Id,"model.json")).Ticks.ToString(),
+        return list.Select(x=>new ModelChoice(x.Id,x.Name+"（已下載）",File.GetLastWriteTimeUtc(Path.Combine(x.Folder??Path.Combine(Folder,x.Id),"model.json")).Ticks.ToString(),
             notes.GetValueOrDefault(x.Id)??notes.Values.FirstOrDefault(m=>SameSources(m,x))??x.Catalog){InstalledSpec=x}).ToList();
     }
     internal static bool HasUpdate(ModelSpec local,ModelSpec offered)
@@ -257,13 +264,26 @@ public static partial class ModelCatalog
         }
         string model=await AssetFile(spec.ModelRelease,"bigram.sjlm",spec.ModelSize,spec.ModelSha256,progress,token);
         string classes=await AssetFile(spec.ClassesRelease,"classes.sjc",spec.ClassesSize,spec.ClassesSha256,progress,token);
-        token.ThrowIfCancellationRequested();string work=Guid.NewGuid().ToString("N");string stage=Path.Combine(Folder,".staging",work);Directory.CreateDirectory(stage);
-        progress.Report("下載完成，正在建立及驗證 Windows 模型快取…");
-        await Task.Run(()=>{
-            File.Copy(model,Path.Combine(stage,"bigram.sjlm"));File.Copy(classes,Path.Combine(stage,"classes.sjc"));
-            File.WriteAllText(Path.Combine(stage,"model.json"),JsonSerializer.Serialize(spec,ModelJson.Default.ModelSpec));
-            Interop.Native.Take(Interop.Native.sj_model_prepare(work));
-        },token);
-        token.ThrowIfCancellationRequested();return new(spec.Id,spec.Name+"（已下載）");
+        token.ThrowIfCancellationRequested();
+        await Publish(spec,[(model,"bigram.sjlm"),(classes,"classes.sjc")],progress,token);
+        return new(spec.Id,spec.Name+"（已下載）");
+    }
+    /// Gathers a verified download with its receipt and hands it to the manager, which copies it into the install
+    /// folder with administrator rights, checks it again there and builds its prediction index.
+    private static async Task Publish(ModelSpec spec,IEnumerable<(string Path,string Name)> files,IProgress<string> progress,CancellationToken token)
+    {
+        string stage=Path.Combine(Folder,".staging",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(stage);
+        try
+        {
+            await Task.Run(()=>{
+                foreach(var (path,name) in files)File.Copy(path,Path.Combine(stage,name));
+                File.WriteAllText(Path.Combine(stage,"model.json"),JsonSerializer.Serialize(spec,ModelJson.Default.ModelSpec));
+            },token);
+            progress.Report("下載完成，正在加入安裝資料夾；請在系統提示中允許…");
+            var result=await Setup.SetupRunner.AddModel(stage);
+            if(result.Outcome==Setup.SetupOutcome.Cancelled)throw new OperationCanceledException(result.Message);
+            if(result.Outcome==Setup.SetupOutcome.Failed)throw new InvalidDataException(result.Message);
+        }
+        finally{try{Directory.Delete(stage,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
     }
 }
