@@ -121,6 +121,9 @@ rc /nologo /I"$root/ui/Assets" /fo "$objects/setup.res.tmp" "$root/windows/setup
             $uiPublishMiss = !(Test-ContentCache -Root $root -ManifestPath $uiCacheManifest -Key $uiKey -Paths $existingUiPaths)
             if ($uiPublishMiss) {
                 Preserve-Output $uiOutput
+                # NativeAOT links through the MSVC environment, whose setup calls vswhere.exe by name.
+                $vsInstaller = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer'
+                if ((Test-Path -LiteralPath (Join-Path $vsInstaller 'vswhere.exe')) -and !(Get-Command vswhere.exe -ErrorAction SilentlyContinue)) { $env:PATH = "$vsInstaller;$env:PATH" }
                 dotnet publish "$root/ui/Shanjie.UI.csproj" -c Release -p:Platform=x64 -o $uiOutput --nologo @contributorArgs
                 if ($LASTEXITCODE) { throw 'WinUI settings build failed.' }
             } else { Write-Host '.NET publish cache hit: source, SDK, and published file hashes verified.' }
