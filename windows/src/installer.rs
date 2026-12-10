@@ -1142,7 +1142,9 @@ pub fn uninstall(target: &Path, policy: UserData) -> Result<Option<usize>> {
         pending += remove_tree(&personal)? + purge_parked(&personal);
     } else if personal.exists() {
         // Backups that versions before 0.12.1 kept of retired files.
-        pending += remove_tree(&personal.join(".deleted_files"))? + purge_parked(&personal);        for file in files(&personal)? {
+        pending += remove_tree(&personal.join(".deleted_files"))? + purge_parked(&personal);
+        // Rebuilt from the dictionary at the next load.
+        pending += remove_tree(&personal.join(shanjie_core::engine::WINDOWS_PERSONAL_CACHE))?;        for file in files(&personal)? {
             let name = file.file_name().unwrap().to_string_lossy();
             if removed_with_settings(&name) {
                 pending += remove_tree(&file)?;

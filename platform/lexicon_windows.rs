@@ -432,18 +432,13 @@ pub(crate) fn windows_personal_index_path(core: &Lexicon, lm_sha: &str) -> Optio
     Some(dir.join(format!("{}-{}.sjpi", windows_personal_prefix(&hash), lm_sha.get(..16)?)))
 }
 
-/// Removes the files of other personal cores (an older dictionary) after a day; a file another core still maps cannot be
-/// removed and is left for a later load.
+/// Removes the files of other personal cores at once, so words taken out of the dictionary do not stay in the cache; a
+/// file another core still maps cannot be removed and goes at a later load.
 fn windows_prune_personal_cache(dir: &std::path::Path, keep: &str) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let day = std::time::Duration::from_secs(24 * 60 * 60);
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with("personal-") || name.starts_with(keep) {
-            continue;
-        }
-        let old = entry.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
-        if old {
+        if name.starts_with("personal-") && !name.starts_with(keep) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
