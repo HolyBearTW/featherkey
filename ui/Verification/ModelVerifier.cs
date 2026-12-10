@@ -150,7 +150,8 @@ internal static class ModelVerifier
                     foreach(var text in new[]{notes,hint})
                     {
                         var bounds=text.TransformToVisual(content).TransformBounds(new Windows.Foundation.Rect(0,0,text.ActualWidth,text.ActualHeight));
-                        Check(text.ActualHeight>0&&bounds.Bottom<=content.ViewportHeight+1&&bounds.Right<=content.ViewportWidth+1,
+                        // Bounds include the scroller's padding; the visible area is its size less the trailing padding.
+                        Check(text.ActualHeight>0&&bounds.Bottom<=content.ActualHeight-content.Padding.Bottom+1&&bounds.Right<=content.ActualWidth-content.Padding.Right+1,
                             $"model notes and final hint can be read to the bottom at {size.Width}x{size.Height}: {bounds}");
                     }
                     Check(content.ScrollableHeight>0&&Math.Abs(content.VerticalOffset-content.ScrollableHeight)<1,"long model notes scroll to their full end");
