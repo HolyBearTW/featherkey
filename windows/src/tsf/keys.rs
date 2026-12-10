@@ -293,8 +293,10 @@ impl Data {
                     && p.get("profile", "interaction", "windows") == "windows"
                     && !p.flag("punctuation", "symbols_in_composition", false)
                 {
-                    // In full-width mode the TIP still types the converted character.
-                    return Ok(if s.full_width { KeyAction::CommitSymbol(ch) } else { KeyAction::Pass });
+                    // In full-width mode the TIP still types the converted character. An open list (associations
+                    // after a commit) must close, so the TIP sends the symbol itself rather than leave the list up.
+                    let listed = s.associated.active() || !s.snapshot.candidates.is_empty();
+                    return Ok(if s.full_width || listed { KeyAction::CommitSymbol(ch) } else { KeyAction::Pass });
                 }
                 return Ok(KeyAction::Ime);
             }
@@ -415,7 +417,11 @@ impl Data {
     }
 
     fn commit_ascii(self: &Rc<Self>, context: &ITfContext, cookie: u32, ch: char) -> Result<bool> {
-        let mut out = output(self.state.borrow_mut().engine.reset(false))?;
+        let mut out = {
+            let mut s = self.state.borrow_mut();
+            s.associated.clear();
+            output(s.engine.reset(false))?
+        };
         out.commit.push(ch);
         out.handled = true;
         self.apply(context, cookie, out, false)?;
