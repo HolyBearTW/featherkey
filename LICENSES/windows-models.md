@@ -2,7 +2,7 @@
 
 模型原作者為 Nanako0129（善解，https://github.com/Nanako0129/BopoMola）。模型優先使用原始 Release，無法讀取時才使用本專案 https://github.com/tavricccc/featherkey/releases/tag/upstream-models 鏡像的相同附件；大小、SHA-256、授權與署名不變。
 
-核心版本：善解 v1.0.0，`391a31d9400609fe0751b680399a5a2fc6eeb8b3`。本包內建會意 SJ-SR-10-31M 與該核心版本的其餘完整模型配套，放在 `data/models/builtin/`；其他相容配套由設定的線上模型管理另行下載。本文件補充同目錄的上游 `data.md`，不取代上游詞庫與模型的授權與署名；各模型的語料來源、各來源授權與署名以 `data.md` 對應的列為準。
+核心版本：善解 v1.1.0，`c82d102a4b4bb1f03217f6bcb609861ec2c6a84b`。本包內建會意 SJ-SR-10-31M 與該核心版本的其餘完整模型配套，放在 `data/models/builtin/`；其他相容配套由設定的線上模型管理另行下載。本文件補充同目錄的上游 `data.md`，不取代上游詞庫與模型的授權與署名；各模型的語料來源、各來源授權與署名以 `data.md` 對應的列為準。
 
 | 包內檔案 | 原始 Release 資產 | 資料授權 |
 | --- | --- | --- |

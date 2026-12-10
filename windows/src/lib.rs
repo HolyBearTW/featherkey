@@ -20,6 +20,7 @@ pub mod word_helper;
 mod selection_text;
 mod selection_notice;
 pub mod engine;
+mod memory;
 mod prediction_worker;
 pub mod input;
 pub mod installation;

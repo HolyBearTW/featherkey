@@ -136,11 +136,10 @@ internal static class ModelVerifier
             {
                 settings.AppWindow.Resize(size);await Task.Delay(150);
                 var showing=settings.OnlineModels();await Task.Delay(250);
-                var dialog=Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(settings.CaptureElement.XamlRoot)
-                    .Select(p=>p.Child).OfType<Microsoft.UI.Xaml.Controls.ContentDialog>().Single();
+                var dialog=settings.OpenDialog!;
                 try{
-                    var content=(Microsoft.UI.Xaml.Controls.ScrollViewer)dialog.Content;
-                    var panel=(Microsoft.UI.Xaml.Controls.StackPanel)content.Content;
+                    var content=dialog.ContentScroller;
+                    var panel=(Microsoft.UI.Xaml.Controls.StackPanel)dialog.BodyContent;
                     var choices=panel.Children.OfType<Microsoft.UI.Xaml.Controls.ListView>().Single();
                     choices.SelectedIndex=choices.Items.Cast<Microsoft.UI.Xaml.Controls.StackPanel>().ToList()
                         .FindIndex(item=>item.Children.OfType<Microsoft.UI.Xaml.Controls.TextBlock>().First().Text==selected.Name);
@@ -151,7 +150,8 @@ internal static class ModelVerifier
                     foreach(var text in new[]{notes,hint})
                     {
                         var bounds=text.TransformToVisual(content).TransformBounds(new Windows.Foundation.Rect(0,0,text.ActualWidth,text.ActualHeight));
-                        Check(text.ActualHeight>0&&bounds.Bottom<=content.ViewportHeight+1&&bounds.Right<=content.ViewportWidth+1,
+                        // Bounds include the scroller's padding; the visible area is its size less the trailing padding.
+                        Check(text.ActualHeight>0&&bounds.Bottom<=content.ActualHeight-content.Padding.Bottom+1&&bounds.Right<=content.ActualWidth-content.Padding.Right+1,
                             $"model notes and final hint can be read to the bottom at {size.Width}x{size.Height}: {bounds}");
                     }
                     Check(content.ScrollableHeight>0&&Math.Abs(content.VerticalOffset-content.ScrollableHeight)<1,"long model notes scroll to their full end");
@@ -179,6 +179,8 @@ internal static class ModelVerifier
                 Check(settings.Vm.ModelId==choice.Id,"saved selection survives reload with damaged note cache");
             } finally { await File.WriteAllTextAsync(cache,validCache); }
             Check(ModelCatalog.Installed().Any(m=>m.Id==choice.Id&&m.Catalog?.Advisories.Count>0),"valid cache restores advisory metadata without redownloading");
+            await ModelCatalog.Remove(ModelCatalog.Installed().Single(m=>m.Id==legacyFirst.Id));
+            Check(ModelCatalog.Installed().All(m=>m.Id!=legacyFirst.Id)&&ModelCatalog.Installed().Any(m=>m.Id==legacyUpdated.Id),"deleting an old package removes only that package");
         }finally{ModelCatalog.VerifyWith(null);}
     }
     private sealed class ProgressLog(Action<string> write):IProgress<string>{public void Report(string text)=>write(text);}
@@ -245,7 +247,7 @@ internal static class ModelVerifier
         await ModelCatalog.Download(v5,new ProgressLog(Note),CancellationToken.None);
         Check(ModelCatalog.Installed().Any(x=>x.Id==v5.Id),"older official model-v5/classes-v3 parses, maps and validates");
         // A changed package must be rejected even after an earlier successful cache lookup.
-        string table=Path.Combine(ModelCatalog.Folder,v4.Id,"classes.sjc");byte[] original=await File.ReadAllBytesAsync(table);
+        string table=Path.Combine(ModelCatalog.Installed().Single(x=>x.Id==v4.Id).InstalledSpec!.Folder!,"classes.sjc");byte[] original=await File.ReadAllBytesAsync(table);
         byte[] changed=(byte[])original.Clone();changed[^1]^=1;await File.WriteAllBytesAsync(table,changed);
         Check(ModelCatalog.Installed().All(x=>x.Id!=v4.Id),"modified assets invalidate the local catalog cache");
         Check(ModelCatalog.Issues().Any(x=>x.Contains(v4.Id)),"invalid local packages have a visible explanation");

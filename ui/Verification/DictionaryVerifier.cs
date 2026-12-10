@@ -45,7 +45,7 @@ internal static class DictionaryVerifier
             await Task.Delay(80);
             string again = PersonalDictionary.Save(settings.Vm.DictionaryText, folder);
             if (again != name) throw new InvalidDataException("Reload and save changed the canonical dictionary");
-            results.Add(new JsonObject { ["label"] = label, ["rows"] = savedRows, ["textboxCR"] = actual.Count(c => c == '\r'), ["textboxLF"] = actual.Count(c => c == '\n'), ["savedLF"] = saved.Count(c => c == '\n'), ["roundTrip"] = true });
+            results.Add((JsonNode)new JsonObject { ["label"] = label, ["rows"] = savedRows, ["textboxCR"] = actual.Count(c => c == '\r'), ["textboxLF"] = actual.Count(c => c == '\n'), ["savedLF"] = saved.Count(c => c == '\n'), ["roundTrip"] = true });
         }
     }
 }

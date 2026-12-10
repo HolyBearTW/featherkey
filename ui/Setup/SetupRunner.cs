@@ -33,10 +33,32 @@ internal static class SetupRunner
         return SetupStatus.Parse(await output);
     }
 
-    internal static Task<SetupResult> Install(uint keyboard, Action<SetupEvent> report) =>
-        Run($"--elevate install --keyboard {(keyboard == 2 ? "eten" : "standard")}", report, true);
+    /// <summary>`models-needed`: the built-in model files neither the package nor the current install supplies.</summary>
+    internal static async Task<IReadOnlyList<NeededModel>> ModelsNeeded()
+    {
+        using var process = Process.Start(Start("models-needed")) ?? throw new InvalidOperationException("無法啟動安裝工具。");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0) throw new InvalidDataException((await error).Trim());
+        return NeededModel.ParseList(await output);
+    }
+
+    /// <param name="models">Where <see cref="ModelsNeeded"/> files were downloaded, named by SHA-256; null when nothing was.</param>
+    internal static Task<SetupResult> Install(uint keyboard, Action<SetupEvent> report, string? models = null) =>
+        Run($"--elevate install --keyboard {(keyboard == 2 ? "eten" : "standard")}{(models is null ? "" : $" --models \"{models}\"")}", report, true);
     internal static Task<SetupResult> Uninstall(bool deleteUserData, Action<SetupEvent> report) =>
         Run($"--elevate uninstall {(deleteUserData ? "--delete-user-data" : "--keep-user-data")}", report, false);
+
+    /// <summary>
+    /// Adds a downloaded package in <paramref name="folder"/> to the install folder. Isolated verification keeps
+    /// the machine-wide folder inside the test profile, so it runs without UAC.
+    /// </summary>
+    internal static Task<SetupResult> AddModel(string folder) =>
+        Run($"{Elevate}model-add \"{folder}\"", _ => { }, false);
+    /// <summary>Deletes a package from the install folder.</summary>
+    internal static Task<SetupResult> RemoveModel(string id) => Run($"{Elevate}model-remove {id}", _ => { }, false);
+    private static string Elevate => Environment.GetEnvironmentVariable("SHANJIE_TEST_PROFILE") == "1" ? "" : "--elevate ";
 
     private static async Task<SetupResult> Run(string arguments, Action<SetupEvent> report, bool runtime)
     {

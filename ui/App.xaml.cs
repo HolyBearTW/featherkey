@@ -161,15 +161,16 @@ public partial class App : Application
         }
         else {
             try {
-                bool about = arguments.Length == 2 && arguments[1] == "--about";
-                instance = await SettingsInstance.Open(about ? "ABOUT" : "SHOW");
+                // --update（右下角卡片的「查看更新」）只開更新視窗；設定已開著時轉給它。
+                bool update = arguments.Length == 2 && arguments[1] == "--update";
+                instance = await SettingsInstance.Open(update ? "UPDATE" : "SHOW");
                 if (instance is null) { Exit(); return; }
                 var main = new MainWindow(); window = main; instance.Listen(main);
-                if (about) main.ShowSection(MainWindow.Pages.About);
-                else if (arguments.Contains(Setup.QuickSetupGate.OpenArgument)) main.OpenQuickSetup(true);
+                if (update) { main.ShowUpdate(); return; }
+                if (arguments.Contains(Setup.QuickSetupGate.OpenArgument)) main.OpenQuickSetup(true);
                 else if (Setup.QuickSetupGate.Due(arguments)) main.OpenQuickSetup();
                 main.Host.Show();
-                if (!about) Setup.UpdateNotice.CheckInBackground();
+                Setup.UpdateNotice.CheckInBackground();
             }
             catch (Exception error) { StartupDiagnostics.Report(error,"settings","輕羽注音設定未能開啟"); instance?.Dispose(); Exit(); }
         }

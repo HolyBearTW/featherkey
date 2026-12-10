@@ -1337,7 +1337,8 @@ mod grid_tests {
             host.items[0].label.GetMetrics(&mut collapsed_label).unwrap();
             assert!((collapsed_label.width - one.width).abs() < 0.01, "a collapsed later page is numbered from 1 too");
             let mut passive = Snapshot { prediction: true, candidates: vec!["後面的".into(), "候選詞".into(), "更多候選".into()], total: 3, ..Default::default() };
-            std::env::set_var("SHANJIE_VERIFY_WORK_WIDTH", "320");
+            // The override is in physical pixels; keep the work area 320 DIPs wide at any display scale.
+            std::env::set_var("SHANJIE_VERIFY_WORK_WIDTH", ((320.0 * host.scale).round() as i32).to_string());
             host.publish(passive.clone(), 2, 32, requested == "vertical", caret, true).unwrap();
             let hint_item = &host.items[0];
             assert!(hint_item.width > hint_item.tag + hint_item.hint_width + 11.0 * 2.0, "leave separate room for number, word and Tab");

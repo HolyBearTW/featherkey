@@ -8,12 +8,12 @@
 
 - 先看開啟中的 issue；動到核心或上游前讀 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) 與 `UPSTREAM.json`。架構與驗證指令見 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 - 查上游（優先 Nanako0129/BopoMola（原 Nanako0129/shanjie），無法讀取才改看本 repo `upstream-models` release 的 `manifest.json` 鏡像）有沒有比 `UPSTREAM.json` 新的 release，有就提醒使用者。
-- 定位是移植：功能、預設值與上游一致；與上游不同的預設或行為（新增或改變的設定）要明確告訴使用者，並記在 UPSTREAM-CHANGES.md。
+- 與上游不同的預設或行為（新增或改變的設定）要明確告訴使用者：預設值記在 [docs/MICROSOFT-IME-DIFFS.md](docs/MICROSOFT-IME-DIFFS.md) 的「與善解輸入法預設不同」，核心覆蓋記在 UPSTREAM-CHANGES.md。
 
 ## 上游與核心
 
 - `upstream/shanjie` 是固定 commit 的子模組，追蹤檔案保持乾淨；不把上游整棵 merge 進來。
-- **上游的詞庫、詞包與模型一律完整出貨，並照上游預設啟用。** 同步到的新版有新增或更新的檔案，就必須接上；不得因相容、體積或偏好而停用、略過或改預設值。真的有必要時先告訴使用者，並記在 UPSTREAM-CHANGES.md。`scripts/verify-upstream-data.ps1`（CTest 的 `fast.upstream-data` 與 `full.dist-data` 會呼叫）會比對，上游新增詞包或模型時它會失敗，要同步更新它的清單。
+- 升版時檢查上游新增或更新的詞庫、詞包與模型，決定要不要出貨、預設開或關；和上游不同的決定先告訴使用者，並記在「與善解輸入法預設不同」。內建模型（`MODEL-SOURCES.json` 列出的檔案）完整放在離線安裝檔；一般安裝檔不附這些檔，由安裝畫面照同一份清單下載並校驗。`scripts/verify-upstream-data.ps1`（CTest 的 `fast.upstream-data` 與 `full.dist-data` 會呼叫）會比對，上游新增詞包或模型時它會失敗，要同步更新它的清單。
 - Windows 對核心的變更放在 `platform/` 與 `scripts/prepare-*.ps1`。`build/core` 是產生檔，不手改。這些是核心擴充，不要描述成「只改 config」。
 - 升版：
   1. 本 repo 與子模組都乾淨。
@@ -38,7 +38,7 @@
 
 - 一個邏輯變更一個 commit（行為連同它的測試、UI 文字、README、Changelog 各自分開），以 `git add <檔案>` 分組，訊息用英文 `type: description`。完成並測試後直接 commit，不必先問。
 - push、開 PR、Release、安裝到實機、刪除使用者資料都先問。
-- 完整建置與 Release 只產生單檔安裝程式 `Featherkey-Windows-Setup.exe`；要使用者測試時一併建好它。輕量 CI 不建置安裝包。
+- 完整建置與 Release 只產生兩個單檔安裝程式：`Featherkey-Windows-Setup.exe`（安裝時下載內建模型）與 `Featherkey-Windows-Setup-Offline.exe`（內含內建模型），兩者來自同一份校驗過的安裝包；要使用者測試時一併建好。輕量 CI 不建置安裝包。
 - **只要求編譯或建候選包時**，不啟動 FULL／RELEASE；改到程式就跑 FAST／AFFECTED，計畫擴大到 FULL 時先列為待驗並告知。
 
 ### 本機正式發布防護
@@ -49,7 +49,7 @@
 ### 版本號
 
 - 版本號在 `windows/Cargo.toml`、`windows/Cargo.lock`、`ui/Shanjie.UI.csproj`、`RELEASE-CHANNEL.json`，四處與 tag 必須一致。
-- **發布走升版 PR**：功能 PR 都合入 main 後，另開一個只含版本號、`docs/releases/RELEASE-NOTES-<版本>.md` 與 `Changelog.md` 的 PR；它合入 main 時 Actions 建立 Release。其他 PR 不碰這些檔案。既有 Release 不會被重跑改寫，要改說明或 pre-release 狀態用 `gh release edit`。
+- **發布走升版 PR**：功能 PR 都合入 main 後，另開一個只含版本號、`docs/releases/RELEASE-NOTES-<版本>.md` 與 `Changelog.md` 的 PR；它合入 main 時 Actions 建立 Release。其他 PR 不碰版本號與版本說明，使用者看得到的變更在 `Changelog.md` 的「未發布」加一行，結尾附 PR 編號（`（#N）`）；開發版的 Release 說明直接取這一段，升版 PR 再把它收成該版的摘要。既有 Release 不會被重跑改寫，要改說明或 pre-release 狀態用 `gh release edit`。
 - **不發布測試版（beta）。** 每次發布都是正式版 `X.Y.Z`（tag `vX.Y.Z`），`RELEASE-CHANNEL.json` 的 `prerelease` 保持 `false`，`recommended_stable` 改成該版。要先給人試用就用開發版（nightly）。
 - **開發版（nightly）不 commit 版本號。** `nightly.yml` 只在 Actions 的 checkout 用 `scripts/set-nightly-version.ps1` 蓋成 `X.Y.Z-nightly.N`（`X.Y.Z` 同上，`N` 是執行編號），發布成 pre-release `vX.Y.Z-nightly.N` 並刪掉舊的開發版 Release 與 tag；App 只在「開發版」更新通道提供它。
 

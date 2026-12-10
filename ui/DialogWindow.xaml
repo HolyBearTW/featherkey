@@ -1,0 +1,21 @@
+<UserControl x:Class="Shanjie_UI.DialogWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="using:Shanjie_UI.Controls">
+    <!-- A question or task window in the update window's layout: close head, centred title, content, centred capsule actions. -->
+    <Grid x:Name="Root" Background="Transparent" KeyDown="KeyPressed">
+        <Grid.Resources>
+            <Style x:Key="DialogMessage" TargetType="TextBlock"><Setter Property="TextAlignment" Value="Center"/><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="FontSize" Value="14"/><Setter Property="LineHeight" Value="22"/><Setter Property="Foreground" Value="{ThemeResource SjText2Brush}"/></Style>
+        </Grid.Resources>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid x:Name="AppTitleBar" Height="44" Padding="20,0,8,0" Background="Transparent"><Button x:Name="CloseButton" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SjIconButton}" Click="CloseWindow" ToolTipService.ToolTip="關閉" AutomationProperties.Name="關閉"><controls:Icon Glyph="close" Width="16" Height="16"/></Button></Grid>
+        <ScrollViewer x:Name="Scroller" Grid.Row="1" Padding="36,0,36,0" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="12" Margin="0,0,0,8">
+                <TextBlock x:Name="TitleText" TextAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap" FontSize="20" FontWeight="SemiBold" Foreground="{ThemeResource SjText1Brush}"/>
+                <ContentPresenter x:Name="Body" Foreground="{ThemeResource SjText1Brush}" HorizontalContentAlignment="Stretch"/>
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel x:Name="Actions" Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10" Padding="36,12,36,24">
+            <Button x:Name="DismissButton" Style="{StaticResource SjTextButton}" Click="Dismiss"/>
+            <Button x:Name="SecondaryButton" Style="{StaticResource SjTextButton}" Click="Secondary"/>
+            <Button x:Name="PrimaryButton" Style="{StaticResource SjPrimaryButton}" Click="Primary"/>
+        </StackPanel>
+    </Grid>
+</UserControl>

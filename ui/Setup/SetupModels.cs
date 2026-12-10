@@ -25,6 +25,22 @@ internal sealed record SetupStatus(string PackageVersion, string? InstalledVersi
         : "請選擇要安裝的鍵盤配置。";
 }
 
+/// <summary>A built-in model file to download before installing (`featherkey-manager models-needed`).</summary>
+internal sealed record NeededModel(string Release, string Filename, long Size, string Sha256)
+{
+    internal static IReadOnlyList<NeededModel> ParseList(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.EnumerateArray().Select(item =>
+        {
+            string Text(string name) => item.GetProperty(name).GetString() ?? throw new InvalidDataException($"模型清單缺少 {name}。");
+            string sha = Text("sha256");
+            if (sha.Length != 64 || !sha.All(Uri.IsHexDigit)) throw new InvalidDataException("模型清單的 SHA-256 不合法。");
+            return new NeededModel(Text("release"), Text("filename"), item.GetProperty("size").GetInt64(), sha);
+        }).ToList();
+    }
+}
+
 /// <summary>One JSON line from the installer's progress pipe.</summary>
 internal sealed record SetupEvent(string Stage, string Status, string Message, int? Done, int? Total)
 {
@@ -66,7 +82,7 @@ internal static class SetupStages
 {
     internal static readonly (string Stage, string Label)[] Install =
     [
-        ("Verify", "校驗安裝包"), ("Copy", "複製檔案"), ("Checkpoint", "保存目前狀態"),
+        (Download, "下載模型"), ("Verify", "校驗安裝包"), ("Copy", "複製檔案"), ("Models", "放置模型"), ("Checkpoint", "保存目前狀態"),
         ("Register64", "註冊 64 位元輸入法"), ("Register32", "註冊 32 位元輸入法"), ("Profiles", "更新輸入法清單"),
         ("LaunchPaths", "更新啟動路徑"), ("AppEntry", "登記到已安裝的應用程式"), ("Login", "設定登入時啟動核心"),
         ("Validate", "校驗安裝結果"), ("Cleanup", "清除舊版本"), (Runtime, "啟動常駐核心"),
@@ -77,6 +93,8 @@ internal static class SetupStages
     ];
     /// <summary>The unelevated follow-up that starts the core once the elevated part reports success.</summary>
     internal const string Runtime = "Runtime";
+    /// <summary>The window's own step before the manager: downloading the built-in models the package leaves out.</summary>
+    internal const string Download = "Download";
     internal static string Label(string stage) => stage switch
     {
         "Rollback" => "回復安裝前狀態",

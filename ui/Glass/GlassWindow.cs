@@ -30,7 +30,10 @@ internal sealed partial class GlassWindow : IDisposable
     readonly string className = "ShanjieGlassHost" + Guid.NewGuid().ToString("N");
     readonly nint glass;
     readonly bool resizable, notification;
-    readonly double minWidth, minHeight;
+    readonly double minWidth;
+    double minHeight;
+    /// <summary>The window a dialog belongs to: it stays above it, out of the taskbar, and keeps it disabled while open.</summary>
+    readonly GlassWindow? owner;
     bool ready, shown, closing, minimizing, iconic, disposed, revealed;
     int lastWidth, lastHeight;
 
@@ -48,9 +51,9 @@ internal sealed partial class GlassWindow : IDisposable
     float Speed => Controls.Motion.Animated ? 1 : 0;
     float Dpi => GetDpiForWindow(Handle) / 96f;
 
-    internal GlassWindow(FrameworkElement content, string title, double width, double height, bool resizable, bool notification = false)
+    internal GlassWindow(FrameworkElement content, string title, double width, double height, bool resizable, bool notification = false, GlassWindow? owner = null)
     {
-        this.content = content; this.resizable = resizable; this.notification = notification; minWidth = width; minHeight = height;
+        this.content = content; this.resizable = resizable; this.notification = notification; this.owner = owner; minWidth = width; minHeight = height;
         if (content is Microsoft.UI.Xaml.Controls.Control control) UiFont.Track(control);
         proc = WindowProc;
         var module = GetModuleHandleW(null);
@@ -58,8 +61,11 @@ internal sealed partial class GlassWindow : IDisposable
         if (RegisterClassExW(ref wc) == 0) throw new System.ComponentModel.Win32Exception();
         // WS_POPUP | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX; WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP.
         // A notification never takes focus and stays out of the taskbar: WS_POPUP; WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP.
+        // A dialog is owned by its window, which keeps it above and out of the taskbar: WS_POPUP | WS_SYSMENU | WS_THICKFRAME; WS_EX_NOREDIRECTIONBITMAP.
         Handle = notification
             ? CreateWindowExW(0x08200088, className, title, 0x80000000, 0, 0, 1, 1, 0, 0, module, 0)
+            : owner is not null
+            ? CreateWindowExW(0x200000, className, title, 0x800C0000, 0, 0, 1, 1, owner.Handle, 0, module, 0)
             : CreateWindowExW(0x240000, className, title, 0x800E0000, 0, 0, 1, 1, 0, 0, module, 0);
         if (Handle == 0) throw new System.ComponentModel.Win32Exception();
         int none = 1, noColor = unchecked((int)0xFFFFFFFE), noPeek = 1;
@@ -102,15 +108,31 @@ internal sealed partial class GlassWindow : IDisposable
         else if (content is Microsoft.UI.Xaml.Controls.Control control) control.Background = surface;
     }
 
+    /// <summary>Centered on the monitor under the pointer; a dialog centers on its owner, kept inside that monitor's work area.</summary>
     void Center(double width, double height)
     {
-        GetCursorPos(out var cursor);
+        Point at;
+        Rect around = default;
+        if (owner is not null && GetWindowRect(owner.Handle, out around)) at = new Point { X = (around.Left + around.Right) / 2, Y = (around.Top + around.Bottom) / 2 };
+        else GetCursorPos(out at);
+        var monitor = MonitorFromPoint(at, 2);
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        GetMonitorInfoW(MonitorFromPoint(cursor, 2), ref info);
-        GetDpiForMonitor(MonitorFromPoint(cursor, 2), 0, out uint dpi, out _);
+        GetMonitorInfoW(monitor, ref info);
+        GetDpiForMonitor(monitor, 0, out uint dpi, out _);
         int w = (int)Math.Ceiling(width * dpi / 96), h = (int)Math.Ceiling(height * dpi / 96);
         var work = info.Work;
-        SetWindowPos(Handle, 0, work.Left + Math.Max(0, (work.Right - work.Left - w) / 2), work.Top + Math.Max(0, (work.Bottom - work.Top - h) / 2), w, h, 0x14);
+        if (owner is null) around = work;
+        int x = Math.Clamp((around.Left + around.Right - w) / 2, work.Left, Math.Max(work.Left, work.Right - w));
+        int y = Math.Clamp((around.Top + around.Bottom - h) / 2, work.Top, Math.Max(work.Top, work.Bottom - h));
+        SetWindowPos(Handle, 0, x, y, w, h, 0x14);
+    }
+
+    /// <summary>Gives a fixed-size window the height its content asks for, centered again.</summary>
+    internal void Fit(double height)
+    {
+        if (disposed || resizable) return;
+        minHeight = height;
+        Center(minWidth, height);
     }
 
     /// <summary>Above the taskbar on the primary monitor.</summary>
@@ -132,6 +154,7 @@ internal sealed partial class GlassWindow : IDisposable
         Cloak(true);
         sj_glass_state(glass, 0, 0);
         ContentVisual.Opacity = 0;
+        if (owner is not null) EnableWindow(owner.Handle, false);
         ShowWindow(Handle, notification ? 4 : 5); // SW_SHOWNOACTIVATE : SW_SHOW
         Follow();
         if (!notification) Activate();
@@ -145,6 +168,9 @@ internal sealed partial class GlassWindow : IDisposable
         revealed = true; Follow(); Cloak(false); Open();
         Revealed?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>Whether <see cref="Show"/> has been called.</summary>
+    internal bool Shown => shown;
 
     /// <summary>The window has drawn its first frame and is on screen.</summary>
     internal event EventHandler? Revealed;
@@ -344,6 +370,10 @@ internal sealed partial class GlassWindow : IDisposable
         if (disposed) return;
         disposed = true;
         open.Remove(this);
+        // Windows destroys owned windows with their owner; close them properly first.
+        foreach (var dialog in open.Where(w => w.owner == this).ToList()) dialog.Dispose();
+        // The owner takes activation back only if it is enabled before this window hides.
+        if (owner is not null) { EnableWindow(owner.Handle, true); if (!owner.disposed) SetForegroundWindow(owner.Handle); }
         ShowWindow(Handle, 0);
         sj_glass_free(glass);
         Closed?.Invoke(this, EventArgs.Empty);
@@ -387,6 +417,7 @@ internal sealed partial class GlassWindow : IDisposable
     [DllImport("user32.dll")] static extern bool IsIconic(nint h);
     [DllImport("user32.dll")] static extern bool ShowWindow(nint h, int command);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint h);
+    [DllImport("user32.dll")] static extern bool EnableWindow(nint h, bool enable);
     [DllImport("user32.dll")] static extern int SetWindowRgn(nint h, nint region, bool redraw);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
     [DllImport("user32.dll")] static extern nint MonitorFromPoint(Point p, uint flags);

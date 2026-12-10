@@ -13,9 +13,8 @@ public sealed partial class MainWindow
         if(!modelListReady||selectingModel||Vm.UpdatingModels||ModelSelector.SelectedItem is not ModelChoice choice||choice.Id==Vm.ModelId)return;
         await SelectModelWithConfirmation(choice,async()=>
         {
-            var dialog=new ContentDialog{XamlRoot=Root.XamlRoot,Title="選用模型前請確認",Content=new ScrollViewer{Content=ModelNotes(choice.Catalog),MaxHeight=420,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled},
-                PrimaryButtonText="仍然選用",CloseButtonText="取消",DefaultButton=ContentDialogButton.Close};
-            return await dialog.ShowAsync()==ContentDialogResult.Primary;
+            var dialog=new DialogWindow("選用模型前請確認",ModelNotes(choice.Catalog)){PrimaryButtonText="仍然選用",CloseButtonText="取消"};
+            return await ShowDialog(dialog)==DialogResult.Primary;
         });
     }
     internal async Task SelectModelWithConfirmation(ModelChoice choice,Func<Task<bool>> confirm)
@@ -35,7 +34,7 @@ public sealed partial class MainWindow
         }
         finally{selectingModel=false;}
     }
-    private FileSystemWatcher? modelWatcher;
+    private FileSystemWatcher? modelWatcher,machineWatcher;
     private CancellationTokenSource? modelScan;
     private CancellationTokenSource? modelOperation;
     private bool modelsClosed;
@@ -61,32 +60,48 @@ public sealed partial class MainWindow
         try{if(File.Exists(note)){notice=$"這版不再支援先前選用的模型「{File.ReadAllText(note).Trim()}」，已改用內建的{ModelCatalog.BuiltinName}。";File.Delete(note);}}
         catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
         var chosen=Vm.AvailableModels.FirstOrDefault(m=>m.Id==Vm.ModelId);
-        if(notice.Length==0&&chosen is not null&&chosen.Id!=ModelCatalog.Builtin&&chosen.InstalledSpec is {} saved)
-        {
-            var parts=saved.Catalog?.Assets.Select(a=>(a.Role,a.Release))
-                ??new[]{(Role:"bigram",Release:saved.ModelRelease),(Role:"classes",Release:saved.ClassesRelease)};
-            bool older=false,newer=false;
-            foreach(var part in parts)
-            {
-                var builtin=ModelCatalog.BuiltinAssets.Value.FirstOrDefault(a=>a.Role==part.Role);
-                if(builtin is not null&&ModelCatalog.ReleaseVersion(part.Release) is {} selectedVersion
-                    &&ModelCatalog.ReleaseVersion(builtin.Release) is {} builtinVersion&&selectedVersion.Family==builtinVersion.Family)
-                {older|=selectedVersion.Generation<builtinVersion.Generation;newer|=selectedVersion.Generation>builtinVersion.Generation;}
-            }
-            if(older&&!newer)notice=$"目前使用「{chosen.Name}」。內建模型已有較新配套 {ModelCatalog.BuiltinName}；要改用，在「模型配置」選內建後儲存。";
-        }
+        if(notice.Length==0&&chosen is not null&&ModelCatalog.OlderThanBuiltin(chosen))
+            notice=$"目前使用「{chosen.Name}」。內建模型已有較新配套 {ModelCatalog.BuiltinName}；要改用，在「模型配置」選內建後儲存。";
         if(notice.Length==0)return;
         Vm.Status=string.IsNullOrWhiteSpace(Vm.Status)?notice:Vm.Status+"\n"+notice;ShowLoadFeedback();
+    }
+    /// Once per built-in set: when the chosen package is older, ask whether to switch to the built-in set, then
+    /// whether to delete the package. Declining keeps it chosen; the notice above still points out the newer set.
+    private async Task OfferBuiltinSwitch()
+    {
+        var chosen=Vm.AvailableModels.FirstOrDefault(m=>m.Id==Vm.ModelId);
+        if(chosen is null||!ModelCatalog.TakeSwitchOffer(chosen))return;
+        var ask=new DialogWindow("改用新的內建模型？",$"這一版內建 {ModelCatalog.BuiltinName}，比目前使用的「{chosen.Name}」新。")
+            {PrimaryButtonText="改用",CloseButtonText="保留目前模型",DefaultButton=DialogResult.Primary};
+        if(await ShowDialog(ask)!=DialogResult.Primary)return;
+        try{Vm.SelectModel(ModelCatalog.Builtin);Vm.Save();}
+        catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException){Vm.Status="尚未改用內建模型："+error.Message;ShowLoadFeedback();return;}
+        var remove=new DialogWindow("刪除舊模型？",$"已改用內建模型。「{chosen.Name}」不再使用，刪除可釋放 {ModelCatalog.FolderSize(chosen)/1048576d:F0} MB；之後需要可再從「取得其他模型」下載。")
+            {PrimaryButtonText="刪除",CloseButtonText="保留"};
+        if(await ShowDialog(remove)!=DialogResult.Primary){ShowLoadFeedback();return;}
+        try{await ModelCatalog.Remove(chosen);Vm.Status=$"已改用內建模型，並刪除「{chosen.Name}」。";}
+        catch(OperationCanceledException){Vm.Status=$"已改用內建模型；「{chosen.Name}」保留。";}
+        catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException){Vm.Status=$"已改用內建模型；「{chosen.Name}」未能刪除："+error.Message;}
+        await RefreshModels();ShowLoadFeedback();
     }
     private async void InitializeModels(object sender,RoutedEventArgs args)
     {
         Root.Loaded-=InitializeModels;
         try
         {
-            await RefreshModels();ShowModelNotice();Directory.CreateDirectory(ModelCatalog.Folder);
+            await RefreshModels();ShowModelNotice();
+            await OfferBuiltinSwitch();
+            Directory.CreateDirectory(ModelCatalog.Folder);
             modelWatcher=new(ModelCatalog.Folder,"*"){IncludeSubdirectories=true,EnableRaisingEvents=true};
             modelWatcher.Changed+=ModelsChanged;modelWatcher.Created+=ModelsChanged;modelWatcher.Deleted+=ModelsChanged;
             modelWatcher.Renamed+=ModelsChanged;
+            // The install folder appears with the first package added there; until then a rescan finds it.
+            if(Directory.Exists(ModelCatalog.MachineFolder))
+            {
+                machineWatcher=new(ModelCatalog.MachineFolder,"*"){IncludeSubdirectories=true,EnableRaisingEvents=true};
+                machineWatcher.Changed+=ModelsChanged;machineWatcher.Created+=ModelsChanged;machineWatcher.Deleted+=ModelsChanged;
+                machineWatcher.Renamed+=ModelsChanged;
+            }
         }
         catch(Exception error) when(error is IOException or UnauthorizedAccessException or InvalidDataException)
         {modelListReady=true;Vm.Status="模型清單無法更新，內建模型仍可使用："+error.Message;ShowLoadFeedback();}
@@ -94,7 +109,9 @@ public sealed partial class MainWindow
     private void ModelsChanged(object sender,FileSystemEventArgs args)
     {
         string name=Path.GetFileName(args.FullPath);
-        if(name is not ("model.json" or "bigram.sjlm" or "classes.sjc") && !string.Equals(Path.GetDirectoryName(args.FullPath),ModelCatalog.Folder,StringComparison.OrdinalIgnoreCase))return;
+        string? parent=Path.GetDirectoryName(args.FullPath);
+        if(name is not ("model.json" or "bigram.sjlm" or "classes.sjc") && !string.Equals(parent,ModelCatalog.Folder,StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(parent,ModelCatalog.MachineFolder,StringComparison.OrdinalIgnoreCase))return;
         DispatcherQueue.TryEnqueue(async()=>{
             if(modelsClosed)return;modelScan?.Cancel();modelScan=new();var token=modelScan.Token;
             try{await Task.Delay(700,token);await RefreshModels();}catch(OperationCanceledException){}
@@ -109,7 +126,8 @@ public sealed partial class MainWindow
     }
     private void OpenModelsFolder(object sender,RoutedEventArgs args)
     {
-        try{Directory.CreateDirectory(ModelCatalog.Folder);Process.Start(new ProcessStartInfo(ModelCatalog.Folder){UseShellExecute=true});}
+        // Downloads go to the install folder; a user folder that still holds earlier downloads opens when there is none.
+        try{string folder=Directory.Exists(ModelCatalog.MachineFolder)?ModelCatalog.MachineFolder:ModelCatalog.Folder;Directory.CreateDirectory(folder);Process.Start(new ProcessStartInfo(folder){UseShellExecute=true});}
         catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){Vm.Status="無法開啟模型資料夾："+error.Message;ShowLoadFeedback();}
     }
     /// Name, state and advisory titles on their own wrapped lines, so long entries stay readable in a narrow dialog.
@@ -138,8 +156,7 @@ public sealed partial class MainWindow
         var panel=new StackPanel {Spacing=12,MaxWidth=520};panel.Children.Add(listTime);panel.Children.Add(choices);panel.Children.Add(progress);panel.Children.Add(info);
         panel.Children.Add(notes);
         panel.Children.Add(new TextBlock {Text="只列相容配套供下載。完成後選入設定草稿，按主視窗「儲存」才套用；個人詞庫與學習資料保留。",TextWrapping=TextWrapping.Wrap});
-        var content=new ScrollViewer{Content=panel,MaxHeight=420,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
-        var dialog=new ContentDialog {XamlRoot=Root.XamlRoot,Title="取得其他模型",Content=content,PrimaryButtonText="下載並選取",SecondaryButtonText="取消下載",CloseButtonText="關閉",IsPrimaryButtonEnabled=false,IsSecondaryButtonEnabled=false};
+        var dialog=new DialogWindow("取得其他模型",panel) {PrimaryButtonText="下載並選取",SecondaryButtonText="取消下載",CloseButtonText="關閉",IsPrimaryButtonEnabled=false,IsSecondaryButtonEnabled=false};
         List<CatalogRow> rows=[];bool busy=false,closeRequested=false;
         choices.SelectionChanged+=(_,_)=>{
             var row=choices.SelectedIndex>=0?rows[choices.SelectedIndex]:null;
@@ -166,7 +183,7 @@ public sealed partial class MainWindow
             {info.Text="尚未套用模型："+error.Message;}
             finally{busy=false;choices.IsEnabled=true;dialog.IsSecondaryButtonEnabled=false;progress.IsIndeterminate=false;if(closeRequested)dialog.Hide();else dialog.IsPrimaryButtonEnabled=!cancel.IsCancellationRequested;}
         };
-        var shown=dialog.ShowAsync();
+        var shown=ShowDialog(dialog);
         try
         {
             var result=await ModelCatalog.Online(cancel.Token);rows=result.Rows;

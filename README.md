@@ -22,7 +22,7 @@
 </div>
 
 > [!NOTE]
-> 與善解輸入法（BopoMola）及其作者無關。問題請回報到[本專案](https://github.com/tavricccc/featherkey/issues)，不要回報給上游。
+> 問題請回報到[本專案](https://github.com/tavricccc/featherkey/issues)，不要回報給上游。
 
 ## 特色
 
@@ -37,7 +37,7 @@
 
 ## 安裝
 
-1. 從 [Releases](https://github.com/tavricccc/featherkey/releases/latest) 下載 `Featherkey-Windows-Setup.exe` 並執行。
+1. 從 [Releases](https://github.com/tavricccc/featherkey/releases/latest) 下載 `Featherkey-Windows-Setup.exe` 並執行。安裝時會下載約 280 MB 的內建模型；沒有網路的電腦請改用 `Featherkey-Windows-Setup-Offline.exe`。
 2. 選擇標準注音或倚天注音，按「安裝」並同意 UAC。之後要換鍵盤，重新執行安裝程式即可。
 3. 登出再登入，在輸入法清單選「輕羽注音」。
 
@@ -45,7 +45,7 @@
 
 ### 更新
 
-輕羽注音預設在登入時與之後每天檢查新版，有新版時在螢幕右下角通知，不會自動下載；可在設定的「關於」關閉「自動檢查更新」。按「檢查更新」會下載、核對後自動安裝並重新開啟設定，也可以直接執行新版安裝程式。個人詞庫、學習、設定與下載的模型都會沿用；已開啟的 App 要重新開啟才會用到新版，任何一步失敗都會嘗試完整回復。
+輕羽注音預設在登入時與之後每天檢查新版，有新版時在螢幕右下角通知，不會自動下載；可在設定的「關於」關閉「自動檢查更新」。在「關於」按「檢查更新」會開啟更新視窗，有新版時可看更新說明，按「下載並安裝」會下載、核對後自動安裝並重新開啟設定，也可以直接執行新版安裝程式。個人詞庫、學習、設定與下載的模型都會沿用，沒有改版的內建模型也不會重新下載；已開啟的 App 要重新開啟才會用到新版，任何一步失敗都會嘗試完整回復。
 
 ### 開發版（nightly）
 
@@ -53,7 +53,7 @@ main 每次合入程式變更後自動建置，版本號是 `X.Y.Z-nightly.N`，
 
 ### 解除安裝
 
-從「已安裝的應用程式」移除，或在設定的「關於與相容性」頁按「解除安裝輕羽注音…」。仍被 App 載入的檔案在重新登入或重新開機後刪除。個人資料可以選：
+從「已安裝的應用程式」移除，或在設定的「關於」頁按「解除安裝輕羽注音…」。仍被 App 載入的檔案在重新登入或重新開機後刪除。個人資料可以選：
 
 - **保留個人詞庫與選字學習**（預設）：移除程式與設定，詞庫與學習供重新安裝使用。
 - **一併移除個人詞庫、學習與設定**：直接刪除，無法復原。
@@ -124,14 +124,15 @@ pwsh -File scripts/test.ps1 -Level FULL       # x64 完整回歸
 pwsh -File scripts/test.ps1 -Level RELEASE    # x64/x86、UI 與安裝包驗收
 ```
 
-推送到 main 且 `windows/Cargo.toml` 的版本號變更時，GitHub Actions 會建立 Release 並附上 Windows 單檔安裝程式；手動執行 workflow 預設只建置驗證，不覆寫既有 Release。
+推送到 main 且 `windows/Cargo.toml` 的版本號變更時，GitHub Actions 會建立 Release 並附上 Windows 的一般與離線安裝程式；手動執行 workflow 預設只建置驗證，不覆寫既有 Release。
 
-`build.ps1` 的 `-UseExistingCore` 略過 prepare，`-SkipSettings` 重用已發佈的設定程式；`package.ps1 -UseExistingBuild` 只把現有 `dist/` 封裝為候選包。正式本機安裝包由 `release.ps1` 核對乾淨 commit、四處版本、完整雙架構 CTest／JUnit 與產物雜湊後提升至 `dist/Featherkey-Windows-Setup.exe`；CI-safe 或失效紀錄不能代替。一般 PR CI 固定執行必要輕量基線，不擴大成完整驗收。
+`build.ps1` 的 `-UseExistingCore` 略過 prepare，`-SkipSettings` 重用已發佈的設定程式；`package.ps1 -UseExistingBuild` 只把現有 `dist/` 封裝為候選包。正式本機安裝包由 `release.ps1` 核對乾淨 commit、四處版本、完整雙架構 CTest／JUnit 與產物雜湊後提升至 `dist/Featherkey-Windows-Setup.exe` 與 `dist/Featherkey-Windows-Setup-Offline.exe`；CI-safe 或失效紀錄不能代替。一般 PR CI 固定執行必要輕量基線，不擴大成完整驗收。
 
 </details>
 
 - [架構](docs/ARCHITECTURE.md)：模組、候選窗規格、設定程式、驗證指令。
-- [上游差異](UPSTREAM-CHANGES.md)：固定的上游提交（[UPSTREAM.json](UPSTREAM.json)）、核心覆蓋與升版流程。
+- [核心整合](UPSTREAM-CHANGES.md)：固定的善解輸入法提交（[UPSTREAM.json](UPSTREAM.json)）、核心覆蓋與平台差異。
+- [微軟注音對照與設定索引](docs/MICROSOFT-IME-DIFFS.md)：按鍵規則、每個設定的預設值，以及和善解輸入法不同的預設。
 - [Windows 驗收流程](docs/TESTING.md)：CTest 分類、案例清冊、報告與基準比較。
 - [設計系統](docs/DESIGN.md)、[延遲與資源](docs/PERFORMANCE.md)、[維護規則](AGENTS.md)。
 - 此分支的原始碼版本見 [RELEASE-CHANNEL.json](RELEASE-CHANNEL.json)，各版說明在 [docs/releases/](docs/releases/)。Linux 版不再維護。

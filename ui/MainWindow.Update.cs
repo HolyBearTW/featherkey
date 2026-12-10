@@ -3,17 +3,18 @@ using Shanjie_UI.Setup;
 
 namespace Shanjie_UI;
 
-// 關於 → 更新：一列狀態加按鈕，有新版時下面列出更新說明。第一次打開「關於」時自動查一次；背景排程與卡片見 UpdateNotice。
+// 關於：名片顯示版本與一行更新狀態；「檢查更新」與右下角卡片的「查看更新」都開獨立的更新視窗（UpdateWindow）。
+// 檢查與下載在這裡執行，關掉更新視窗下載仍在背景繼續，狀態留在名片上。第一次打開「關於」時自動查一次；背景排程與卡片見 UpdateNotice。
 public sealed partial class MainWindow
 {
     private UpdateService? updates;
     private CancellationTokenSource? updateWork;
+    private UpdateWindow? updateWindow;
 
     private void StartUpdateCheck()
     {
         if (updates is not null) return;
         updates = new UpdateService(UpdateService.RunningVersion(), UpdateService.DataFolder());
-        AboutVersion.Text = $"版本 {updates.CurrentVersion}";
         updates.Changed += (_, _) => DispatcherQueue.TryEnqueue(RenderUpdate);
         Closed += (_, _) => { updateWork?.Cancel(); updates.Dispose(); };
         UpdateChannelChoice.SelectedIndex = (int)updates.Channel;
@@ -23,6 +24,33 @@ public sealed partial class MainWindow
         AutoUpdateToggle.RegisterPropertyChangedCallback(Controls.SettingToggle.IsOnProperty, (_, _) => notice.Enabled = AutoUpdateToggle.IsOn);
         RenderUpdate();
         RunUpdate(updates.CheckAsync);
+    }
+
+    /// <summary>
+    /// 開啟（或帶到前面）更新視窗；手上沒有結果（沒查過、已是最新或查詢失敗）時順便重查一次。
+    /// 從右下角卡片開啟而設定視窗沒開時，設定視窗留在背景不顯示，更新視窗關掉時一起結束。
+    /// </summary>
+    internal void ShowUpdate()
+    {
+        StartUpdateCheck();
+        if (updates is not { } u) return;
+        if (updateWindow is { } open) { open.Host.Activate(); return; }
+        if (u.State is UpdateState.Idle or UpdateState.UpToDate || u.State is UpdateState.Failed && u.Latest is null) RunUpdate(u.CheckAsync);
+        var window = new UpdateWindow(u, () => RunUpdate(u.CheckAsync), StartInstall, () => updateWork?.Cancel());
+        window.Closed += (_, _) =>
+        {
+            updateWindow = null;
+            if (!Host.Shown) Close();
+        };
+        updateWindow = window;
+        window.Host.Show();
+    }
+
+    /// <summary>帶出設定視窗；只開了更新視窗時第一次顯示它。</summary>
+    internal void Present()
+    {
+        if (!Host.Shown) Host.Show();
+        else Host.Activate();
     }
 
     private void ChangeUpdateChannel()
@@ -46,74 +74,48 @@ public sealed partial class MainWindow
     {
         if (updates is not { } u) return;
         var latest = u.Latest;
-        static string Size(long bytes) => $"{bytes / 1024.0 / 1024:0.#} MB";
-        static string Name(UpdateRelease r) => $"{r.Label} {r.Version}";
-        UpdateRow.Description = u.State switch
+        string? status = u.State switch
         {
-            UpdateState.Checking => $"目前 {u.CurrentVersion}，正在檢查…",
-            UpdateState.UpToDate => $"目前 {u.CurrentVersion}，已是最新版",
-            UpdateState.Available when latest is not null => $"有新版 {Name(latest)}（{Size(latest.SizeBytes)}，{latest.PublishedAt.LocalDateTime:M 月 d 日}發布）",
-            UpdateState.Downloading when latest is not null => $"正在下載 {Name(latest)}：{u.DownloadProgress:P0}",
-            UpdateState.Ready when latest is not null => $"{Name(latest)} 已下載並核對",
-            UpdateState.Installing when latest is not null => $"正在開啟 {Name(latest)} 的安裝程式；裝完自動開啟新版，個人詞庫、學習與設定都會保留",
-            UpdateState.Failed => $"目前 {u.CurrentVersion}。{u.Error}",
-            _ => $"目前 {u.CurrentVersion}",
+            UpdateState.Checking => "正在檢查更新…",
+            UpdateState.UpToDate => "已是最新版本",
+            UpdateState.Available or UpdateState.Ready when latest is not null => $"有新版本 {latest.Version}",
+            UpdateState.Downloading when latest is not null => $"正在下載 {latest.Version}：{u.DownloadProgress:P0}",
+            UpdateState.Installing => "正在開啟安裝程式…",
+            UpdateState.Failed => "更新未完成",
+            _ => null,
         };
-        UpdateButton.Content = u.State switch
-        {
-            UpdateState.Checking => "檢查中…",
-            UpdateState.Available => "下載並安裝",
-            UpdateState.Downloading => "下載中…",
-            UpdateState.Ready => "安裝",
-            UpdateState.Installing => "開啟中…",
-            UpdateState.Failed when latest is not null => "重試",
-            _ => "檢查更新",
-        };
+        AboutVersion.Text = status is null ? $"版本 {u.CurrentVersion}" : $"版本 {u.CurrentVersion} · {status}";
         UpdateButton.Style = ButtonStyle(u.State);
-        UpdateButton.IsEnabled = UpdateChannelChoice.IsEnabled = u.State is not (UpdateState.Checking or UpdateState.Downloading or UpdateState.Installing);
-        // 正式版與開發版都有時，另一個放在旁邊可以改選。
-        var other = u.Choices.FirstOrDefault(c => c != latest);
-        UpdateSwitch.Visibility = other is not null && u.State is UpdateState.Available or UpdateState.Ready or UpdateState.Failed ? Visibility.Visible : Visibility.Collapsed;
-        UpdateSwitch.Content = other is null ? "" : $"改選{Name(other)}";
-        UpdateDetails.Visibility = latest is not null ? Visibility.Visible : Visibility.Collapsed;
-        UpdateNotes.Text = latest?.Notes ?? "";
-        UpdateNotes.Visibility = latest is not null && latest.Notes.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateChannelChoice.IsEnabled = u.State is not (UpdateState.Checking or UpdateState.Downloading or UpdateState.Installing);
     }
 
     /// <summary>有動作可做（下載、安裝）時用強調色；其餘狀態用主題的一般按鈕。不可設成 null，那會退回系統原生按鈕。</summary>
     internal static Style ButtonStyle(UpdateState state) =>
         (Style)Application.Current.Resources[state is UpdateState.Available or UpdateState.Ready ? "SjAccentButton" : "SjTextButton"];
 
-    private void UpdateAction(object sender, RoutedEventArgs args)
+    private void UpdateAction(object sender, RoutedEventArgs args) => ShowUpdate();
+
+    private void StartInstall()
     {
-        if (updates is not { } u) return;
-        switch (u.State)
-        {
-            case UpdateState.Available or UpdateState.Ready:
-            case UpdateState.Failed when u.Latest is not null:
-                RunUpdate(token => DownloadAndInstall(u, token)); break;
-            default: RunUpdate(u.CheckAsync); break;
-        }
+        if (updates is not { } u || u.Latest is null) return;
+        if (u.State is UpdateState.Available or UpdateState.Ready or UpdateState.Failed) RunUpdate(token => DownloadAndInstall(u, token));
     }
 
-    /// <summary>下載並開啟安裝程式；右下角的通知卡片隨即關閉。安裝視窗出現後才關閉設定，失敗時留在「關於」頁可重試。</summary>
+    /// <summary>下載並開啟安裝程式；右下角的通知卡片隨即關閉。安裝視窗出現後關閉設定與更新視窗，失敗時留在更新視窗可重試。</summary>
     private async Task DownloadAndInstall(UpdateService u, CancellationToken token)
     {
         using var started = new EventWaitHandle(false, EventResetMode.ManualReset, UpdateService.UpdateStartedEvent);
         started.Set();
-        if (await u.DownloadAndInstallAsync(token)) DispatcherQueue.TryEnqueue(Close);
+        if (await u.DownloadAndInstallAsync(token)) DispatcherQueue.TryEnqueue(() => { updateWindow?.Host.Close(); Close(); });
         else started.Reset();
     }
 
-    private void SwitchUpdate(object sender, RoutedEventArgs args)
-    {
-        if (updates is { } u && u.Choices.FirstOrDefault(c => c != u.Latest) is { } other) u.Choose(other);
-    }
+    private void OpenLicenses(object sender, RoutedEventArgs args) =>
+        Open(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "LICENSES")));
 
-    private void OpenRelease(object sender, RoutedEventArgs args)
+    internal static void Open(string target)
     {
-        if (updates?.Latest?.PageUrl is not { } page) return;
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(page) { UseShellExecute = true })?.Dispose(); }
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = true })?.Dispose(); }
         catch (Exception) { }
     }
 }

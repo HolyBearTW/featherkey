@@ -12,7 +12,11 @@ public sealed record ModelChoice(string Id, string Name, string Revision="",Mode
 }
 public sealed record ModelSpec(
     string Id, string Name, string ModelRelease, string ClassesRelease,
-    string ModelSha256, string ClassesSha256, long ModelSize, long ClassesSize,ModelEntry? Catalog=null);
+    string ModelSha256, string ClassesSha256, long ModelSize, long ClassesSize,ModelEntry? Catalog=null)
+{
+    /// Where an installed package is (the install folder, or the user folder for earlier downloads); never written to a receipt.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Folder { get; init; }
+}
 public sealed record CatalogRow(string Name, string State, ModelSpec? Spec, bool Available, string Summary="",string ActionLabel="下載");
 /// ListGenerated is the maintained list's own generated_at; ListCached marks it as the offline copy.
 public sealed record CatalogResult(List<CatalogRow> Rows, string Status, DateTimeOffset? ListGenerated=null, bool ListCached=false);
@@ -31,7 +35,10 @@ public static partial class ModelCatalog
     public static string BuiltinName => string.Join("＋", BuiltinAssets.Value
         .Where(a => a.Role is "bigram" or "classes" or "semantic")
         .Select(a => a.Release[..a.Release.LastIndexOf('-')].ToUpperInvariant())) + "（內建）";
+    /// The user folder: download cache, lists and packages earlier versions downloaded.
     public static string Folder => Path.Combine(Path.GetDirectoryName(ProfileStore.Path)!, "Models");
+    /// The install folder's packages, which only the manager writes.
+    public static string MachineFolder => Interop.Native.Take(Interop.Native.sj_models_machine_root());
     /// The author's repository was renamed; receipts and bundle IDs keep the original name as its identity.
     internal const string UpstreamIdentity = "Nanako0129/shanjie";
     /// Where releases are read and downloaded first.
@@ -88,7 +95,7 @@ public static partial class ModelCatalog
     {
         var list=JsonSerializer.Deserialize(Interop.Native.Take(Interop.Native.sj_models_scan()),ModelJson.Default.ListModelSpec)??[];
         var notes=CachedNotes();
-        return list.Select(x=>new ModelChoice(x.Id,x.Name+"（已下載）",File.GetLastWriteTimeUtc(Path.Combine(Folder,x.Id,"model.json")).Ticks.ToString(),
+        return list.Select(x=>new ModelChoice(x.Id,x.Name+"（已下載）",File.GetLastWriteTimeUtc(Path.Combine(x.Folder??Path.Combine(Folder,x.Id),"model.json")).Ticks.ToString(),
             notes.GetValueOrDefault(x.Id)??notes.Values.FirstOrDefault(m=>SameSources(m,x))??x.Catalog){InstalledSpec=x}).ToList();
     }
     internal static bool HasUpdate(ModelSpec local,ModelSpec offered)
@@ -108,6 +115,51 @@ public static partial class ModelCatalog
         var named=installed.Where(m=>string.Equals(m.InstalledSpec!.Name,offered.Name,StringComparison.Ordinal)).ToList();
         return named.FirstOrDefault(m=>!HasUpdate(m.InstalledSpec!,offered))??named.FirstOrDefault()
             ??installed.FirstOrDefault(m=>m.Id==offered.Id||m.Catalog?.Id==offered.Id);
+    }
+    /// A downloaded package whose models are an older generation of the built-in set's, and none newer.
+    internal static bool OlderThanBuiltin(ModelChoice chosen)
+    {
+        if(chosen.Id==Builtin||chosen.InstalledSpec is not {} saved)return false;
+        var parts=saved.Catalog?.Assets.Select(a=>(a.Role,a.Release))
+            ??new[]{(Role:"bigram",Release:saved.ModelRelease),(Role:"classes",Release:saved.ClassesRelease)};
+        bool older=false,newer=false;
+        foreach(var part in parts)
+        {
+            var builtin=BuiltinAssets.Value.FirstOrDefault(a=>a.Role==part.Role);
+            if(builtin is not null&&ReleaseVersion(part.Release) is {} selectedVersion
+                &&ReleaseVersion(builtin.Release) is {} builtinVersion&&selectedVersion.Family==builtinVersion.Family)
+            {older|=selectedVersion.Generation<builtinVersion.Generation;newer|=selectedVersion.Generation>builtinVersion.Generation;}
+        }
+        return older&&!newer;
+    }
+    /// Whether to offer switching from <paramref name="chosen"/> to the built-in set: once per built-in set and
+    /// package, remembered beside the profile whatever the answer.
+    internal static bool TakeSwitchOffer(ModelChoice chosen)
+    {
+        if(!OlderThanBuiltin(chosen))return false;
+        string marker=Path.Combine(Path.GetDirectoryName(ProfileStore.Path)!,"model-offer.txt");
+        string offer=BuiltinSpec.ModelSha256+" "+chosen.Id;
+        try
+        {
+            if(File.Exists(marker)&&File.ReadAllText(marker).Trim()==offer)return false;
+            File.WriteAllText(marker,offer);return true;
+        }
+        catch(Exception error)when(error is IOException or UnauthorizedAccessException){return false;}
+    }
+    internal static long FolderSize(ModelChoice choice)
+    {
+        try{return choice.InstalledSpec?.Folder is {} folder?new DirectoryInfo(folder).EnumerateFiles().Sum(f=>f.Length):0;}
+        catch(Exception error)when(error is IOException or UnauthorizedAccessException){return 0;}
+    }
+    /// Deletes a downloaded package: the manager removes one in the install folder (with UAC); one an earlier
+    /// version left in the user folder is the user's own to delete.
+    internal static async Task Remove(ModelChoice choice)
+    {
+        string folder=choice.InstalledSpec?.Folder??throw new InvalidDataException("找不到模型資料夾。");
+        if(string.Equals(Path.GetDirectoryName(folder),Folder,StringComparison.OrdinalIgnoreCase)){await Task.Run(()=>Directory.Delete(folder,true));return;}
+        var result=await Setup.SetupRunner.RemoveModel(choice.Id);
+        if(result.Outcome==Setup.SetupOutcome.Cancelled)throw new OperationCanceledException(result.Message);
+        if(result.Outcome==Setup.SetupOutcome.Failed)throw new InvalidDataException(result.Message);
     }
     public static string[] Issues()=>JsonSerializer.Deserialize(Interop.Native.Take(Interop.Native.sj_models_errors()),ModelJson.Default.StringArray)??[];
     private static async Task<string> Fetch(string url,CancellationToken token)
@@ -191,9 +243,14 @@ public static partial class ModelCatalog
             rows.Add(new(release.TagName,release.Prerelease?"預覽資料，尚未支援":"尚未確認相容配套",null,false));
         return new(rows,status);
     }
-    private static async Task<string> AssetFile(string tag,string name,long size,string sha,IProgress<string> progress,CancellationToken token)
+    /// Verified downloads, each named by its SHA-256; the installer reads the built-in set from here.
+    internal static string AssetsFolder=>Path.Combine(Folder,"Assets");
+    /// A built-in model file the package leaves out, downloaded and verified for the installer.
+    internal static Task<string> BuiltinAsset(string tag,string name,long size,string sha,Action<long> received,CancellationToken token)=>
+        AssetFile(tag,name,size,sha,new Progress<string>(_=>{}),token,received);
+    private static async Task<string> AssetFile(string tag,string name,long size,string sha,IProgress<string> progress,CancellationToken token,Action<long>? received=null)
     {
-        string assets=Path.Combine(Folder,"Assets");Directory.CreateDirectory(assets);
+        string assets=AssetsFolder;Directory.CreateDirectory(assets);
         string complete=Path.Combine(assets,sha),partial=complete+".download";
         if(File.Exists(complete)&&await Matches(complete,size,sha,token))return complete;
         long offset=File.Exists(partial)?new FileInfo(partial).Length:0;
@@ -218,7 +275,7 @@ public static partial class ModelCatalog
                     while((count=await input.ReadAsync(buffer,deadline.Token))>0)
                     {
                         if(offset+count>size)throw new InvalidDataException("下載檔案超過預期大小，尚未套用。");
-                        await output.WriteAsync(buffer.AsMemory(0,count),deadline.Token);offset+=count;
+                        await output.WriteAsync(buffer.AsMemory(0,count),deadline.Token);offset+=count;received?.Invoke(offset);
                         progress.Report($"下載 {tag}：{offset/1048576d:F1} / {size/1048576d:F1} MiB（{100d*offset/size:F0}%）");
                     }
                     break;
@@ -252,13 +309,26 @@ public static partial class ModelCatalog
         }
         string model=await AssetFile(spec.ModelRelease,"bigram.sjlm",spec.ModelSize,spec.ModelSha256,progress,token);
         string classes=await AssetFile(spec.ClassesRelease,"classes.sjc",spec.ClassesSize,spec.ClassesSha256,progress,token);
-        token.ThrowIfCancellationRequested();string work=Guid.NewGuid().ToString("N");string stage=Path.Combine(Folder,".staging",work);Directory.CreateDirectory(stage);
-        progress.Report("下載完成，正在建立及驗證 Windows 模型快取…");
-        await Task.Run(()=>{
-            File.Copy(model,Path.Combine(stage,"bigram.sjlm"));File.Copy(classes,Path.Combine(stage,"classes.sjc"));
-            File.WriteAllText(Path.Combine(stage,"model.json"),JsonSerializer.Serialize(spec,ModelJson.Default.ModelSpec));
-            Interop.Native.Take(Interop.Native.sj_model_prepare(work));
-        },token);
-        token.ThrowIfCancellationRequested();return new(spec.Id,spec.Name+"（已下載）");
+        token.ThrowIfCancellationRequested();
+        await Publish(spec,[(model,"bigram.sjlm"),(classes,"classes.sjc")],progress,token);
+        return new(spec.Id,spec.Name+"（已下載）");
+    }
+    /// Gathers a verified download with its receipt and hands it to the manager, which copies it into the install
+    /// folder with administrator rights, checks it again there and builds its prediction index.
+    private static async Task Publish(ModelSpec spec,IEnumerable<(string Path,string Name)> files,IProgress<string> progress,CancellationToken token)
+    {
+        string stage=Path.Combine(Folder,".staging",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(stage);
+        try
+        {
+            await Task.Run(()=>{
+                foreach(var (path,name) in files)File.Copy(path,Path.Combine(stage,name));
+                File.WriteAllText(Path.Combine(stage,"model.json"),JsonSerializer.Serialize(spec,ModelJson.Default.ModelSpec));
+            },token);
+            progress.Report("下載完成，正在加入安裝資料夾；請在系統提示中允許…");
+            var result=await Setup.SetupRunner.AddModel(stage);
+            if(result.Outcome==Setup.SetupOutcome.Cancelled)throw new OperationCanceledException(result.Message);
+            if(result.Outcome==Setup.SetupOutcome.Failed)throw new InvalidDataException(result.Message);
+        }
+        finally{try{Directory.Delete(stage,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
     }
 }

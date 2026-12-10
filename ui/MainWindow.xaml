@@ -21,7 +21,7 @@
                         <Grid Height="36" Padding="10,0,10,0" Background="Transparent" Tag="candidates" Tapped="NavTapped" AutomationProperties.Name="選字"><StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"><controls:Icon Glyph="list" Width="17" Height="17"/><TextBlock Text="選字" FontSize="14" VerticalAlignment="Center"/></StackPanel></Grid>
                         <Grid Height="36" Padding="10,0,10,0" Background="Transparent" Tag="appearance" Tapped="NavTapped" AutomationProperties.Name="外觀"><StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"><controls:Icon Glyph="palette" Width="17" Height="17"/><TextBlock Text="外觀" FontSize="14" VerticalAlignment="Center"/></StackPanel></Grid>
                         <Grid Height="36" Padding="10,0,10,0" Background="Transparent" Tag="dictionary" Tapped="NavTapped" AutomationProperties.Name="預測、詞庫與學習"><StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"><controls:Icon Glyph="bookmark" Width="17" Height="17"/><TextBlock Text="預測、詞庫與學習" FontSize="14" VerticalAlignment="Center"/></StackPanel></Grid>
-                        <Grid Height="36" Padding="10,0,10,0" Background="Transparent" Tag="about" Tapped="NavTapped" AutomationProperties.Name="關於與相容性"><StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"><controls:Icon Glyph="info" Width="17" Height="17"/><TextBlock Text="關於與相容性" FontSize="14" VerticalAlignment="Center"/></StackPanel></Grid>
+                        <Grid Height="36" Padding="10,0,10,0" Background="Transparent" Tag="about" Tapped="NavTapped" AutomationProperties.Name="關於"><StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"><controls:Icon Glyph="info" Width="17" Height="17"/><TextBlock Text="關於" FontSize="14" VerticalAlignment="Center"/></StackPanel></Grid>
                     </StackPanel>
                 </Grid>
                 <TextBlock Grid.Row="2" Padding="8,12,8,0" TextWrapping="Wrap" LineHeight="19" FontSize="11" Foreground="{ThemeResource SjText3Brush}" Text="{x:Bind Vm.DraftHelp, Mode=OneWay}"/>
@@ -180,6 +180,12 @@
                             <controls:SettingRow Label="候選排列" Description="一般候選與展開清單都依此方向排列。"><controls:Segmented x:Name="CandidateLayoutChoice" Options="由上往下|由左到右" SelectedIndex="{x:Bind Vm.CandidateLayout, Mode=TwoWay}" MinWidth="180"/></controls:SettingRow>
                         </controls:SettingCard>
                         <TextBlock Style="{StaticResource SjNote}" Text="{x:Bind Vm.CandidateHelp, Mode=OneWay}"/>
+                        <TextBlock Text="與微軟注音的差異" Style="{StaticResource SjGroupTitle}"/>
+                        <controls:SettingCard Padding="14,12,14,12" Spacing="4">
+                            <TextBlock Style="{StaticResource SjBody}" Text="「微軟注音」按鍵習慣照微軟注音的鍵位，少數操作不同，例如打出的注音排在候選最後、雙按 Ctrl 加詞。候選順序由輕羽注音的詞庫、模型與學習決定；手寫、部首辨識與雲端功能不包含在內。"/>
+                            <HyperlinkButton Content="完整差異" NavigateUri="https://github.com/tavricccc/featherkey/blob/main/docs/MICROSOFT-IME-DIFFS.md" Padding="0,4,0,0"/>
+                            <HyperlinkButton Content="微軟注音官方操作說明" NavigateUri="https://support.microsoft.com/zh-tw/windows/hardware/input-devices/microsoft-traditional-chinese-ime" Padding="0"/>
+                        </controls:SettingCard>
                     </StackPanel>
                     <StackPanel x:Name="Appearance" Visibility="Collapsed">
                         <TextBlock x:Name="AppearanceOptions" Text="候選視窗" Style="{StaticResource SjGroupTitle}"/>
@@ -255,21 +261,21 @@
                             <Image Source="ms-appx:///Assets/Square150x150Logo.scale-200.png" Width="56" Height="56" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
                             <TextBlock Text="輕羽注音" FontSize="20" FontWeight="SemiBold" Foreground="{ThemeResource SjText1Brush}" HorizontalAlignment="Center" Margin="0,8,0,0"/>
                             <TextBlock x:Name="AboutVersion" Style="{StaticResource SjBody}" HorizontalAlignment="Center" TextAlignment="Center" IsTextSelectionEnabled="True"/>
+                            <Button x:Name="UpdateButton" Content="檢查更新" Click="UpdateAction" HorizontalAlignment="Center" Margin="0,8,0,0"/>
                             <HyperlinkButton Content="問題回報" NavigateUri="https://github.com/tavricccc/featherkey/issues" HorizontalAlignment="Center" Margin="0,4,0,0" Padding="0"/>
                         </controls:SettingCard>
                         <TextBlock Text="更新" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
-                            <controls:SettingRow x:Name="UpdateRow" Label="輕羽注音"><StackPanel Orientation="Horizontal" Spacing="8"><Button x:Name="UpdateDetails" Content="查看說明" Visibility="Collapsed" Click="OpenRelease"/><Button x:Name="UpdateSwitch" Visibility="Collapsed" Click="SwitchUpdate"/><Button x:Name="UpdateButton" Content="檢查更新" Click="UpdateAction"/></StackPanel></controls:SettingRow>
                             <controls:SettingToggle x:Name="AutoUpdateToggle" Label="自動檢查更新" Description="登入時與之後每天向 GitHub 查一次，有新版時在螢幕右下角通知，不會自動下載。輸入內容不會傳送。"/>
                             <controls:SettingRow Label="更新通道" Description="開發版是 main 自動建置、未經發布驗收的版本，可能不穩定；選它也會收到正式版。沒有手動切換時，跟隨目前安裝的版本。"><controls:Segmented x:Name="UpdateChannelChoice" Options="正式版|開發版" MinWidth="220"/></controls:SettingRow>
                         </controls:SettingCard>
-                        <TextBlock x:Name="UpdateNotes" Style="{StaticResource SjNote}" Visibility="Collapsed" MaxLines="8" TextTrimming="CharacterEllipsis"/>
                         <TextBlock Text="貢獻者" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard Padding="14,8,14,12"><controls:ContributorsView x:Name="ContributorsList"/></controls:SettingCard>
-                        <TextBlock Text="與微軟注音的差異" Style="{StaticResource SjGroupTitle}"/>
+                        <TextBlock Text="授權與致謝" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard Padding="14,12,14,12" Spacing="4">
-                            <TextBlock x:Name="Differences" Style="{StaticResource SjBody}"/>
-                            <HyperlinkButton Content="微軟注音官方操作說明" NavigateUri="https://support.microsoft.com/en-us/windows/hardware/input-devices/microsoft-traditional-chinese-ime" Padding="0,4,0,0"/>
+                            <TextBlock Style="{StaticResource SjBody}" Text="核心、詞庫、詞包與模型來自善解輸入法（Nanako0129）。程式碼採 Apache-2.0，詞庫與模型依各自的授權（MIT、CC BY-SA 4.0 等）散布。"/>
+                            <HyperlinkButton Content="開啟授權資料夾" Click="OpenLicenses" Padding="0,4,0,0"/>
+                            <HyperlinkButton Content="善解輸入法" NavigateUri="https://github.com/Nanako0129/BopoMola" Padding="0"/>
                             <HyperlinkButton Content="模型與詞類表說明" NavigateUri="https://github.com/Nanako0129/BopoMola/blob/main/data/models.tsv" Padding="0"/>
                         </controls:SettingCard>
                         <TextBlock Text="解除安裝" Style="{StaticResource SjGroupTitle}"/>

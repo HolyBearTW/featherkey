@@ -12,6 +12,7 @@ on:
       - 'docs/**'
       - '.github/ISSUE_TEMPLATE/**'
       - '.github/pull_request_template.md'
+      - '.gitignore'
   workflow_dispatch:
 
 permissions:

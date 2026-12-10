@@ -106,6 +106,16 @@ fn run() -> Result<()> {
         None
     };
     let choose = args.iter().any(|value| value == "--choose-keyboard");
+    // Where the setup window downloaded the built-in models the package leaves out, by SHA-256.
+    let downloads = match args.iter().position(|value| value == "--models") {
+        Some(at) => Some(std::path::PathBuf::from(
+            args.get(at + 1).ok_or("--models 請指定下載資料夾。")?,
+        )),
+        None => None,
+    };
+    let forward_downloads = downloads
+        .as_ref()
+        .map_or(String::new(), |folder| format!(" --models \"{}\"", folder.display()));
     // The WinUI setup window reads results from its pipe instead of message boxes.
     let pipe = match args.iter().position(|value| value == "--progress") {
         Some(at) => {
@@ -129,11 +139,16 @@ fn run() -> Result<()> {
                 return Ok(());
             };
             elevate(&format!(
-                "install --keyboard {}{report}",
+                "install --keyboard {}{forward_downloads}{report}",
                 if mask == 1 { "standard" } else { "eten" }
             ))?;
             after_update();
             return Ok(());
+        }
+        if args.get(1).is_some_and(|action| action == "model-add") {
+            // The download folder is a path, which may hold spaces.
+            let source = args.get(2).ok_or("請指定模型下載資料夾。")?;
+            return elevate(&format!("model-add \"{source}\"{report}"));
         }
         if args.get(1).is_some_and(|action| action == "uninstall") {
             // Before UAC, so nothing is asked for a removal that cannot go ahead.
@@ -169,10 +184,23 @@ fn run() -> Result<()> {
             println!("PASS: {} verified package files, latest model only",files.len());
         }
         Some("install-status") => println!("{}", installer::status(&target)?),
+        Some("models-needed") => {
+            let package=std::env::current_exe()?.parent().unwrap().parent().unwrap().to_owned();
+            let installed=installer::current_binaries()?;
+            println!("{}",serde_json::to_string(&installer::models::needed(&package,installed.as_deref())?)?);
+        }
         Some("models") => println!("{}",serde_json::to_string(&featherkey_windows::model_store::scan())?),
-        Some("model-prepare") => {
-            let id=args.get(1).ok_or("請指定下載工作識別。")?;
-            println!("{}",serde_json::to_string(&featherkey_windows::model_store::prepare(id)?)?);
+        Some("model-add") => {
+            let source=args.get(1).ok_or("請指定模型下載資料夾。")?;
+            let data=std::env::current_exe()?.parent().unwrap().parent().unwrap().join("data");
+            let item=featherkey_windows::model_store::add(std::path::Path::new(source),&data)?;
+            if progress::connected(){announce(&format!("已加入模型「{}」。",item.spec.name),false);}
+            else{println!("{}",serde_json::to_string(&item)?);}
+        }
+        Some("model-remove") => {
+            let id=args.get(1).ok_or("請指定模型識別。")?;
+            featherkey_windows::model_store::remove(id)?;
+            announce("已刪除模型。",dialog);
         }
         Some("apply-profile") => {
             let path=args.get(1).ok_or("請指定操作範本。")?;
@@ -183,7 +211,7 @@ fn run() -> Result<()> {
         Some("profiles") => installer::profiles(args.iter().any(|s|s=="--remove"))?,
         Some("install") => {
             let package=std::env::current_exe()?.parent().unwrap().parent().unwrap().to_owned();
-            match installer::install(&package,&target,explicit,choose)? {
+            match installer::install(&package,&target,explicit,choose,downloads.as_deref())? {
                 Some(pending)=>announce(&format!("已更新輕羽注音，並設定登入後啟動常駐核心。\n舊版本與舊安裝紀錄已清除，只保留最新一份。\n另有 {pending} 個仍被開啟中程式使用的檔案，會在重新登入或重新開機後刪除。\n請重新開啟使用輸入法的程式，並登出再登入。"),dialog),
                 None=>announce("已取消安裝，現有安裝及資料已保留。",dialog),
             }
@@ -198,7 +226,7 @@ fn run() -> Result<()> {
                 None=>announce("已取消解除安裝，沒有修改任何資料。",dialog),
             }
         }
-        _=>return Err("用法：featherkey-manager [--elevate] install [--keyboard standard|eten|--choose-keyboard]；uninstall [--keep-user-data|--delete-user-data]；可加 --progress 管道；另支援 install-status、verify-package、apply-profile、profiles、refresh-runtime。".into()),
+        _=>return Err("用法：featherkey-manager [--elevate] install [--keyboard standard|eten|--choose-keyboard] [--models 下載資料夾]；models-needed；model-add 下載資料夾；model-remove 模型識別；uninstall [--keep-user-data|--delete-user-data]；可加 --progress 管道；另支援 install-status、verify-package、apply-profile、profiles、refresh-runtime。".into()),
     }
     Ok(())
 }

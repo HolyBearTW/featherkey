@@ -43,6 +43,33 @@ fn windows_refresh_index(data: &std::path::Path, model: &std::path::Path) {
         }
     });
 }
+/// Gives a mapped personal core's capped core its prediction index from the personal cache, writing the file first when
+/// it is missing or was built for another model or capping. Any failure leaves the index to be built in memory, as for a
+/// core built from the text.
+fn windows_attach_personal_index(view: &Lexicon, capped: &crate::lm::CappedCore, lm: &Lm) {
+    let Some(path) = crate::windows_personal_index_path(view, lm.sha256()) else { return };
+    let base = Arc::new(view.core_view());
+    let open = || crate::predidx::open(&path, base.clone(), lm, capped);
+    let index = match open() {
+        Ok(index) => index,
+        Err(_) => {
+            let bind = crate::predidx::Bind::of(&base, lm, capped);
+            let image = crate::predidx::encode(&capped.index_core(base.clone(), lm), &bind, crate::predidx::TOOL);
+            if crate::lexbin::write_atomic(&path, &image).is_err() {
+                return;
+            }
+            drop(image);
+            match open() {
+                Ok(index) => index,
+                Err(_) => {
+                    let _ = std::fs::remove_file(&path);
+                    return;
+                }
+            }
+        }
+    };
+    capped.set_index(index);
+}
 /// (lexicon, model) loads made by the current thread.
 #[cfg(test)]
 fn thread_loads() -> (u64, u64) {
@@ -490,7 +517,8 @@ mod windows_pack_cache_tests {
         let personal_path = dir.join("personal.tsv");
         std::fs::write(&personal_path, "ㄋㄧˇ 妳 -8\n").unwrap();
         let personal = Engine::new_with_personal_shared(&mapped_shared, &lm, Layout::Standard, Some(&personal_path), 0).unwrap();
-        assert_eq!(personal.predidx_source(), "text");
+        // A personal core has its own index, from the personal cache.
+        assert_eq!(personal.predidx_source(), "mmap");
         assert!(!mapped.lex.same_core(&personal.lex));
 
         mapped.set_prediction(true).unwrap();
@@ -504,6 +532,67 @@ mod windows_pack_cache_tests {
         job.run();
         drop(job);
         std::fs::rename(&index, retired).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_personal_dictionary_is_mapped_from_its_cache_and_types_as_from_the_text() {
+        let (dir, lm, lexicon) = sjlx_fixture("personal-cache");
+        crate::lexbin::write_atomic(&lexicon, &crate::lexbin::build_image(&dir).unwrap()).unwrap();
+        let profile = dir.join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let personal = profile.join("dictionary.tsv");
+        std::fs::write(&personal, "ㄋㄧˇ 妳 -0.5\nㄏㄠˇ-ㄋㄧˇ 好妳 -1\n").unwrap();
+        let cache = profile.join(WINDOWS_PERSONAL_CACHE);
+        let files = || {
+            let mut names: Vec<_> = std::fs::read_dir(&cache).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names
+        };
+        let (rows, keys) = windows_parse_personal(&personal).unwrap();
+        let text = windows_load_personal_core(&dir, &rows, &keys).unwrap();
+        let readings: [&[&str]; 4] = [&["ㄋㄧˇ"], &["ㄏㄠˇ"], &["ㄋㄧˇ", "ㄏㄠˇ"], &["ㄏㄠˇ", "ㄋㄧˇ"]];
+        let typed = |engine: &mut Engine| {
+            let mut out = Vec::new();
+            for key in ['s', 'u', '3', 'c', 'l', '3'] {
+                out.push(engine.key(Key::ch(key, 0)).unwrap().candidates);
+            }
+            engine.key(Key::new(KeyKind::Esc)).unwrap();
+            out
+        };
+        let mut first = Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).unwrap();
+        first.load_lm(&lm).unwrap();
+        assert_eq!((first.lexicon_source(), first.predidx_source(), first.predidx_error()), ("mmap", "mmap", None));
+        for reading in readings {
+            let key: Vec<String> = reading.iter().map(|s| s.to_string()).collect();
+            assert_eq!(first.lex.entries(&key), text.entries(&key), "{reading:?}");
+        }
+        let written = files();
+        assert_eq!(written.len(), 2, "one core and one index: {written:?}");
+        let first_typed = typed(&mut first);
+        drop(first);
+
+        // The next load maps the same files without writing them again.
+        let modified = std::fs::metadata(cache.join(&written[0])).unwrap().modified().unwrap();
+        let mut again = Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).unwrap();
+        again.load_lm(&lm).unwrap();
+        assert_eq!((again.lexicon_source(), again.predidx_source()), ("mmap", "mmap"));
+        assert_eq!(files(), written);
+        assert_eq!(std::fs::metadata(cache.join(&written[0])).unwrap().modified().unwrap(), modified);
+        assert_eq!(typed(&mut again), first_typed);
+        drop(again);
+
+        // A damaged cache file is written again; the dictionary still loads mapped.
+        for name in &written {
+            let mut bytes = std::fs::read(cache.join(name)).unwrap();
+            *bytes.last_mut().unwrap() ^= 1;
+            std::fs::write(cache.join(name), bytes).unwrap();
+        }
+        let mut repaired = Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).unwrap();
+        repaired.load_lm(&lm).unwrap();
+        assert_eq!((repaired.lexicon_source(), repaired.predidx_source(), repaired.predidx_error()), ("mmap", "mmap", None));
+        assert_eq!(typed(&mut repaired), first_typed);
+        drop(repaired);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -545,8 +634,8 @@ mod windows_pack_cache_tests {
         std::fs::write(&image, b"broken image").unwrap();
         assert!(Engine::new_with_personal(&dir, Layout::Standard, None, 0).is_err());
         assert!(Engine::new_with_personal_shared(&old_shared, &lm, Layout::Standard, None, PACK_ACG).is_err());
-        // A personal lexicon is built from the text, so a broken shipped image does not stop it.
-        assert_eq!(Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).unwrap().lexicon_source(), "text");
+        // A personal lexicon is built from the text (then mapped from the personal cache), so a broken shipped image does not stop it.
+        assert_eq!(Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).unwrap().lexicon_source(), "mmap");
 
         std::fs::rename(&image, dir.join("invalid-image.sjlx")).unwrap();
         let bytes = crate::lexbin::build_image(&dir).unwrap();
@@ -557,7 +646,7 @@ mod windows_pack_cache_tests {
         let current_cached = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
         assert!(current_cached.lex.same_core(&current.lex));
         let current_personal = Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).unwrap();
-        assert_eq!(current_personal.lexicon_source(), "text");
+        assert_eq!(current_personal.lexicon_source(), "mmap");
         assert!(!current_personal.lex.same_core(&personal_text.lex));
         assert_eq!(current_personal.lex.entries(&["ㄋㄧˇ".into()]), personal_text.lex.entries(&["ㄋㄧˇ".into()]));
         drop((current, current_cached, current_personal));

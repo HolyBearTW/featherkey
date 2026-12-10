@@ -3,7 +3,9 @@ using System.Text.Json;
 namespace Shanjie_UI.Models;
 public sealed record ModelAsset(string Role,string Repository,string Release,string Filename,string FormatMagic,long Size,string Sha256,List<string> RequiresAssets);
 public sealed record ModelCompatibility(string Target,string ProfileId,string SourceCommit,string State,string CheckedAt,string Report,string? Reason=null);
-public sealed record ModelAdvisory(string Code,string Title,string Body,List<JsonElement> Measurements);
+// The SjModelAdvisory template reads Title and Body through {Binding}; the generated provider keeps that working without reflection.
+[WinRT.GeneratedBindableCustomProperty]
+public sealed partial record ModelAdvisory(string Code,string Title,string Body,List<JsonElement> Measurements);
 public sealed record ModelEntry(string Id,string Name,List<string> RequiredCapabilities,List<ModelAsset> Assets,List<ModelCompatibility> Compatibility,string AdvisoryRevision,List<ModelAdvisory> Advisories);
 internal sealed record ModelList(int Format,string Revision,string GeneratedAt,bool ExampleOnly,List<ModelEntry> Models);
 public static partial class ModelCatalog
@@ -117,13 +119,7 @@ public static partial class ModelCatalog
         var files=new List<(ModelAsset Asset,string Path)>();
         foreach(var a in m.Assets)files.Add((a,await AssetFile(a.Release,a.Filename,a.Size,a.Sha256,progress,token)));
         token.ThrowIfCancellationRequested();
-        string work=Guid.NewGuid().ToString("N"),stage=Path.Combine(Folder,".staging",work);Directory.CreateDirectory(stage);
-        await Task.Run(()=>{
-            foreach(var (a,path) in files)File.Copy(path,Path.Combine(stage,a.Filename));
-            File.WriteAllText(Path.Combine(stage,"model.json"),JsonSerializer.Serialize(spec,ModelJson.Default.ModelSpec));
-            Interop.Native.Take(Interop.Native.sj_model_prepare(work));
-        },token);
-        token.ThrowIfCancellationRequested();
+        await Publish(spec,files.Select(f=>(f.Path,f.Asset.Filename)),progress,token);
         return new(spec.Id,spec.Name+"（已下載）",m.AdvisoryRevision,m);
     }
 }

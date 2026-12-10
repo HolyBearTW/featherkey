@@ -37,7 +37,16 @@ Windows 範本使用上游的按鍵方案 1（微軟注音的按鍵習慣，依 
 | Win 快捷鍵 | 交給 Windows | 相同；Win＋Backspace 不會忘記學習 |
 | App 的 Ctrl／Alt 快捷鍵 | 通過；只攔截已啟用的明確 IME 快捷鍵 | 相同 |
 
-原鍵混打、純注音輸出與讀音項在兩種方案下都由 Windows 覆蓋處理，見 [UPSTREAM-CHANGES.md](../UPSTREAM-CHANGES.md)。是否與微軟注音完全一致，仍需在真實 App 中對照。
+原鍵混打、純注音輸出與讀音項在兩種方案下都由核心覆蓋處理，見 [UPSTREAM-CHANGES.md](../UPSTREAM-CHANGES.md)。是否與微軟注音完全一致，仍需在真實 App 中對照。
+
+### Windows 範本的其他處理
+
+- **標點**：Shift＋符號鍵與 6 個單按符號鍵輸入半形 ASCII，標點排列與部分符號半形不作用；設定頁停用這兩項，並保留原本的選擇。沒有組字時，主鍵盤的半形符號與數字鍵盤的 `/ * - + .` 預設留在組字裡（`symbols_in_composition`）；關閉後，半形模式把這些鍵交給 App，全形模式直接送出全形符號。全形與半形符號都可用 ↓ 選替代項：先列原符號和全形替代項，再接符號表。反引號接 Shift＋反斜線輸入「｜」，按 ↓ 可選箭頭。
+- **符號表**：保留舊版的符號家族與「……」「⋯⋯」「——」，補上小麥注音符號表（MIT 署名）、符號鍵盤和可查證的微軟注音候選。星號候選首頁可選「★」「☆」，各組純文字符號之後才接相關 emoji。自訂標點表照上游規則覆寫。[微軟注音使用說明](https://support.microsoft.com/zh-tw/windows/hardware/input-devices/microsoft-traditional-chinese-ime) · [公開符號對照表](https://www.tsjh.ntpc.edu.tw/p/404-1000-6387.php?Lang=zh-tw) · [BopoMola 的 Windows 11 實測](https://github.com/Nanako0129/BopoMola/blob/ced0bc6791cc06f1a2dc626fb1876e8ee6afa6df/docs/windows/ms-zhuyin-ref.md)
+- **數字鍵**：上方數字鍵組成一個字時，候選包含該鍵的數字、注音或聲調與 Shift 符號，依目前的標準或倚天排列決定。單按數字顯示並送出數字本身，按鍵仍保留，後續可組成注音（`184` 是「爸」）；接著按符號鍵時數字保留，符號接在後面（`1` 再 `Shift+5` 是 `1%`）。原鍵混打按數字鍵不開候選，按 ↓ 才列出。
+- **全形模式**：沒有組字時，Shift＋字母與符號鍵改由輸入法送出全形字元。
+- **英文段的 Tab**：進入英文補全列後，Tab 補上反白的字並留在組字中。
+- **組字反白**：只在游標移進句中時反白目前的詞段；詞段涵蓋整句時只反白游標所在的字。游標在句尾、還在往後打時不反白，沒有組字就不反白。
 
 ## 逐項開關
 
@@ -50,6 +59,7 @@ W／S 為全新 Windows／上游範本的值。在設定中載入操作預設只
 | `engine.ranking` | 一般：依 App 自動／聊天／正式權重 | auto／auto；保留 |
 | `engine.chat_apps` | 自動時算聊天的程式；未設定用內建清單 | 未設定；保留 |
 | `engine.acg_pack`／`engine.it_pack`／`engine.quote_pack` | 動漫遊戲／資訊 AI／經典台詞詞包。動漫與遊戲詞說明顯示套件內 `acg.json` 的資料更新日期。[BopoMola #183](https://github.com/Nanako0129/BopoMola/pull/183) | 1、1、0；保留 |
+| `engine.medical_pack` | 醫學與藥品詞包，連同詞包加權表 | 0／0；保留 |
 | `engine.rerank`／`engine.rerank_level` | 語意校正與等級 | 1、standard；保留 |
 | `engine.fuzzy_en_eng`、`fuzzy_zh_z`、`fuzzy_ch_c`、`fuzzy_sh_s`、`fuzzy_adjacent` | 模糊音與鄰鍵打錯 | 全 0；保留 |
 | `engine.prediction` | 未完成讀音的即時預測 | 0／1 |
@@ -59,6 +69,8 @@ W／S 為全新 Windows／上游範本的值。在設定中載入操作預設只
 | `input.keyboard` | 跟隨 TSF profile／標準／倚天／漢語／臺灣拼音 | 0／0；保留 |
 | `input.caps_lock_english` | Caps Lock 暫時輸入英文；關閉時仍輸入注音 | 0／1 |
 | `input.mixed_input`／`input.upstream_english` | 中英混打與切換：關閉／原鍵混打／上游英文，三選一（兩個都開的舊設定讀成原鍵混打） | 兩個範本都是 0、1，預設上游英文 |
+| `input.zhuyin_only` | 純注音輸出：注音與聲調逐鍵以字面輸出，不開候選、預測或聯想 | 0／0 |
+| `candidates.layout` | 候選排列：由上往下／由左到右 | vertical／horizontal |
 | `candidates.reading_panel` | 組字面板：顯示整句組字並標出游標所在的字，可依需要開啟；原鍵混打時固定開啟 | 0／0 |
 | `input.english_overwrite` | 上游判斷：重打同一個位置算英文 | 0／0，保留使用者已儲存的值。限標準注音 |
 | `input.english_key_order` | 上游判斷：聲調後音節不存在、注音鍵沒照順序算英文 | 1／1（舊設定檔保留原值）；限標準注音 |
@@ -96,6 +108,18 @@ W／S 為全新 Windows／上游範本的值。在設定中載入操作預設只
 | `appearance.glass_tint` | 設定、安裝與更新視窗的玻璃濃度 | 42／42；保留 |
 
 Ctrl 標點不再靠改成上游 Shift 標點來模擬，避免 Ctrl＋[ 變成『、Ctrl＋反斜線變成｜等錯誤。標點插入原組字，不先提交整句；Ctrl＋1／9／0 沒有 Shift 時不攔截；Ctrl＋Shift＋2～8 與 Ctrl＋減號（含 Shift）不支援，微軟寫的是通用規則。反引號標點共用同一份字元對照。個別非標準符號以 `windows/src/input.rs` 的表為本專案定義。
+
+### 與善解輸入法預設不同
+
+上游範本（S 欄）照善解輸入法的預設，只有下面幾項不同。和善解不同的新決定記在這裡。
+
+| 項目 | 輕羽注音 | 善解輸入法 v1.1.0 |
+| --- | --- | --- |
+| 單按 Shift 切換中英 | 兩個範本都開 | Windows 版預設關 |
+| 醫學與藥品詞（`engine.medical_pack`） | 附上，預設關 | Windows 版未附 |
+| 反白加詞（`add_word`） | 開 | 沒有這項功能 |
+| 玻璃濃度（`glass_tint`） | 42，有最低濃度 | 沒有這個設定 |
+| 標點保留未完成讀音 | 新設定檔關；舊版升級的設定檔開 | 關 |
 
 ## 預測、學習與生命週期
 

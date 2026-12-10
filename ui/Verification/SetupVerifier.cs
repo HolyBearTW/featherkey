@@ -198,6 +198,13 @@ internal static class SetupVerifier
         Check(SetupStatus.Parse("""{"package_version":"0.12.0","listed":1,"registered64":1,"registered32":0}""").KeyboardSummary.Contains("不一致"), "Inconsistent registration was not reported");
         Check(SetupEvent.Parse("""{"stage":"Copy","status":"running","done":25,"total":600}""") is { Done: 25, Total: 600 }, "Progress line parsing failed");
         Check(SetupEvent.Parse("not json") is null && SetupEvent.Parse("""{"status":"started"}""") is null, "Malformed progress lines were accepted");
+        // The online installer downloads exactly what the manager lists, by name and digest.
+        string digest = new('a', 64);
+        var needed = NeededModel.ParseList($$"""[{"release":"sj-lm-7-9.7m","filename":"bigram.sjlm","size":88467490,"sha256":"{{digest}}"}]""");
+        Check(needed is [{ Release: "sj-lm-7-9.7m", Filename: "bigram.sjlm", Size: 88467490 }] && needed[0].Sha256 == digest && NeededModel.ParseList("[]").Count == 0, "Needed model list parsing failed");
+        bool rejected = false;
+        try { NeededModel.ParseList("""[{"release":"r","filename":"a","size":1,"sha256":"../x"}]"""); } catch (InvalidDataException) { rejected = true; }
+        Check(rejected, "A needed model with an invalid digest was accepted");
 
         // Update ordering: a beta is newer than the stable release before it and older than its own stable release.
         string[] ascending = ["0.15.3", "0.15.4-beta.1", "0.15.4-beta.2", "0.15.4-beta.10", "0.15.4-nightly.3", "0.15.4-nightly.12", "0.15.4", "0.15.10", "0.16.0"];
@@ -238,12 +245,15 @@ internal static class SetupVerifier
 
             install.Show(SetupWindow.Page.Progress);
             foreach (var line in new[] {
+                """{"stage":"Download","status":"started","message":"","done":0,"total":280}""", """{"stage":"Download","status":"succeeded","message":""}""",
                 """{"stage":"Verify","status":"started","message":""}""", """{"stage":"Verify","status":"succeeded","message":""}""",
                 """{"stage":"Copy","status":"started","message":""}""", """{"stage":"Copy","status":"running","done":300,"total":600}""" })
                 install.Apply(SetupEvent.Parse(line)!);
             Check(install.PrimaryForVerification == "", "Actions were available during the install");
             var steps = install.StepsForVerification;
-            Check(steps[0].State == StepState.Succeeded && steps[1].State == StepState.Running && steps[2].State == StepState.Pending, "Step states did not follow progress");
+            StepState State(string stage) => steps.Single(s => s.Stage == stage).State;
+            Check(State("Download") == StepState.Succeeded && State("Verify") == StepState.Succeeded && State("Copy") == StepState.Running && State("Models") == StepState.Pending,
+                "Step states did not follow progress");
             install.CaptureElement.UpdateLayout();
             install.Apply(SetupEvent.Parse("""{"stage":"Copy","status":"succeeded","message":""}""")!);
             install.Apply(SetupEvent.Parse("""{"stage":"Validate","status":"failed","message":"x64 安裝註冊校驗失敗。"}""")!);
