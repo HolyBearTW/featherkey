@@ -106,16 +106,17 @@ internal sealed class SettingsInstance : IDisposable
                     using var writer = new StreamWriter(pipe, leaveOpen: true) { AutoFlush = true };
                     await writer.WriteLineAsync(Environment.ProcessId.ToString().AsMemory(), timeout.Token);
                     string? request=await reader.ReadLineAsync(timeout.Token);
-                    bool about=request?.StartsWith("ABOUT ")==true;
-                    if (request is null || !(about || request.StartsWith("SHOW ")) || !Guid.TryParse(request[(request.IndexOf(' ')+1)..],out Guid id)) continue;
+                    // UPDATE opens only the update window; ABOUT is the same request from 0.17 notice cards.
+                    bool update=request?.StartsWith("UPDATE ")==true || request?.StartsWith("ABOUT ")==true;
+                    if (request is null || !(update || request.StartsWith("SHOW ")) || !Guid.TryParse(request[(request.IndexOf(' ')+1)..],out Guid id)) continue;
                     bool duplicate=accepted.Contains(id);
                     if (duplicate || queue.TryEnqueue(() => {
                         ActivationCount++;
                         Trace("ACTIVATE "+ActivationCount);
-                        if (about) window.ShowUpdate();
                         if (Environment.GetEnvironmentVariable("SHANJIE_TEST_PROFILE")=="1") return;
+                        if (update) { window.ShowUpdate(); return; }
                         if (IsIconic(handle)) ShowWindow(handle, 9);
-                        window.Activate(); SetForegroundWindow(handle);
+                        window.Present(); SetForegroundWindow(handle);
                     })) {
                         if (!duplicate) { accepted.Add(id); order.Enqueue(id); if(order.Count>256) accepted.Remove(order.Dequeue()); }
                         await writer.WriteLineAsync("OK".AsMemory(), timeout.Token);

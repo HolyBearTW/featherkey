@@ -45,7 +45,7 @@ public sealed partial class UpdateCard : UserControl
     internal void SetThemeForVerification(ElementTheme theme) => Root.RequestedTheme = theme;
 
     /// <summary>設定程式的主題（0 跟隨系統、1 淺色、2 深色）；卡片不載入整份設定。</summary>
-    static ElementTheme SavedTheme()
+    internal static ElementTheme SavedTheme()
     {
         try
         {
@@ -60,7 +60,7 @@ public sealed partial class UpdateCard : UserControl
     void Open(object sender, RoutedEventArgs args)
     {
         timer.Stop();
-        try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--about") { UseShellExecute = false })?.Dispose(); }
+        try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--update") { UseShellExecute = false })?.Dispose(); }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { }
         Host.Close();
     }
