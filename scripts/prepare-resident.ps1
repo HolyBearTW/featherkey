@@ -24,7 +24,8 @@ $content = $content.Replace($install, @'
     fn install_lm_with_index(&mut self, lm: Arc<Lm>, shared: Option<&Shared>, index_dir: Option<&Path>) -> Result<(), EngineError> {
 '@.TrimEnd())
 $content = $content.Replace($attach, @'
-                // A personal core has different word IDs and scores; build its index in memory.
+                // A personal core has different word IDs and scores: its own index, mapped from the
+                // personal cache when the core is mapped, else built in memory.
                 let mapped = if !self.windows_personal_lexicon {
                     match attach_predidx(&view, &core, index_dir.unwrap_or(dir), &lm) {
                         // An index built for another lexicon, model or derivation (a downloaded set after an
@@ -32,7 +33,7 @@ $content = $content.Replace($attach, @'
                         Err(e) if index_dir.is_some() && windows_stale_index(e) => Ok(()),
                         other => other,
                     }
-                } else { Ok(()) };
+                } else { windows_attach_personal_index(&view, &core, &lm); Ok(()) };
                 if let Err(e) = mapped {
 '@.TrimEnd())
 $content += "`n" + (Get-Content "$root/platform/resident_windows.rs" -Raw)

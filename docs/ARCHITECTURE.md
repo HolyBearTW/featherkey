@@ -94,7 +94,7 @@ WinUI 3 unpackaged 程式（x64，.NET 10／Windows App SDK），以 NativeAOT �
 
 ## 安裝與版本目錄
 
-DLL、設定程式、工具與內建模型放在唯一的 `versions/<DLL hash>-<stamp>/`。Rust 安裝管理程式 `featherkey-manager.exe` 驗證檔案、註冊、核對 COM 路徑與雜湊後才清除舊版。舊版任一架構的 `Featherkey.dll` 仍被 App 載入時，保留該版目錄中的核心、模型與其他配套，讓仍在執行的舊 DLL 可繼續使用自己的資源（`installer.rs::Leftover::retire_version`）；將舊版目錄交給一次性的 SYSTEM 排程 `FeatherkeyCleanup`（`installer/cleanup_task.rs`），待下次登入或開機清理，完成後排程自行移除。沒有使用中 DLL 的舊版則立即清除；安裝程式的清理是直接刪除，不另留回收副本。
+DLL、設定程式、工具與內建模型放在唯一的 `versions/<DLL hash>-<stamp>/`；`data\` 裡 SHA-256 與目前安裝的 `SHA256SUMS.txt` 相同的檔案改為硬連結，連結後再校驗一次，讓仍為舊 DLL 執行的舊版核心和新版共用映射頁。Rust 安裝管理程式 `featherkey-manager.exe` 驗證檔案、註冊、核對 COM 路徑與雜湊後才清除舊版。舊版任一架構的 `Featherkey.dll` 仍被 App 載入時，保留該版目錄中的核心、模型與其他配套，讓仍在執行的舊 DLL 可繼續使用自己的資源（`installer.rs::Leftover::retire_version`）；將舊版目錄交給一次性的 SYSTEM 排程 `FeatherkeyCleanup`（`installer/cleanup_task.rs`），待下次登入或開機清理，完成後排程自行移除。沒有使用中 DLL 的舊版則立即清除；安裝程式的清理是直接刪除，不另留回收副本。
 
 輸入法清單只經 Windows 的 `InstallLayoutOrTip` 加入或移除輕羽注音自己的 TIP（由 Windows 加在最後，缺少中文（台灣）時一併加入），不改寫其他語言與輸入法；之後從 `HKCU\Control Panel\International\User Profile` 讀回，只核對輕羽注音的配置。某個語言只剩輕羽注音時拒絕解除安裝，因為移除最後一個輸入法會讓 Windows 連語言一起拿掉。變更前保存註冊（含上述清單）、啟動檔案、登入啟動與更新檢查排程，失敗時嘗試完整回復。常駐核心由工作排程器根目錄的隱藏工作 `ShanjieCore` 在任一使用者登入時啟動；安裝時移除舊版的 `Run` 啟動值，解除安裝時一併移除這個排程與 `FeatherkeyUpdateCheck`。安裝紀錄格式見 [README](../README.md#疑難排解)。
 

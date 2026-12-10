@@ -4,6 +4,8 @@
 
 ## 未發布
 
+- 大幅降低核心常駐記憶體：Working Set 約 360 MiB 降到 50–125 MiB；有個人詞典時 Private 約 85 MiB 降到 40 MiB。（#264）
+
 ## 0.18.0（Windows）
 
 詳見 [0.18.0 版本說明](docs/releases/RELEASE-NOTES-0.18.0.md)。

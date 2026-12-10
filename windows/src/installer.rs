@@ -147,6 +147,36 @@ fn digest(path: &Path) -> Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
+/// `name  hash` lines of a SHA256SUMS.txt as name -> hash; empty when it cannot be read.
+fn sums(folder: &Path) -> std::collections::HashMap<String, String> {
+    fs::read_to_string(folder.join("SHA256SUMS.txt")).unwrap_or_default().lines()
+        .filter_map(|line| line.split_once("  ").map(|(hash, name)| (name.to_owned(), hash.to_owned())))
+        .collect()
+}
+/// The package's data files that the current install already has with the same SHA-256 (most of them between versions):
+/// name -> (installed file, hash). Linking them instead of copying lets an old version's core, still running for an App
+/// that holds the old DLL, share the mapped lexicon and index pages with the new one, and saves the disk space.
+fn unchanged_data(package: &Path, installed: Option<&Path>) -> std::collections::HashMap<String, (PathBuf, String)> {
+    let Some(installed) = installed else { return Default::default() };
+    let previous = sums(installed);
+    sums(package).into_iter()
+        .filter(|(name, hash)| (name.starts_with("data/") || name.starts_with("data\\")) && previous.get(name) == Some(hash))
+        .map(|(name, hash)| (installed.join(&name), name, hash))
+        .filter(|(path, _, _)| path.is_file())
+        .map(|(path, name, hash)| (name, (path, hash)))
+        .collect()
+}
+/// Hard-links `previous` to `destination` when it still has `hash`; false (and nothing left behind) otherwise.
+fn linked_copy(previous: &Path, destination: &Path, hash: &str) -> bool {
+    if fs::hard_link(previous, destination).is_err() {
+        return false;
+    }
+    if digest(destination).is_ok_and(|actual| actual == hash) {
+        return true;
+    }
+    let _ = fs::remove_file(destination);
+    false
+}
 pub fn verified_package(package: &Path) -> Result<Vec<PathBuf>> {
     let mut listed = Vec::new();
     for line in fs::read_to_string(package.join("SHA256SUMS.txt"))?.lines() {
@@ -550,11 +580,16 @@ pub fn install(
     let binaries = target.join("versions").join(&version);
     fs::create_dir_all(&binaries)?;
     progress::step("Copy", "started", "");
+    let unchanged = unchanged_data(package, current_binaries().ok().flatten().as_deref());
     let staging = (|| -> Result<()> {
         for (done, relative) in entries.iter().enumerate() {
             let destination = binaries.join(relative);
             fs::create_dir_all(destination.parent().unwrap())?;
-            fs::copy(package.join(relative), destination)?;
+            let linked = unchanged.get(&*relative.to_string_lossy())
+                .is_some_and(|(previous, hash)| linked_copy(previous, &destination, hash));
+            if !linked {
+                fs::copy(package.join(relative), destination)?;
+            }
             if done % 25 == 0 {
                 progress::count("Copy", done, entries.len());
             }
@@ -1108,7 +1143,8 @@ pub fn uninstall(target: &Path, policy: UserData) -> Result<Option<usize>> {
     } else if personal.exists() {
         // Backups that versions before 0.12.1 kept of retired files.
         pending += remove_tree(&personal.join(".deleted_files"))? + purge_parked(&personal);
-        for file in files(&personal)? {
+        // Rebuilt from the dictionary at the next load.
+        pending += remove_tree(&personal.join(shanjie_core::engine::WINDOWS_PERSONAL_CACHE))?;        for file in files(&personal)? {
             let name = file.file_name().unwrap().to_string_lossy();
             if removed_with_settings(&name) {
                 pending += remove_tree(&file)?;
@@ -1153,6 +1189,38 @@ mod tests {
         for name in ["update-channel.txt", "my-words.tsv", "quick-setup-notes.txt"] {
             assert!(!removed_with_settings(name), "{name}");
         }
+    }
+    #[test]
+    fn only_unchanged_data_files_are_linked_from_the_current_install() {
+        let root = std::env::temp_dir().join(format!("shanjie-unchanged-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (package, installed) = (root.join("package"), root.join("installed"));
+        let write = |folder: &Path, files: &[(&str, &[u8])]| {
+            let mut list = String::new();
+            for (name, bytes) in files {
+                let path = folder.join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(&path, bytes).unwrap();
+                list.push_str(&format!("{}  {name}\n", digest(&path).unwrap()));
+            }
+            fs::write(folder.join("SHA256SUMS.txt"), list).unwrap();
+        };
+        write(&package, &[("data/same.sjlx", b"same"), ("data/changed.tsv", b"new"), ("x64/Featherkey.dll", b"dll")]);
+        write(&installed, &[("data/same.sjlx", b"same"), ("data/changed.tsv", b"old"), ("x64/Featherkey.dll", b"dll")]);
+        let unchanged = unchanged_data(&package, Some(&installed));
+        assert_eq!(unchanged.keys().collect::<Vec<_>>(), ["data/same.sjlx"]);
+        assert!(unchanged_data(&package, None).is_empty());
+
+        let (previous, hash) = &unchanged["data/same.sjlx"];
+        let staged = root.join("staged");
+        fs::create_dir_all(&staged).unwrap();
+        assert!(linked_copy(previous, &staged.join("same.sjlx"), hash));
+        assert_eq!(fs::read(staged.join("same.sjlx")).unwrap(), b"same");
+        // Changed since its SHA256SUMS line: not linked, nothing left behind.
+        fs::write(previous, b"tampered").unwrap();
+        assert!(!linked_copy(previous, &staged.join("again.sjlx"), hash));
+        assert!(!staged.join("again.sjlx").exists());
+        fs::remove_dir_all(&root).unwrap();
     }
     #[test]
     fn cleanup_removes_retired_nested_payload() {
