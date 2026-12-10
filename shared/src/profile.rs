@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub const SCHEMA: u32 = 11;
+pub const SCHEMA: u32 = 12;
 
 /// The model bundle the package ships: always upstream's current released set, whatever it is called.
 pub const BUILTIN: &str = "builtin";
@@ -262,6 +262,11 @@ impl Document {
             for (section, key) in REMOVED_KEYS {
                 self.remove(section, key);
             }
+        }
+        // Earlier Windows templates saved the idle symbol switch as 0, so a saved 0 is not an opt-out yet.
+        // Turn it on once; an opt-out saved in schema 12 and later is kept.
+        if schema < 12 && windows {
+            self.set("punctuation", "symbols_in_composition", 1);
         }
         let defaults = Self::parse(if windows {
             include_str!("../../profiles/windows.ini")
@@ -618,6 +623,10 @@ mod tests {
                 old.migrate();
                 assert_eq!(enabled(&old), value == 1, "{interaction} saved choice {value}");
             }
+            // Older templates saved 0 as the default: Windows turns it on once, upstream keeps it.
+            let mut saved = Document::parse(&format!("[profile]\nschema=11\ninteraction={interaction}\n[punctuation]\nsymbols_in_composition=0\n")).unwrap();
+            saved.migrate();
+            assert_eq!(enabled(&saved), windows, "{interaction} profile saved by an older template");
         }
     }
     #[test]
