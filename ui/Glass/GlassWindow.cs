@@ -146,6 +146,9 @@ internal sealed partial class GlassWindow : IDisposable
         Revealed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>Whether <see cref="Show"/> has been called.</summary>
+    internal bool Shown => shown;
+
     /// <summary>The window has drawn its first frame and is on screen.</summary>
     internal event EventHandler? Revealed;
 
