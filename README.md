@@ -131,7 +131,8 @@ pwsh -File scripts/test.ps1 -Level RELEASE    # x64/x86、UI 與安裝包驗收
 </details>
 
 - [架構](docs/ARCHITECTURE.md)：模組、候選窗規格、設定程式、驗證指令。
-- [上游差異](UPSTREAM-CHANGES.md)：固定的上游提交（[UPSTREAM.json](UPSTREAM.json)）、核心覆蓋與升版流程。
+- [核心整合](UPSTREAM-CHANGES.md)：固定的善解輸入法提交（[UPSTREAM.json](UPSTREAM.json)）、核心覆蓋與平台差異。
+- [微軟注音對照與設定索引](docs/MICROSOFT-IME-DIFFS.md)：按鍵規則、每個設定的預設值，以及和善解輸入法不同的預設。
 - [Windows 驗收流程](docs/TESTING.md)：CTest 分類、案例清冊、報告與基準比較。
 - [設計系統](docs/DESIGN.md)、[延遲與資源](docs/PERFORMANCE.md)、[維護規則](AGENTS.md)。
 - 此分支的原始碼版本見 [RELEASE-CHANNEL.json](RELEASE-CHANNEL.json)，各版說明在 [docs/releases/](docs/releases/)。Linux 版不再維護。
