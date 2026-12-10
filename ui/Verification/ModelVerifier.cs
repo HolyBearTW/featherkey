@@ -136,11 +136,10 @@ internal static class ModelVerifier
             {
                 settings.AppWindow.Resize(size);await Task.Delay(150);
                 var showing=settings.OnlineModels();await Task.Delay(250);
-                var dialog=Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(settings.CaptureElement.XamlRoot)
-                    .Select(p=>p.Child).OfType<Microsoft.UI.Xaml.Controls.ContentDialog>().Single();
+                var dialog=settings.OpenDialog!;
                 try{
-                    var content=(Microsoft.UI.Xaml.Controls.ScrollViewer)dialog.Content;
-                    var panel=(Microsoft.UI.Xaml.Controls.StackPanel)content.Content;
+                    var content=dialog.ContentScroller;
+                    var panel=(Microsoft.UI.Xaml.Controls.StackPanel)dialog.BodyContent;
                     var choices=panel.Children.OfType<Microsoft.UI.Xaml.Controls.ListView>().Single();
                     choices.SelectedIndex=choices.Items.Cast<Microsoft.UI.Xaml.Controls.StackPanel>().ToList()
                         .FindIndex(item=>item.Children.OfType<Microsoft.UI.Xaml.Controls.TextBlock>().First().Text==selected.Name);
@@ -151,7 +150,8 @@ internal static class ModelVerifier
                     foreach(var text in new[]{notes,hint})
                     {
                         var bounds=text.TransformToVisual(content).TransformBounds(new Windows.Foundation.Rect(0,0,text.ActualWidth,text.ActualHeight));
-                        Check(text.ActualHeight>0&&bounds.Bottom<=content.ViewportHeight+1&&bounds.Right<=content.ViewportWidth+1,
+                        // Bounds include the scroller's padding; the visible area is its size less the trailing padding.
+                        Check(text.ActualHeight>0&&bounds.Bottom<=content.ActualHeight-content.Padding.Bottom+1&&bounds.Right<=content.ActualWidth-content.Padding.Right+1,
                             $"model notes and final hint can be read to the bottom at {size.Width}x{size.Height}: {bounds}");
                     }
                     Check(content.ScrollableHeight>0&&Math.Abs(content.VerticalOffset-content.ScrollableHeight)<1,"long model notes scroll to their full end");

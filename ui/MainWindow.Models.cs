@@ -13,9 +13,8 @@ public sealed partial class MainWindow
         if(!modelListReady||selectingModel||Vm.UpdatingModels||ModelSelector.SelectedItem is not ModelChoice choice||choice.Id==Vm.ModelId)return;
         await SelectModelWithConfirmation(choice,async()=>
         {
-            var dialog=new ContentDialog{XamlRoot=Root.XamlRoot,Title="選用模型前請確認",Content=new ScrollViewer{Content=ModelNotes(choice.Catalog),MaxHeight=420,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled},
-                PrimaryButtonText="仍然選用",CloseButtonText="取消",DefaultButton=ContentDialogButton.Close};
-            return await dialog.ShowAsync()==ContentDialogResult.Primary;
+            var dialog=new DialogWindow("選用模型前請確認",ModelNotes(choice.Catalog)){PrimaryButtonText="仍然選用",CloseButtonText="取消"};
+            return await ShowDialog(dialog)==DialogResult.Primary;
         });
     }
     internal async Task SelectModelWithConfirmation(ModelChoice choice,Func<Task<bool>> confirm)
@@ -72,16 +71,14 @@ public sealed partial class MainWindow
     {
         var chosen=Vm.AvailableModels.FirstOrDefault(m=>m.Id==Vm.ModelId);
         if(chosen is null||!ModelCatalog.TakeSwitchOffer(chosen))return;
-        var ask=new ContentDialog{XamlRoot=Root.XamlRoot,Title="改用新的內建模型？",
-            Content=new TextBlock{Text=$"這一版內建 {ModelCatalog.BuiltinName}，比目前使用的「{chosen.Name}」新。",TextWrapping=TextWrapping.Wrap},
-            PrimaryButtonText="改用",CloseButtonText="保留目前模型",DefaultButton=ContentDialogButton.Primary};
-        if(await ask.ShowAsync()!=ContentDialogResult.Primary)return;
+        var ask=new DialogWindow("改用新的內建模型？",$"這一版內建 {ModelCatalog.BuiltinName}，比目前使用的「{chosen.Name}」新。")
+            {PrimaryButtonText="改用",CloseButtonText="保留目前模型",DefaultButton=DialogResult.Primary};
+        if(await ShowDialog(ask)!=DialogResult.Primary)return;
         try{Vm.SelectModel(ModelCatalog.Builtin);Vm.Save();}
         catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException){Vm.Status="尚未改用內建模型："+error.Message;ShowLoadFeedback();return;}
-        var remove=new ContentDialog{XamlRoot=Root.XamlRoot,Title="刪除舊模型？",
-            Content=new TextBlock{Text=$"已改用內建模型。「{chosen.Name}」不再使用，刪除可釋放 {ModelCatalog.FolderSize(chosen)/1048576d:F0} MB；之後需要可再從「取得其他模型」下載。",TextWrapping=TextWrapping.Wrap},
-            PrimaryButtonText="刪除",CloseButtonText="保留",DefaultButton=ContentDialogButton.Close};
-        if(await remove.ShowAsync()!=ContentDialogResult.Primary){ShowLoadFeedback();return;}
+        var remove=new DialogWindow("刪除舊模型？",$"已改用內建模型。「{chosen.Name}」不再使用，刪除可釋放 {ModelCatalog.FolderSize(chosen)/1048576d:F0} MB；之後需要可再從「取得其他模型」下載。")
+            {PrimaryButtonText="刪除",CloseButtonText="保留"};
+        if(await ShowDialog(remove)!=DialogResult.Primary){ShowLoadFeedback();return;}
         try{await ModelCatalog.Remove(chosen);Vm.Status=$"已改用內建模型，並刪除「{chosen.Name}」。";}
         catch(OperationCanceledException){Vm.Status=$"已改用內建模型；「{chosen.Name}」保留。";}
         catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException){Vm.Status=$"已改用內建模型；「{chosen.Name}」未能刪除："+error.Message;}
@@ -93,8 +90,7 @@ public sealed partial class MainWindow
         try
         {
             await RefreshModels();ShowModelNotice();
-            // Another dialog already open (ContentDialog allows one) leaves the offer for the next start.
-            try{await OfferBuiltinSwitch();}catch(System.Runtime.InteropServices.COMException){}
+            await OfferBuiltinSwitch();
             Directory.CreateDirectory(ModelCatalog.Folder);
             modelWatcher=new(ModelCatalog.Folder,"*"){IncludeSubdirectories=true,EnableRaisingEvents=true};
             modelWatcher.Changed+=ModelsChanged;modelWatcher.Created+=ModelsChanged;modelWatcher.Deleted+=ModelsChanged;
@@ -160,8 +156,7 @@ public sealed partial class MainWindow
         var panel=new StackPanel {Spacing=12,MaxWidth=520};panel.Children.Add(listTime);panel.Children.Add(choices);panel.Children.Add(progress);panel.Children.Add(info);
         panel.Children.Add(notes);
         panel.Children.Add(new TextBlock {Text="只列相容配套供下載。完成後選入設定草稿，按主視窗「儲存」才套用；個人詞庫與學習資料保留。",TextWrapping=TextWrapping.Wrap});
-        var content=new ScrollViewer{Content=panel,MaxHeight=420,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
-        var dialog=new ContentDialog {XamlRoot=Root.XamlRoot,Title="取得其他模型",Content=content,PrimaryButtonText="下載並選取",SecondaryButtonText="取消下載",CloseButtonText="關閉",IsPrimaryButtonEnabled=false,IsSecondaryButtonEnabled=false};
+        var dialog=new DialogWindow("取得其他模型",panel) {PrimaryButtonText="下載並選取",SecondaryButtonText="取消下載",CloseButtonText="關閉",IsPrimaryButtonEnabled=false,IsSecondaryButtonEnabled=false};
         List<CatalogRow> rows=[];bool busy=false,closeRequested=false;
         choices.SelectionChanged+=(_,_)=>{
             var row=choices.SelectedIndex>=0?rows[choices.SelectedIndex]:null;
@@ -188,7 +183,7 @@ public sealed partial class MainWindow
             {info.Text="尚未套用模型："+error.Message;}
             finally{busy=false;choices.IsEnabled=true;dialog.IsSecondaryButtonEnabled=false;progress.IsIndeterminate=false;if(closeRequested)dialog.Hide();else dialog.IsPrimaryButtonEnabled=!cancel.IsCancellationRequested;}
         };
-        var shown=dialog.ShowAsync();
+        var shown=ShowDialog(dialog);
         try
         {
             var result=await ModelCatalog.Online(cancel.Token);rows=result.Rows;
