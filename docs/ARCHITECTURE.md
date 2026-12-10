@@ -65,13 +65,13 @@ Windows 的相容索引可以落後於原作者發布清單。模型清單合併
 
 ## 設定程式
 
-WinUI 3 unpackaged 程式（x64，.NET 10／Windows App SDK），以 NativeAOT 加 trim 發布成單一原生執行檔，不依賴系統的 .NET runtime；JSON 走 `Models/JsonContexts.cs` 的 source generator，`{Binding}` 的資料型別要加 `[GeneratedBindableCustomProperty]`。分九頁：一般、中英混打與切換、快捷鍵與符號鍵、標點符號、組字與提交、選字、外觀、預測詞庫與學習、關於與相容性。
+WinUI 3 unpackaged 程式（x64，.NET 10／Windows App SDK），以 NativeAOT 加 trim 發布成單一原生執行檔，不依賴系統的 .NET runtime；JSON 走 `Models/JsonContexts.cs` 的 source generator，`{Binding}` 的資料型別要加 `[GeneratedBindableCustomProperty]`。分九頁：一般、中英混打與切換、快捷鍵與符號鍵、標點符號、組字與提交、選字、外觀、預測詞庫與學習、關於。
 
 設定是草稿，按「儲存」才寫入 `%LOCALAPPDATA%\Featherkey\profile.ini` 並通知已啟用的實例。解析、schema 遷移、範本與保存都在 Rust（`shared/`）；讀取只在記憶體中遷移，明確儲存時才備份與寫回。命令列的 `apply-windows.cmd`／`apply-upstream.cmd` 走同一套邏輯。設定程式跨程序只開一份，重複啟動會轉到既有視窗。
 
-更新檢查由 `Featherkey.UI.exe --check-update` 這個短命程序負責，常駐核心不連網。隱藏排程 `FeatherkeyUpdateCheck`（登入後 2 分鐘、之後每 24 小時）與開啟設定程式都走這個入口。自動檢查關閉、沒有新版或離線時，程序直接結束；排程檢查在這一版 24 小時內已通知過，或系統處於全螢幕或勿擾時也直接結束。開啟設定程式時（`--from-settings`）只要有新版就通知。否則顯示 `UpdateCard`：與設定程式相同的玻璃視窗，以 `WS_EX_NOACTIVATE` 置於主螢幕右下角，不搶焦點，一分鐘後自動關閉。通知時間存在 `update-notice.txt`；出更新的版本不用等 24 小時。「查看更新」以 `--about` 啟動設定程式，已開啟時經單一實例管道轉送 `ABOUT` 請求，保留未儲存的草稿；下載與安裝仍由使用者在「關於」頁操作。
+更新檢查由 `Featherkey.UI.exe --check-update` 這個短命程序負責，常駐核心不連網。隱藏排程 `FeatherkeyUpdateCheck`（登入後 2 分鐘、之後每 24 小時）與開啟設定程式都走這個入口。自動檢查關閉、沒有新版或離線時，程序直接結束；排程檢查在這一版 24 小時內已通知過，或系統處於全螢幕或勿擾時也直接結束。開啟設定程式時（`--from-settings`）只要有新版就通知。否則顯示 `UpdateCard`：與設定程式相同的玻璃視窗，以 `WS_EX_NOACTIVATE` 置於主螢幕右下角，不搶焦點，一分鐘後自動關閉。通知時間存在 `update-notice.txt`；出更新的版本不用等 24 小時。「查看更新」以 `--about` 啟動設定程式，已開啟時經單一實例管道轉送 `ABOUT` 請求，保留未儲存的草稿，切到「關於」並開啟更新對話框；下載與安裝仍由使用者操作。
 
-「關於」頁的「下載並安裝」一次完成下載、核對 SHA-256 與開啟安裝程式。開始時設定具名事件 `Local\Featherkey.UpdateStarted`，右下角卡片收到就關閉，事件仍設定時排程檢查也不再顯示卡片；失敗時清掉。安裝程式在背景執行緒啟動（建立程序時防毒會掃描整個單檔包），安裝視窗以 `--auto-update` 畫出第一個畫面後設定 `Local\Featherkey.UpdateSetupShown`，設定程式等到它才關閉；安裝程式先結束則留在「關於」頁可重試，兩分鐘仍沒有訊號但安裝程式還在執行，就照樣關閉。
+「關於」頁的名片只有版本、一行更新狀態與「檢查更新」。按下一律開更新對話框：查詢結果、完整更新說明（去掉 PR 編號）、下載進度與重試都在裡面，關掉對話框下載仍在背景繼續。對話框的「下載並安裝」一次完成下載、核對 SHA-256 與開啟安裝程式。開始時設定具名事件 `Local\Featherkey.UpdateStarted`，右下角卡片收到就關閉，事件仍設定時排程檢查也不再顯示卡片；失敗時清掉。安裝程式在背景執行緒啟動（建立程序時防毒會掃描整個單檔包），安裝視窗以 `--auto-update` 畫出第一個畫面後設定 `Local\Featherkey.UpdateSetupShown`，設定程式等到它才關閉；安裝程式先結束則留在對話框可重試，兩分鐘仍沒有訊號但安裝程式還在執行，就照樣關閉。
 
 ### 快速設定
 
