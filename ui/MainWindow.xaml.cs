@@ -30,7 +30,6 @@ public sealed partial class MainWindow : UserControl
             // An open bar with no message is an empty strip that eats the bottom of the page.
             if (e.PropertyName == nameof(Vm.Status) && string.IsNullOrWhiteSpace(Vm.Status)) StatusBar.IsOpen = false;
         };
-        Differences.Text = "Windows 操作預設採微軟注音的常用鍵位，Tab 與 → 展開表格，關閉即時預測、選字後聯想及額外的標點／聲調操作；Esc、候選讀音項與符號鍵盤等仍有差異，見專案文件。載入預設後可逐項調整，再按儲存套用。\n候選順序仍由輕羽注音的詞庫、模型與學習決定。微軟的手寫／部首辨識、雲端功能、舊版引擎與私有詞庫格式不包含在輕羽注音中。";
         RefreshPresets(); ShowLoadFeedback();
         Root.Loaded+=InitializeModels;
         Closed+=(_,_)=>{modelsClosed=true;modelScan?.Cancel();modelOperation?.Cancel();modelWatcher?.Dispose();machineWatcher?.Dispose();};

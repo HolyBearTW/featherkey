@@ -319,8 +319,10 @@ internal sealed class UpdateService : IDisposable
     {
         notes = Regex.Replace(notes, @"!?\[([^\]]*)\]\([^)]*\)", "$1");
         notes = Regex.Replace(notes, @"(?m)^\s{0,3}(#{1,6}\s*|>\s*|[-*+]\s+)", "");
-        notes = Regex.Replace(notes, @"<[^>]+>|[`*_~]", "").Trim();
-        return notes[..Math.Min(2000, notes.Length)];
+        notes = Regex.Replace(notes, @"<[^>]+>|[`*_~]", "");
+        // PR 編號在 GitHub 上是連結，在 App 裡點不了，只留文字。
+        notes = Regex.Replace(notes, @"\s*[（(]#\d+(?:[、,，]\s*#\d+)*[）)]", "").Trim();
+        return notes[..Math.Min(8000, notes.Length)];
     }
 
     static bool Expected(Exception e) => e is InvalidDataException or HttpRequestException or IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException or ArgumentException;
