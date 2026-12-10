@@ -143,12 +143,13 @@ jobs:
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+$ ]] || { echo "Unexpected nightly version: $VERSION"; exit 1; }
           tag="v$VERSION"
-          # The changes since the last release are the Changelog's "未發布" section at this commit.
+          # The changes since the latest stable release are the Changelog's "未發布" section at this commit.
           gh api "repos/$GH_REPO/contents/Changelog.md?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw' \
             | awk '/^## /{on = ($0 == "## 未發布"); next} on && (seen || NF) {seen = 1; print}' > unreleased.md
+          stable=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
           {
+            if grep -q . unreleased.md; then printf '## 與最新正式版%s相比的變更\n\n' "${stable:+ $stable }"; cat unreleased.md; echo; fi
             echo "main 自動建置的開發版，只做過封裝完整性檢查，沒有經過發布驗收，可能不穩定。"
-            if grep -q . unreleased.md; then printf '\n## 尚未發布的變更\n\n'; cat unreleased.md; fi
             printf '\n來源 commit：%s\n' "$GITHUB_SHA"
           } > notes.md
           gh release create "$tag" nightly/Featherkey-Windows-Setup.exe nightly/Featherkey-Windows-Setup.exe.sha256 \
