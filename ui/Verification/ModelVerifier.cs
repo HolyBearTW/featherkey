@@ -136,11 +136,10 @@ internal static class ModelVerifier
             {
                 settings.AppWindow.Resize(size);await Task.Delay(150);
                 var showing=settings.OnlineModels();await Task.Delay(250);
-                var dialog=Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(settings.CaptureElement.XamlRoot)
-                    .Select(p=>p.Child).OfType<Microsoft.UI.Xaml.Controls.ContentDialog>().Single();
+                var dialog=settings.OpenDialog!;
                 try{
-                    var content=(Microsoft.UI.Xaml.Controls.ScrollViewer)dialog.Content;
-                    var panel=(Microsoft.UI.Xaml.Controls.StackPanel)content.Content;
+                    var content=dialog.ContentScroller;
+                    var panel=(Microsoft.UI.Xaml.Controls.StackPanel)dialog.BodyContent;
                     var choices=panel.Children.OfType<Microsoft.UI.Xaml.Controls.ListView>().Single();
                     choices.SelectedIndex=choices.Items.Cast<Microsoft.UI.Xaml.Controls.StackPanel>().ToList()
                         .FindIndex(item=>item.Children.OfType<Microsoft.UI.Xaml.Controls.TextBlock>().First().Text==selected.Name);

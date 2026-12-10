@@ -187,12 +187,21 @@ public sealed partial class MainWindow : UserControl
         if (!applied) return;
         Vm.Load(); RefreshPresets(); Vm.Status = "快速設定已套用。"; StatusBar.Severity = InfoBarSeverity.Success; StatusBar.IsOpen = true;
     }
+    /// <summary>Opens a dialog window above this one, in its theme and glass.</summary>
+    internal async Task<DialogResult> ShowDialog(DialogWindow dialog)
+    {
+        OpenDialog = dialog;
+        try { return await dialog.ShowAsync(Host, Root.ActualTheme); }
+        finally { if (OpenDialog == dialog) OpenDialog = null; }
+    }
+    /// <summary>The dialog open above the settings, if any.</summary>
+    internal DialogWindow? OpenDialog { get; private set; }
     private async void ReopenQuickSetup(object sender, RoutedEventArgs args)
     {
         if (Vm.HasChanges)
         {
-            var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme, Title = "先儲存目前的修改？", Content = "快速設定會從已儲存的設定開始，要先把這裡還沒儲存的修改存起來。", PrimaryButtonText = "儲存並繼續", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary || !SaveDraft()) return;
+            var dialog = new DialogWindow("先儲存目前的修改？", "快速設定會從已儲存的設定開始，要先把這裡還沒儲存的修改存起來。") { PrimaryButtonText = "儲存並繼續", CloseButtonText = "取消", DefaultButton = DialogResult.Primary };
+            if (await ShowDialog(dialog) != DialogResult.Primary || !SaveDraft()) return;
         }
         OpenQuickSetup(true);
     }
@@ -206,8 +215,8 @@ public sealed partial class MainWindow : UserControl
     }
     private async void ClearLearning(object sender, RoutedEventArgs args)
     {
-        var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme, Title = "清除選字學習？", Content = "會清除本帳號已儲存的選字偏好，個人詞庫與設定會保留。", PrimaryButtonText = "清除", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        var dialog = new DialogWindow("清除選字學習？", "會清除本帳號已儲存的選字偏好，個人詞庫與設定會保留。") { PrimaryButtonText = "清除", CloseButtonText = "取消" };
+        if (await ShowDialog(dialog) != DialogResult.Primary) return;
         await ClearLearningConfirmed();
     }
     internal async Task ClearLearningConfirmed()
