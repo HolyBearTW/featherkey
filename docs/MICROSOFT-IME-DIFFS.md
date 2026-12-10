@@ -41,7 +41,7 @@ Windows 範本使用上游的按鍵方案 1（微軟注音的按鍵習慣，依 
 
 ### Windows 範本的其他處理
 
-- **標點**：Shift＋符號鍵與 6 個單按符號鍵輸入半形 ASCII，標點排列與部分符號半形不作用；設定頁停用這兩項，並保留原本的選擇。沒有組字時把這些符號送給 App，開啟 `symbols_in_composition` 才留在組字裡。全形與半形符號都可用 ↓ 選替代項：先列原符號和全形替代項，再接符號表。反引號接 Shift＋反斜線輸入「｜」，按 ↓ 可選箭頭。
+- **標點**：Shift＋符號鍵與 6 個單按符號鍵輸入半形 ASCII，標點排列與部分符號半形不作用；設定頁停用這兩項，並保留原本的選擇。沒有組字時，主鍵盤的半形符號與數字鍵盤的 `/ * - + .` 預設留在組字裡（`symbols_in_composition`）；關閉後，半形模式把這些鍵交給 App，全形模式直接送出全形符號。全形與半形符號都可用 ↓ 選替代項：先列原符號和全形替代項，再接符號表。反引號接 Shift＋反斜線輸入「｜」，按 ↓ 可選箭頭。
 - **符號表**：保留舊版的符號家族與「……」「⋯⋯」「——」，補上小麥注音符號表（MIT 署名）、符號鍵盤和可查證的微軟注音候選。星號候選首頁可選「★」「☆」，各組純文字符號之後才接相關 emoji。自訂標點表照上游規則覆寫。[微軟注音使用說明](https://support.microsoft.com/zh-tw/windows/hardware/input-devices/microsoft-traditional-chinese-ime) · [公開符號對照表](https://www.tsjh.ntpc.edu.tw/p/404-1000-6387.php?Lang=zh-tw) · [BopoMola 的 Windows 11 實測](https://github.com/Nanako0129/BopoMola/blob/ced0bc6791cc06f1a2dc626fb1876e8ee6afa6df/docs/windows/ms-zhuyin-ref.md)
 - **數字鍵**：上方數字鍵組成一個字時，候選包含該鍵的數字、注音或聲調與 Shift 符號，依目前的標準或倚天排列決定。單按數字顯示並送出數字本身，按鍵仍保留，後續可組成注音（`184` 是「爸」）；接著按符號鍵時數字保留，符號接在後面（`1` 再 `Shift+5` 是 `1%`）。原鍵混打按數字鍵不開候選，按 ↓ 才列出。
 - **全形模式**：沒有組字時，Shift＋字母與符號鍵改由輸入法送出全形字元。
@@ -50,7 +50,7 @@ Windows 範本使用上游的按鍵方案 1（微軟注音的按鍵習慣，依 
 
 ## 逐項開關
 
-W／S 為全新 Windows／上游範本的值。在設定中載入操作預設只改操作、候選與預測；標「保留」的項目不會被覆寫。目前 schema 11。
+W／S 為全新 Windows／上游範本的值。在設定中載入操作預設只改操作、候選與預測；標「保留」的項目不會被覆寫。目前 schema 12。
 
 | 設定分類與 INI key | 設定頁／作用 | W／S |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ W／S 為全新 Windows／上游範本的值。在設定中載入操作預設只
 | `input.standalone_tones` | 沒有組字時，聲調鍵輸入聲調符號 | 0／1 |
 | `punctuation.style` | 標點排列：apple／mcbopomofo（只在上游範本作用） | apple／apple |
 | `punctuation.half_punct`／`half_punct_mask` | 部分符號使用半形與 27 鍵遮罩（只在上游範本作用） | 0、上游 14 鍵／相同 |
-| `punctuation.symbols_in_composition` | 沒有組字時，符號鍵留在組字區，可按 ↓ 選替代符號（只在 Windows 範本作用）；關閉時照上游送給 App | 0／0 |
+| `punctuation.symbols_in_composition` | 沒有組字時，主鍵盤的半形符號及數字鍵盤的 `/ * - + .` 留在組字區，可按 ↓ 選替代符號（只在 Windows 範本作用）。關閉後，半形模式把這些鍵交給 App，全形模式直接送出全形符號 | 1／0 |
 | `input.context` | 使用少量游標前文作為本機選字及學習前文 | 1／1；保留 |
 | `input.associations` | 數字／滑鼠選字後的後續詞聯想 | 0／0 |
 | `input.learning` | 學習明確選字並在提交時記錄 | 1／1；保留 |
@@ -138,7 +138,7 @@ Ctrl 標點不再靠改成上游 Shift 標點來模擬，避免 Ctrl＋[ 變成�
 
 ## 遷移與通知
 
-設定讀取只在記憶體中遷移舊 schema；明確儲存時才備份舊檔並寫回，遇到未知的新版 schema 不覆寫。遷移保留個人偏好、詞庫與學習，即時預測不會自己打開；退役的舊 key（如免聲調／簡拼、`tab_expands`、`right_expands`，以及 schema 11 移除的候選錨點、開候選鍵、空白／Right／Up／Enter／Backspace／Esc 開關與逐鍵標點開關）會移除或改寫。上游範本關掉的逐鍵標點併入半形遮罩。命令列與設定程式共用 `profiles/` 範本與同一套 Rust 邏輯。
+設定讀取只在記憶體中遷移舊 schema；明確儲存時才備份舊檔並寫回，遇到未知的新版 schema 不覆寫。遷移保留個人偏好、詞庫與學習，即時預測不會自己打開；退役的舊 key（如免聲調／簡拼、`tab_expands`、`right_expands`，以及 schema 11 移除的候選錨點、開候選鍵、空白／Right／Up／Enter／Backspace／Esc 開關與逐鍵標點開關）會移除或改寫。上游範本關掉的逐鍵標點併入半形遮罩。schema 12 把舊版 Windows 設定檔的 `symbols_in_composition` 改成開啟一次（舊範本把預設存成 0，分不出手動關閉）。命令列與設定程式共用 `profiles/` 範本與同一套 Rust 邏輯。
 
 儲存時以 v2 非同步通知新版實例，舊版 DLL 保留原本設定，避免共存時互相改寫。沒有 INI 監控或逐鍵查檔：直接改 INI 後，按「重新啟動輸入法」或重新啟用輕羽注音才會讀取。這個按鈕不終止 App，也換不掉 App 已載入的舊版 DLL。
 

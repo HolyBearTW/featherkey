@@ -50,6 +50,27 @@ int wmain(int argc,wchar_t** argv) {
         if(store->text!=expected){std::printf("Text (UTF-16):");for(auto unit:store->text)std::printf(" %04x",(unsigned)unit);std::puts("");}
         require(store->text==expected,check);
     };
+    auto selectSymbolAlternative = [&](const std::wstring& prefix, wchar_t symbol) {
+        expect(prefix + symbol, 1306);
+        press(VK_DOWN);
+        ComPtr<ITfUIElementMgr> ui;
+        ComPtr<IEnumTfUIElements> elements;
+        require(SUCCEEDED(thread.As(&ui)) && SUCCEEDED(ui->EnumUIElements(&elements)), 1307);
+        ComPtr<ITfUIElement> element;
+        ULONG fetched = 0;
+        require(elements->Next(1, &element, &fetched) == S_OK && fetched == 1, 1308);
+        ComPtr<ITfCandidateListUIElement> candidates;
+        UINT count = 0;
+        require(SUCCEEDED(element.As(&candidates)) && SUCCEEDED(candidates->GetCount(&count)) && count > 1, 1309);
+        BSTR text = nullptr;
+        require(SUCCEEDED(candidates->GetString(1, &text)) && text, 1312);
+        const std::wstring alternative(text, SysStringLen(text));
+        SysFreeString(text);
+        require(!alternative.empty() && alternative != std::wstring(1, symbol), 1313);
+        press('2');
+        expect(prefix + alternative, 1314);
+        return alternative;
+    };
     if(scenario==L"mixed-words"||scenario==L"mixed-words-shanjie"){
         auto candidates=[&]{
             ComPtr<ITfUIElementMgr> ui;require(SUCCEEDED(thread.As(&ui)),981);
@@ -198,19 +219,24 @@ int wmain(int argc,wchar_t** argv) {
                 require(!composing(), 1305);
                 std::printf("Mixed symbol order: %ls composed and committed\n", sample.text);
             }
-            press('2', true);
-            expect(expected + L"@", 1306);
-            press(VK_DOWN);
-            ComPtr<ITfUIElementMgr> ui;
-            ComPtr<IEnumTfUIElements> elements;
-            require(SUCCEEDED(thread.As(&ui)) && SUCCEEDED(ui->EnumUIElements(&elements)), 1307);
-            ComPtr<ITfUIElement> element;
-            ULONG fetched = 0;
-            require(elements->Next(1, &element, &fetched) == S_OK && fetched == 1, 1308);
-            ComPtr<ITfCandidateListUIElement> candidates;
-            UINT count = 0;
-            require(SUCCEEDED(element.As(&candidates)) && SUCCEEDED(candidates->GetCount(&count)) && count > 1, 1309);
-            std::puts("Mixed symbol order: Shift+2 and Down opened candidates from an empty composition");
+        }
+        const struct { int key; bool shift; wchar_t mark; } symbols[] = {
+            {VK_OEM_PLUS, false, L'='}, {VK_OEM_5, true, L'|'}, {'2', true, L'@'},
+            {'3', true, L'#'}, {'4', true, L'$'}, {VK_OEM_2, true, L'?'},
+            {VK_OEM_5, false, L'\\'}, {VK_OEM_COMMA, true, L'<'}, {VK_OEM_PERIOD, true, L'>'},
+            {VK_OEM_4, false, L'['}, {VK_OEM_6, false, L']'}, {VK_OEM_MINUS, true, L'_'},
+            {'9', true, L'('}, {'0', true, L')'}, {'5', true, L'%'}, {'6', true, L'^'},
+            {'7', true, L'&'}, {'1', true, L'!'}, {VK_OEM_1, true, L':'},
+            {VK_OEM_7, false, L'\''}, {VK_OEM_7, true, L'"'},
+            {VK_OEM_PLUS, true, L'+'}, {'8', true, L'*'},
+        };
+        for (const auto [key, shift, mark] : symbols) {
+            std::printf("Default composition for main keyboard symbol %lc\n", mark);
+            press(key, shift);
+            const auto alternative = selectSymbolAlternative(expected, mark);
+            expected += alternative;
+            press(VK_RETURN);
+            expect(expected, 1315);
         }
     }else if(scenario==L"standalone-tones"){
         for(int key:{'3','4','6','7'}){press(key);press(VK_RETURN,false,false,false);}
@@ -271,6 +297,15 @@ int wmain(int argc,wchar_t** argv) {
         press(VK_ESCAPE);
         require(store->text==committed+L"`"&&compositions()==0,984);
     }else if(scenario==L"numpad"){
+        // The Windows template lets a keypad operator open candidates from an empty composition.
+        for (const auto [key, mark] : {std::pair{VK_ADD, L'+'}, {VK_SUBTRACT, L'-'},
+                                       {VK_MULTIPLY, L'*'}, {VK_DIVIDE, L'/'}, {VK_DECIMAL, L'.'}}) {
+            std::printf("Default composition for keypad operator %lc\n", mark);
+            press(key);
+            selectSymbolAlternative(L"", mark);
+            press(VK_ESCAPE);
+            expect(L"", 1316);
+        }
         for(int vk=VK_NUMPAD0;vk<=VK_NUMPAD9;vk++)press(vk);
         for(int vk:{VK_ADD,VK_SUBTRACT,VK_MULTIPLY,VK_DIVIDE,VK_DECIMAL})press(vk);
         require(store->text==L"0123456789+-*/.",934);
@@ -285,15 +320,21 @@ int wmain(int argc,wchar_t** argv) {
         base=store->text;press(VK_OEM_3);press('U');press(VK_NUMPAD4);press('E');press(VK_NUMPAD0);press(VK_NUMPAD0);press(VK_SPACE);
         require(store->text==base+L"一",938);
     }else if(scenario==L"fullwidth"){
-        // Upstream scheme 1 passes Shift+letters and symbols on with nothing composed; full width types them full-width.
+        // With symbol composition disabled, idle symbol keys pass through in half-width mode.
         require(!press('A',true,false,false)&&store->text.empty(),937);
         // An IMM32 host such as Premiere loses a key OnTestKeyDown claims and OnKeyDown hands back (#226).
-        for(auto [vk,shift]:{std::pair<int,bool>{VK_OEM_COMMA,true},{'A',true},{'2',true},{VK_OEM_4,false}}){
+        for(auto [vk,shift]:{std::pair<int,bool>{VK_OEM_COMMA,true},{'A',true},{'2',true},{VK_OEM_4,false},{VK_OEM_PLUS,true},{'8',true},
+                             {VK_ADD,false},{VK_SUBTRACT,false},{VK_MULTIPLY,false},{VK_DIVIDE,false},{VK_DECIMAL,false}}){
             BYTE keyboard[256]{};keyboard[VK_NUMLOCK]=1;if(shift)keyboard[VK_SHIFT]=keyboard[VK_LSHIFT]=0x80;
             require(SetKeyboardState(keyboard),1090);BOOL test=TRUE;
             LPARAM flags=LPARAM(1)|(LPARAM(MapVirtualKeyW(vk,MAPVK_VK_TO_VSC))<<16);
             require(SUCCEEDED(keys->OnTestKeyDown(context.Get(),vk,flags,&test))&&!test&&store->text.empty(),1091);
         }
+        for (int key : {'S', 'U', '3'}) press(key);
+        press(VK_DIVIDE);
+        selectSymbolAlternative(L"你", L'/');
+        press(VK_ESCAPE);
+        expect(L"", 1317);
         press(VK_SPACE,true);press('A',true);press('2',true);expect(L"Ａ＠",938);
         press('S');press('U');press('3');expect(L"Ａ＠你",939);
         press('B',true);expect(L"Ａ＠你Ｂ",940);
@@ -301,6 +342,10 @@ int wmain(int argc,wchar_t** argv) {
         press(VK_SPACE,true);
         require(!press('C',true,false,false)&&store->text==L"Ａ＠你Ｂ",942);
         require(SUCCEEDED(keys->OnSetFocus(FALSE))&&store->text==L"Ａ＠你Ｂ",944);
+        press(VK_SPACE, true);
+        press(VK_ADD);
+        expect(L"Ａ＠你Ｂ＋", 1318);
+        require(!press(VK_DOWN, false, false, false), 1319);
     }else if(scenario==L"fullwidth-english"){
         press(VK_SPACE,true);press('A');press('2');press(VK_OEM_PERIOD);press(VK_SPACE);
         require(store->text==L"ａ２．　",945);

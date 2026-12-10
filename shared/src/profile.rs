@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub const SCHEMA: u32 = 11;
+pub const SCHEMA: u32 = 12;
 
 /// The model bundle the package ships: always upstream's current released set, whatever it is called.
 pub const BUILTIN: &str = "builtin";
@@ -262,6 +262,11 @@ impl Document {
             for (section, key) in REMOVED_KEYS {
                 self.remove(section, key);
             }
+        }
+        // Earlier Windows templates saved the idle symbol switch as 0, so a saved 0 is not an opt-out yet.
+        // Turn it on once; an opt-out saved in schema 12 and later is kept.
+        if schema < 12 && windows {
+            self.set("punctuation", "symbols_in_composition", 1);
         }
         let defaults = Self::parse(if windows {
             include_str!("../../profiles/windows.ini")
@@ -524,10 +529,7 @@ mod tests {
         assert!(!windows.flag("punctuation", "half_punct", true), "scheme 1 already sends half-width marks");
         for text in [include_str!("../../profiles/windows.ini"), include_str!("../../profiles/upstream.ini")] {
             let mut doc = super::Document::parse(text).unwrap();
-            assert_eq!(doc.input_options() & 1 << 28, 0, "symbol keys go to the app by default, as upstream");
             doc.set("input", "standalone_tones", 1); doc.set("punctuation", "style", "mcbopomofo");
-            doc.set("punctuation", "symbols_in_composition", 1);
-            assert_ne!(doc.input_options() & 1 << 28, 0, "the switch reaches the core");
             let shell = 1 << 26 | 1 << 27;
             assert_eq!(doc.input_options() & !(shanjie_core::engine::WINDOWS_INPUT_OPTIONS | shell), 0, "every bit is one the core takes");
         }
@@ -607,6 +609,25 @@ mod tests {
     use super::*;
     fn template(windows: bool) -> Document {
         Document::parse(if windows { include_str!("../../profiles/windows.ini") } else { include_str!("../../profiles/upstream.ini") }).unwrap()
+    }
+    #[test]
+    fn idle_symbols_use_the_interaction_default_and_keep_saved_choices() {
+        let enabled = |doc: &Document| doc.input_options() & (1 << 28) != 0;
+        for (windows, interaction) in [(true, "windows"), (false, "shanjie")] {
+            assert_eq!(enabled(&template(windows)), windows, "{interaction} template");
+            let mut old = Document::parse(&format!("[profile]\nschema=10\ninteraction={interaction}\n")).unwrap();
+            old.migrate();
+            assert_eq!(enabled(&old), windows, "{interaction} profile without the setting");
+            for value in [0, 1] {
+                old.set("punctuation", "symbols_in_composition", value);
+                old.migrate();
+                assert_eq!(enabled(&old), value == 1, "{interaction} saved choice {value}");
+            }
+            // Older templates saved 0 as the default: Windows turns it on once, upstream keeps it.
+            let mut saved = Document::parse(&format!("[profile]\nschema=11\ninteraction={interaction}\n[punctuation]\nsymbols_in_composition=0\n")).unwrap();
+            saved.migrate();
+            assert_eq!(enabled(&saved), windows, "{interaction} profile saved by an older template");
+        }
     }
     #[test]
     fn templates_default_to_upstream_mixing_without_the_reading_panel() {

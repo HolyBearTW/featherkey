@@ -96,7 +96,7 @@ fn restored_symbol_candidates_enter_the_composition_from_an_idle_key() {
     engine.set_key_scheme(1).unwrap();
     for key in [Key::ch('\\', 0), Key::ch('8', MOD_SHIFT), Key::ch('=', 0)] {
         let passed = engine.key(key).unwrap();
-        assert!(!passed.handled && passed.preedit.is_empty() && passed.commit.is_empty(), "the switch is off by default, as upstream K8");
+        assert!(!passed.handled && passed.preedit.is_empty() && passed.commit.is_empty(), "an explicit opt-out follows upstream K8");
     }
     engine.set_windows_input_options(1 << 28);
 

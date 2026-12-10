@@ -57,6 +57,7 @@ pub(super) enum KeyAction {
     Ime,
     English(char),
     ComposedAscii(ShanjieKey),
+    CommitSymbol(char),
 }
 
 impl KeyAction {
@@ -286,6 +287,17 @@ impl Data {
                 key.modifiers &= !16;
             }
             if s.special.mode == 0 && numpad_literal(vk, key, &s.snapshot) {
+                let ch = char::from_u32(key.ch).unwrap();
+                if matches!(ch, '/' | '*' | '-' | '+' | '.')
+                    && s.snapshot.preedit.is_empty()
+                    && p.get("profile", "interaction", "windows") == "windows"
+                    && !p.flag("punctuation", "symbols_in_composition", false)
+                {
+                    // In full-width mode the TIP still types the converted character. An open list (associations
+                    // after a commit) must close, so the TIP sends the symbol itself rather than leave the list up.
+                    let listed = s.associated.active() || !s.snapshot.candidates.is_empty();
+                    return Ok(if s.full_width || listed { KeyAction::CommitSymbol(ch) } else { KeyAction::Pass });
+                }
                 return Ok(KeyAction::Ime);
             }
             if Special::starts(key, p) {
@@ -404,6 +416,18 @@ impl Data {
         spaced.get()
     }
 
+    fn commit_ascii(self: &Rc<Self>, context: &ITfContext, cookie: u32, ch: char) -> Result<bool> {
+        let mut out = {
+            let mut s = self.state.borrow_mut();
+            s.associated.clear();
+            output(s.engine.reset(false))?
+        };
+        out.commit.push(ch);
+        out.handled = true;
+        self.apply(context, cookie, out, false)?;
+        Ok(true)
+    }
+
     pub(super) fn key_down(
         self: &Rc<Self>,
         context: &ITfContext,
@@ -413,16 +437,17 @@ impl Data {
     ) -> Result<bool> {
         self.mode_revision.set(self.mode_revision.get() + 1);
         unsafe { self.indicator.borrow_mut().hide(); }
-        match self.key_action(context, vk, flags)? {
-            KeyAction::Ime => {}
+        let symbol = match self.key_action(context, vk, flags)? {
+            KeyAction::Ime => None,
             KeyAction::ComposedAscii(key) => {
                 let out = output(self.state.borrow_mut().engine.key(key))?;
                 let handled = out.handled;
                 self.apply(context, cookie, out, false)?;
                 return Ok(handled);
             }
+            KeyAction::CommitSymbol(ch) => Some(ch),
             _ => return Ok(false),
-        }
+        };
         let p = self.state.borrow().prefs.clone();
         if p.flag("shortcuts", "ctrl_space_toggle", false)
             && plain_shortcut(vk, VK_CONTROL, VK_SHIFT)
@@ -461,6 +486,9 @@ impl Data {
                 out
             };
             self.apply(context, cookie, out, false)?;
+        }
+        if let Some(ch) = symbol {
+            return self.commit_ascii(context, cookie, ch);
         }
         if let Some(forward) = page_key(vk) {
             self.page_at(context, cookie, forward)?;
@@ -629,11 +657,7 @@ impl Data {
             let Some(ch) = ascii_key(vk, flags)? else {
                 return Ok(false);
             };
-            let mut out = output(self.state.borrow_mut().engine.reset(false))?;
-            out.commit.push(ch);
-            out.handled = true;
-            self.apply(context, cookie, out, false)?;
-            return Ok(true);
+            return self.commit_ascii(context, cookie, ch);
         }
         {
             let composing = !self.state.borrow().snapshot.preedit.is_empty();

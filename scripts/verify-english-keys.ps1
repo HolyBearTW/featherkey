@@ -58,8 +58,8 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
    if($case[1] -like 'mixed-words*'){
       $text=$text -replace '(?m)^prediction=.*','prediction=1' -replace '(?m)^learning=.*','learning=1'
    }
-   if($case[1] -eq 'english-symbol-order' -and $case[0] -eq 1){
-      $text=$text -replace '(?m)^symbols_in_composition=0\r?$','symbols_in_composition=1'
+   if($case[1] -eq 'fullwidth'){
+      $text=$text -replace '(?m)^symbols_in_composition=.*','symbols_in_composition=0'
    }
    if($case[1] -eq 'backquote-disabled'){$text=$text -replace '(?m)^backquote_symbols=.*','backquote_symbols=0'}
    $env:SHANJIE_TEST_PINYIN=if($case[2] -ge 3){'1'}else{$null}

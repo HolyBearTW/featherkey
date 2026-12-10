@@ -292,7 +292,7 @@ impl Data {
         match self.key_action(context, vk, flags)? {
             super::keys::KeyAction::Pass => return Ok(false),
             super::keys::KeyAction::English(ch) => return Ok(self.insert_english_spacing(context, ch)),
-            super::keys::KeyAction::Ime | super::keys::KeyAction::ComposedAscii(_) => {}
+            super::keys::KeyAction::Ime | super::keys::KeyAction::ComposedAscii(_) | super::keys::KeyAction::CommitSymbol(_) => {}
         }
         if shift(vk) {
             self.shift_down(vk, flags);
