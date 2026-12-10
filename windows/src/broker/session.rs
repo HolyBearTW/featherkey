@@ -101,6 +101,7 @@ pub fn run(mut pipe: File, data: PathBuf, sessions: Sessions) {
     if unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle(), &mut client_pid) } == 0 { return; }
     let mut attached: Option<(String, Arc<Mutex<State>>)> = None;
     while let Ok(request) = read::<Request>(&mut pipe) {
+        crate::memory::touch();
         let injection = if let Request::Apply { sequence, op } = &request {
             fault(*sequence, op)
         } else {

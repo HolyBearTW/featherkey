@@ -36,6 +36,37 @@ pub(crate) fn trim_mapped_views() -> usize {
     covered
 }
 
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+/// Seconds since `STARTED` of the last client request.
+static LAST_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const IDLE_TRIM: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+fn now() -> u64 {
+    STARTED.get_or_init(std::time::Instant::now).elapsed().as_secs()
+}
+
+/// Records client activity for `start_idle_trim`.
+pub(crate) fn touch() {
+    LAST_REQUEST.store(now(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Trims the mapped views once after every ten idle minutes, so pages read while typing go back to the standby cache
+/// while nobody types.
+pub(crate) fn start_idle_trim() {
+    touch();
+    let _ = std::thread::Builder::new().name("Featherkey idle trim".into()).spawn(|| {
+        let mut trimmed_after = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            let last = LAST_REQUEST.load(std::sync::atomic::Ordering::Relaxed);
+            if now().saturating_sub(last) >= IDLE_TRIM.as_secs() && trimmed_after != Some(last) {
+                trim_mapped_views();
+                trimmed_after = Some(last);
+            }
+        }
+    });
+}
+
 /// Runs `load` and trims the mapped views when it loaded a lexicon or model.
 pub(crate) fn after_load<T>(load: impl FnOnce() -> T) -> T {
     let before = resource_loads();
