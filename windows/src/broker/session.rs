@@ -126,7 +126,7 @@ pub fn run(mut pipe: File, data: PathBuf, sessions: Sessions) {
                     let state = open_or_attach(&sessions, &id, |state| state.touched.elapsed() < IDLE_SESSION, || {
                         let original = source.and_then(|id| sessions.lock().unwrap().get(&id).cloned());
                         let shared = original.and_then(|s| s.lock().unwrap().shared.clone());
-                        let mut engine = Engine::open_local_reusing(&data, &config, shared.as_deref())?;
+                        let mut engine = crate::memory::after_load(|| Engine::open_local_reusing(&data, &config, shared.as_deref()))?;
                         engine.rerank_in_background();
                         if !engine.replay(&replay) {
                             return None;
