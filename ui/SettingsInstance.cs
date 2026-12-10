@@ -112,7 +112,7 @@ internal sealed class SettingsInstance : IDisposable
                     if (duplicate || queue.TryEnqueue(() => {
                         ActivationCount++;
                         Trace("ACTIVATE "+ActivationCount);
-                        if (about) window.ShowSection(MainWindow.Pages.About);
+                        if (about) window.ShowUpdate();
                         if (Environment.GetEnvironmentVariable("SHANJIE_TEST_PROFILE")=="1") return;
                         if (IsIconic(handle)) ShowWindow(handle, 9);
                         window.Activate(); SetForegroundWindow(handle);

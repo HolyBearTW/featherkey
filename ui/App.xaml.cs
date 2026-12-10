@@ -165,7 +165,7 @@ public partial class App : Application
                 instance = await SettingsInstance.Open(about ? "ABOUT" : "SHOW");
                 if (instance is null) { Exit(); return; }
                 var main = new MainWindow(); window = main; instance.Listen(main);
-                if (about) main.ShowSection(MainWindow.Pages.About);
+                if (about) main.ShowUpdate();
                 else if (arguments.Contains(Setup.QuickSetupGate.OpenArgument)) main.OpenQuickSetup(true);
                 else if (Setup.QuickSetupGate.Due(arguments)) main.OpenQuickSetup();
                 main.Host.Show();
