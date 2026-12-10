@@ -147,11 +147,11 @@ jobs:
           gh api "repos/$GH_REPO/contents/Changelog.md?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw' \
             | awk '/^## /{on = ($0 == "## 未發布"); next} on && (seen || NF) {seen = 1; print}' > unreleased.md
           stable=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
-          {
-            if grep -q . unreleased.md; then printf '## 與最新正式版%s相比的變更\n\n' "${stable:+ $stable }"; cat unreleased.md; echo; fi
-            echo "main 自動建置的開發版，只做過封裝完整性檢查，沒有經過發布驗收，可能不穩定。"
-            printf '\n來源 commit：%s\n' "$GITHUB_SHA"
-          } > notes.md
+          if grep -q . unreleased.md; then
+            { printf '## 與最新正式版%s相比的變更\n\n' "${stable:+ $stable }"; cat unreleased.md; } > notes.md
+          else
+            : > notes.md
+          fi
           gh release create "$tag" nightly/Featherkey-Windows-Setup.exe nightly/Featherkey-Windows-Setup.exe.sha256 \
             nightly/Featherkey-Windows-Setup-Offline.exe nightly/Featherkey-Windows-Setup-Offline.exe.sha256 \
             --target "$GITHUB_SHA" --prerelease --latest=false --title "輕羽注音 開發版 $VERSION" --notes-file notes.md
