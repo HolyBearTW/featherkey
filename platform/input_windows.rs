@@ -111,7 +111,11 @@ impl Engine {
             let core = match shared_core {
                 Some(core) => core,
                 None => {
-                    owned_core = windows_load_personal_core(data, &personal_rows, &personal_keys)?;
+                    let built = windows_load_personal_core(data, &personal_rows, &personal_keys)?;
+                    // Mapped from a cache file beside the dictionary: no private copy, and a mapped prediction index.
+                    owned_core = personal.parent()
+                        .and_then(|folder| built.windows_mapped_personal_core(&folder.join(WINDOWS_PERSONAL_CACHE)))
+                        .unwrap_or(built);
                     &owned_core
                 }
             };
@@ -382,6 +386,8 @@ fn windows_parse_personal(
     }
     Ok((rows, keys))
 }
+/// The folder beside a personal dictionary that holds its mapped lexicon core and prediction index.
+pub const WINDOWS_PERSONAL_CACHE: &str = "lexicon-cache";
 fn windows_load_personal_core(
     data: &Path,
     personal_rows: &[(String, String, f64)],

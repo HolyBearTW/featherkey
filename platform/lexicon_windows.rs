@@ -374,4 +374,77 @@ impl Lexicon {
         }
         Ok(Lexicon { max_len, core: self.core.clone(), layer: Some(l), manual: Arc::new(manual), tol: OnceLock::new() })
     }
+
+    /// A core built in memory (a personal dictionary's) moved into a mapped file of `dir`, named by its content hash, so it
+    /// costs no private memory and, having a hash, can take a mapped prediction index (`windows_personal_index_path`). The
+    /// file is written once and reused by every later load of the same core; `None` (layered, already mapped, or any I/O or
+    /// check failure) keeps the core in memory.
+    pub(crate) fn windows_mapped_personal_core(&self, dir: &std::path::Path) -> Option<Lexicon> {
+        if self.core.is_mapped() || self.layer.is_some() {
+            return None;
+        }
+        let image = lexbin::encode(self.core.to_parts(), &self.core.meta);
+        let hash: [u8; 32] = image.get(lexbin::HASH_AT..lexbin::HASH_AT + 32)?.try_into().ok()?;
+        let prefix = windows_personal_prefix(&hash);
+        let path = dir.join(format!("{prefix}.sjlx"));
+        let open = || -> Option<Core> {
+            // SAFETY: the file is only ever replaced by `write_atomic` (rename), never written in place.
+            let mapped = unsafe { crate::mmap::Mapped::open_bounded(&path, Some(lexbin::MAX_FILE)) }.ok()?;
+            let core = lexbin::parse(CoreBytes::Mapped(mapped)).ok()?;
+            (core.b().get(lexbin::HASH_AT..lexbin::HASH_AT + 32) == Some(&hash[..])).then_some(core)
+        };
+        let core = match open() {
+            Some(core) => core,
+            None => {
+                std::fs::create_dir_all(dir).ok()?;
+                lexbin::write_atomic(&path, &image).ok()?;
+                drop(image);
+                match open() {
+                    Some(core) => core,
+                    None => {
+                        let _ = std::fs::remove_file(&path);
+                        return None;
+                    }
+                }
+            }
+        };
+        windows_prune_personal_cache(dir, &prefix);
+        if let Ok(mut dirs) = WINDOWS_PERSONAL_DIRS.lock() {
+            dirs.retain(|(h, _)| h != &hash);
+            dirs.push((hash, dir.to_owned()));
+        }
+        Some(Lexicon::over(Arc::new(core)))
+    }
+}
+
+/// Cache folders of the personal cores mapped by `windows_mapped_personal_core`, by content hash.
+static WINDOWS_PERSONAL_DIRS: std::sync::Mutex<Vec<([u8; 32], std::path::PathBuf)>> = std::sync::Mutex::new(Vec::new());
+
+fn windows_personal_prefix(hash: &[u8; 32]) -> String {
+    let hex: String = hash[..16].iter().map(|b| format!("{b:02x}")).collect();
+    format!("personal-{hex}")
+}
+
+/// Where the prediction index of a mapped personal core and the model with SHA-256 `lm_sha` lives; `None` for any other core.
+pub(crate) fn windows_personal_index_path(core: &Lexicon, lm_sha: &str) -> Option<std::path::PathBuf> {
+    let hash = core.core_image_hash()?;
+    let dir = WINDOWS_PERSONAL_DIRS.lock().ok()?.iter().find(|(h, _)| h == &hash).map(|(_, d)| d.clone())?;
+    Some(dir.join(format!("{}-{}.sjpi", windows_personal_prefix(&hash), lm_sha.get(..16)?)))
+}
+
+/// Removes the files of other personal cores (an older dictionary) after a day; a file another core still maps cannot be
+/// removed and is left for a later load.
+fn windows_prune_personal_cache(dir: &std::path::Path, keep: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("personal-") || name.starts_with(keep) {
+            continue;
+        }
+        let old = entry.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
+        if old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
