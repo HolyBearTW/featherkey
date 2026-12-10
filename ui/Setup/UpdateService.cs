@@ -197,7 +197,7 @@ internal sealed class UpdateService : IDisposable
         var package = files.FirstOrDefault(f => f.GetProperty("name").GetString() == Package);
         var sums = files.FirstOrDefault(f => f.GetProperty("name").GetString() == Package + ".sha256");
         if (package.ValueKind == JsonValueKind.Undefined || sums.ValueKind == JsonValueKind.Undefined) return null;
-        return new(version, PlainNotes(root.GetProperty("body").GetString() ?? ""), root.GetProperty("published_at").GetDateTimeOffset(),
+        return new(version, CleanNotes(root.GetProperty("body").GetString() ?? ""), root.GetProperty("published_at").GetDateTimeOffset(),
             package.GetProperty("size").GetInt64(), ValidateUrl(root.GetProperty("html_url").GetString()!).AbsoluteUri, root.GetProperty("prerelease").GetBoolean())
         {
             Package = ValidateUrl(package.GetProperty("browser_download_url").GetString()!),
@@ -315,11 +315,12 @@ internal sealed class UpdateService : IDisposable
         throw new HttpRequestException("重新導向過多");
     }
 
-    internal static string PlainNotes(string notes)
+    /// <summary>The Markdown <see cref="Controls.ReleaseNotesView"/> shows: links become their text, HTML (the release marker) goes.</summary>
+    internal static string CleanNotes(string notes)
     {
+        notes = Regex.Replace(notes, @"<!--.*?-->", "", RegexOptions.Singleline);
         notes = Regex.Replace(notes, @"!?\[([^\]]*)\]\([^)]*\)", "$1");
-        notes = Regex.Replace(notes, @"(?m)^\s{0,3}(#{1,6}\s*|>\s*|[-*+]\s+)", "");
-        notes = Regex.Replace(notes, @"<[^>]+>|[`*_~]", "");
+        notes = Regex.Replace(notes, @"<[^>]+>", "");
         // PR 編號在 GitHub 上是連結，在 App 裡點不了，只留文字。
         notes = Regex.Replace(notes, @"\s*[（(]#\d+(?:[、,，]\s*#\d+)*[）)]", "").Trim();
         return notes[..Math.Min(8000, notes.Length)];

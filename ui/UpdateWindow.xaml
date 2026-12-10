@@ -19,7 +19,7 @@
                     <HyperlinkButton x:Name="PageLink" Content="在 GitHub 查看" Click="OpenPage"/>
                 </StackPanel>
                 <Border x:Name="NotesCard" Style="{StaticResource OptionCard}" Margin="0,6,0,0">
-                    <TextBlock x:Name="NotesText" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource SjText1Brush}" LineHeight="21"/>
+                    <controls:ReleaseNotesView x:Name="Notes" Foreground="{ThemeResource SjText1Brush}"/>
                 </Border>
             </StackPanel>
         </ScrollViewer>

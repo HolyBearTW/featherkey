@@ -10,6 +10,7 @@ public sealed partial class UpdateWindow : Microsoft.UI.Xaml.Controls.UserContro
 {
     readonly UpdateService updates;
     readonly Action check, install, cancel;
+    string? shownNotes;
 
     internal UpdateWindow(UpdateService updates, Action check, Action install, Action cancel)
     {
@@ -66,8 +67,9 @@ public sealed partial class UpdateWindow : Microsoft.UI.Xaml.Controls.UserContro
         SwitchLink.Visibility = other is not null && offer ? Visibility.Visible : Visibility.Collapsed;
         SwitchLink.Content = other is null ? "" : $"改選{ReleaseName(other)}";
         PageLink.Visibility = u.State is UpdateState.Idle or UpdateState.Checking or UpdateState.Installing ? Visibility.Collapsed : Visibility.Visible;
-        NotesText.Text = notes ? latest!.Notes : "";
-        NotesCard.Visibility = NotesText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        string shown = notes ? latest!.Notes : "";
+        if (shown != shownNotes) { shownNotes = shown; Notes.Show(shown); }
+        NotesCard.Visibility = Notes.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
 
         PrimaryButton.Content = u.State switch
         {
