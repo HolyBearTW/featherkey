@@ -111,10 +111,71 @@ fn collect(root: &Path, folder: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 /// The trailer of `exe`, or `None` for a stub without a package (the zip's launcher).
 pub fn find(exe: &mut fs::File) -> Result<Option<Bundle>> {
     let size = exe.seek(SeekFrom::End(0))?;
-    if size < TRAILER {
+    if let Some(bundle) = trailer_at(exe, size)? {
+        return Ok(Some(bundle));
+    }
+    // Authenticode appends a PE certificate table after the bundle and aligns it to 8 bytes.
+    if size < 64 {
         return Ok(None);
     }
-    exe.seek(SeekFrom::End(-(TRAILER as i64)))?;
+    exe.seek(SeekFrom::Start(0))?;
+    let mut dos = [0u8; 64];
+    exe.read_exact(&mut dos)?;
+    if &dos[..2] != b"MZ" {
+        return Ok(None);
+    }
+    let pe = u32::from_le_bytes(dos[60..64].try_into()?) as u64;
+    if pe > size - 26 {
+        return Ok(None);
+    }
+    exe.seek(SeekFrom::Start(pe))?;
+    let mut header = [0u8; 26];
+    exe.read_exact(&mut header)?;
+    if &header[..4] != b"PE\0\0" {
+        return Ok(None);
+    }
+    let directory = match u16::from_le_bytes(header[24..26].try_into()?) {
+        0x10b => 128u64,
+        0x20b => 144u64,
+        _ => return Ok(None),
+    };
+    if (u16::from_le_bytes(header[20..22].try_into()?) as u64) < directory + 8 {
+        return Ok(None);
+    }
+    exe.seek(SeekFrom::Start(pe + 24 + directory))?;
+    let mut entry = [0u8; 8];
+    exe.read_exact(&mut entry)?;
+    let certificate = u32::from_le_bytes(entry[..4].try_into()?) as u64;
+    let certificate_size = u32::from_le_bytes(entry[4..].try_into()?) as u64;
+    if certificate_size == 0 {
+        return Ok(None);
+    }
+    if certificate_size < 8 || certificate + certificate_size != size {
+        return Err("安裝程式的簽章區段不完整，請重新下載。".into());
+    }
+    for padding in 0..8u64 {
+        if certificate < TRAILER + padding {
+            break;
+        }
+        let end = certificate - padding;
+        if let Some(bundle) = trailer_at(exe, end)? {
+            let mut alignment = [0u8; 7];
+            exe.seek(SeekFrom::Start(end))?;
+            exe.read_exact(&mut alignment[..padding as usize])?;
+            if alignment[..padding as usize].iter().any(|&b| b != 0) {
+                return Err("安裝程式的簽章對齊資料有誤，請重新下載。".into());
+            }
+            return Ok(Some(bundle));
+        }
+    }
+    Ok(None)
+}
+
+fn trailer_at(exe: &mut fs::File, end: u64) -> Result<Option<Bundle>> {
+    if end < TRAILER {
+        return Ok(None);
+    }
+    exe.seek(SeekFrom::Start(end - TRAILER))?;
     let mut trailer = [0u8; TRAILER as usize];
     exe.read_exact(&mut trailer)?;
     if &trailer[..8] != MAGIC {
@@ -123,11 +184,11 @@ pub fn find(exe: &mut fs::File) -> Result<Option<Bundle>> {
     let length = u64::from_le_bytes(trailer[8..16].try_into()?);
     let extracted = u64::from_le_bytes(trailer[16..24].try_into()?);
     let early = u64::from_le_bytes(trailer[24..32].try_into()?);
-    if length > size - TRAILER || early > extracted {
+    if length > end - TRAILER || early > extracted {
         return Err("安裝程式不完整，請重新下載。".into());
     }
     Ok(Some(Bundle {
-        start: size - TRAILER - length,
+        start: end - TRAILER - length,
         length,
         extracted,
         early,
