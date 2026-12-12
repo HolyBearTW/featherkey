@@ -122,7 +122,7 @@
                                 </Grid>
                             </controls:SettingRow>
                             <controls:SettingToggle x:Name="HalfPunctuationToggle" Label="部分符號使用半形" Description="在中文模式輸入選定的半形符號。倚天的 ' 與 = 仍是注音鍵。反引號快捷鍵優先。"
-                                                    IsEnabled="{x:Bind Vm.CanUseHalfPunct, Mode=OneWay}" IsOn="{x:Bind Vm.HalfPunct, Mode=TwoWay}"/>
+                                                    Visibility="{x:Bind Vm.UpstreamKeys, Mode=OneWay}" IsEnabled="{x:Bind Vm.CanUseHalfPunct, Mode=OneWay}" IsOn="{x:Bind Vm.HalfPunct, Mode=TwoWay}"/>
                             <Expander x:Name="HalfPunctuationOptions" Header="自訂半形符號" Margin="14,0,14,12"
                                       HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                       Visibility="{x:Bind Vm.CanCustomizeHalfPunct, Mode=OneWay}">
@@ -139,6 +139,14 @@
                                     </ItemsControl>
                                 </StackPanel>
                             </Expander>
+                            <controls:SettingToggle x:Name="WindowsSymbolWidthToggle" Label="自訂符號全／半形"
+                                                    Description="在中文半形模式逐鍵指定主鍵盤符號的寬度。"
+                                                    Visibility="{x:Bind Vm.MicrosoftKeys, Mode=OneWay}"
+                                                    IsEnabled="{x:Bind Vm.IsZhuyin, Mode=OneWay}" IsOn="{x:Bind Vm.WindowsCustomPunct, Mode=TwoWay}"/>
+                            <controls:SymbolWidthEditor x:Name="WindowsSymbolWidthEditor" Margin="14,0,14,12"
+                                                        Visibility="{x:Bind Vm.ShowWindowsSymbolWidthEditor, Mode=OneWay}"
+                                                        Eten="{x:Bind Vm.IsEtenKeyboard, Mode=OneWay}"
+                                                        FullWidthMask="{x:Bind Vm.WindowsFullPunctMask, Mode=TwoWay}"/>
                         </controls:SettingCard>
                         <TextBlock Text="標點輸入" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
