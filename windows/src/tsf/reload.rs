@@ -206,16 +206,56 @@ impl Activation {
     }
 }
 
+#[derive(Default)]
+struct Retry {
+    target: PathBuf,
+    delay: Duration,
+    // None means this DLL lacks the required handoff interface.
+    next: Option<Instant>,
+}
+
+impl Retry {
+    fn allowed(&self, version: &std::path::Path, now: Instant) -> bool {
+        self.target != version || self.next.is_some_and(|at| now >= at)
+    }
+
+    fn failed(&mut self, target: PathBuf, now: Instant, incompatible: bool) {
+        self.delay = if self.target == target {
+            (self.delay * 2).min(Duration::from_secs(120))
+        } else {
+            Duration::from_secs(2)
+        };
+        self.target = target;
+        self.next = (!incompatible).then(|| now + self.delay);
+    }
+}
+
+#[test]
+fn transient_handoff_failure_allows_the_same_update_after_recovery() {
+    let mut retry = Retry::default();
+    let version = PathBuf::from("versions/new");
+    let now = Instant::now();
+    assert!(retry.allowed(&version, now));
+    retry.failed(version.clone(), now, false);
+    assert!(!retry.allowed(&version, now));
+    let second = now + Duration::from_secs(2);
+    assert!(retry.allowed(&version, second));
+    retry.failed(version.clone(), second, false);
+    assert!(!retry.allowed(&version, second + Duration::from_secs(2)));
+    assert!(retry.allowed(&version, second + Duration::from_secs(4)));
+    retry.failed(version.clone(), second, true);
+    assert!(!retry.allowed(&version, second + Duration::from_secs(300)));
+    assert!(retry.allowed(std::path::Path::new("versions/newer"), second));
+}
+
 struct Runtime {
     versions: PathBuf,
     backend: RefCell<Backend>,
     active: RefCell<Option<Activation>>,
     monitor: RefCell<Option<Monitor>>,
-    rejected: RefCell<Option<PathBuf>>,
     recovering: Cell<Option<u32>>,
     switching: Cell<bool>,
-    /// When to ask the new core again, and the wait after that; reaching the core hashes its executable.
-    retry: Cell<Option<(Instant, Duration)>>,
+    retry: RefCell<Retry>,
 }
 
 impl Runtime {
@@ -244,7 +284,7 @@ impl Runtime {
         let Some(version) = crate::installation::published_version(&self.versions) else {
             return;
         };
-        if version == current.version || self.rejected.borrow().as_ref() == Some(&version) {
+        if version == current.version || !self.retry.borrow().allowed(&version, Instant::now()) {
             return;
         }
         let mut mode = 0;
@@ -253,19 +293,14 @@ impl Runtime {
         {
             return;
         }
-        if self.retry.get().is_some_and(|(at, _)| Instant::now() < at) {
-            return;
-        }
         if !crate::broker::ready_for_handoff(&version.join("data")) {
-            let wait = self.retry.get().map_or(Duration::from_secs(2), |(_, wait)| (wait * 2).min(Duration::from_secs(120)));
-            self.retry.set(Some((Instant::now() + wait, wait)));
+            self.retry.borrow_mut().failed(version, Instant::now(), false);
             return;
         }
-        self.retry.set(None);
         let next = match Backend::load(version.clone()) {
             Ok(next) => next,
             Err(error) => {
-                *self.rejected.borrow_mut() = Some(version);
+                self.retry.borrow_mut().failed(version, Instant::now(), error.code() == E_NOINTERFACE);
                 super::trace(format_args!("TIP update load failed: {error}"));
                 return;
             }
@@ -281,12 +316,12 @@ impl Runtime {
         if result.is_ok() && self.active.borrow().is_some() {
             self.backend.replace(next);
             let _ = current.control.release_spare();
-            self.rejected.borrow_mut().take();
+            self.retry.replace(Retry::default());
             return;
         }
         let _ = next.tip.Deactivate();
         if self.active.borrow().is_some() {
-            *self.rejected.borrow_mut() = Some(version);
+            self.retry.borrow_mut().failed(version, Instant::now(), false);
             let restored = activation.start(&current, mode);
             if restored.is_err() || self.active.borrow().is_none() {
                 let _ = current.tip.Deactivate();
@@ -326,10 +361,9 @@ pub(super) fn new() -> Option<ITfTextInputProcessorEx> {
                 backend: RefCell::new(backend),
                 active: RefCell::new(None),
                 monitor: RefCell::new(None),
-                rejected: RefCell::new(None),
                 recovering: Cell::new(None),
                 switching: Cell::new(false),
-                retry: Cell::new(None),
+                retry: RefCell::default(),
             }),
             _count: Count::new(),
         }
