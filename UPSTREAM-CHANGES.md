@@ -24,6 +24,7 @@
 | `core/src/engine.rs` 選字學習 | 數字鍵、Enter、滑鼠及預測選字先建立可回復的學習，提交時保存一次。分段 Enter 保留前綴的讀音與選字標記，取消或刪改時撤回暫存學習 | `prepare-selection-learning.ps1`、`platform/selection_learning_windows.rs` |
 | `core/src/engine.rs` 確認詞 | 選字標記 `picked`；確認詞參與組字解碼、候選窗與預測列排序；改選過的單字依選字記錄往第一頁移；學習開啟、清除與忘記時一併處理確認詞檔 | `prepare-selection-learning.ps1`、`platform/selection_learning_windows.rs`、`platform/confirmed_words_windows.rs` |
 | `core/src/engine.rs` 候選 | 上游開好的詞庫候選窗後面補 Windows 項目：讀音項（`reading_item`）放最後；原鍵混打時，原始按鍵接在反白項之後。Windows 以預設表補充符號家族，可編輯的全形標點沿用上游的候選、去重及選取規則 | `prepare-candidates.ps1`、`platform/input_windows.rs`、`platform/key_options_windows.rs` |
+| `core/src/engine.rs` 目前詞段 | 候選窗沒開時，上游 `active_span` 以游標前一字找解碼詞段；方案 1（Windows 互動）改以游標上的字找，與組字列反白一致，不再在詞首時底線落到前一個詞。方案 0 與上游一致 | `prepare-candidates.ps1` |
 | `core/src/engine.rs` 按鍵 | `key` 改為 Windows 入口（上游原函式改名 `key_original`），兩種按鍵方案都經過它：字面數字、可關閉的單獨聲調、純注音輸出、「標點保留未完成讀音」（掛在上游 `insert_punct`／`insert_half_punct`）、原鍵混打與容錯、Enter 只提交游標前。原鍵混打用的英文詞表由 Windows 以上游工具產生，核對 v0.6.0 記錄的雜湊後編進核心 | `prepare-keys.ps1`、`prepare-smart-input.ps1`、`platform/key_options_windows.rs`、`platform/smart_input_windows.rs`、`platform/composition_windows.rs` |
 | `core/src/engine.rs` 字根提示與預測 | 字根提示顯示時，組字左右移動保留原預測列。選取預測仍以原讀音範圍取代，從組字中間開一般候選時使用游標所在詞段 | `prepare-smart-input.ps1`、`platform/smart_input_windows.rs`、`windows/src/tsf/keys.rs` |
 | `core/src/engine.rs` 組字上限 | Windows 選項位元 30 把方案 1 的逐段送出上限從 31 提高到 `MAX_SYLLABLES`（128） | `prepare-smart-input.ps1` |
