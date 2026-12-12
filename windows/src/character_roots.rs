@@ -96,6 +96,12 @@ pub(crate) struct RootMatches {
     pub has_more: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RootFocus {
+    Original,
+    Match(usize),
+}
+
 pub(crate) fn lookup(text: &str, quick: bool) -> Option<RootMatches> {
     let mut code = 0;
     let mut length = 0;

@@ -2,7 +2,7 @@ mod raster;
 use std::collections::HashMap;
 
 use crate::{
-    character_roots::RootMatches,
+    character_roots::{RootFocus, RootMatches},
     engine::Snapshot,
     glass::tokens::{FAST_MS, GLIDE, NORMAL_MS, SMOOTH, SPRING},
 };
@@ -278,7 +278,7 @@ pub struct Host {
     /// Show the "空白：英文斷開" hint while an English run is open (profile `english_hint`).
     pub english_hint: bool,
     pub(crate) root_preview: Option<RootMatches>,
-    pub(crate) root_selected: Option<usize>,
+    pub(crate) root_selected: Option<RootFocus>,
     pub(crate) root_codes: Option<String>,
     root_hits: Vec<(usize, f32, f32)>,
     /// The bitmap the last frame was drawn into; it only grows.
@@ -608,6 +608,8 @@ impl Host {
                     text = hint.clone();
                     mark = Some((0, hint.len()));
                 }
+            } else if self.root_selected == Some(RootFocus::Original) {
+                mark = Some((0, units.len()));
             } else if self.anchor_right && cursor < units.len() {
                 // Right anchor: the text after the cursor that the selected candidate replaces (one character per
                 // syllable, so as many characters as the candidate has; one when nothing is selected).
@@ -1106,9 +1108,11 @@ impl Host {
         };
         if let Some(reading) = &self.reading {
             let (left, row) = (READING_SIDE * ratio, READING_TOP * ratio);
-            let root_mark = self.root_selected.and_then(|selected| {
-                self.root_hits.iter().find(|&&(index, _, _)| index == selected).map(|&(_, a, b)| (a, b))
-            });
+            let root_mark = match self.root_selected {
+                Some(RootFocus::Match(selected)) => self.root_hits.iter()
+                    .find(|&&(index, _, _)| index == selected).map(|&(_, a, b)| (a, b)),
+                _ => None,
+            };
             // The accent pill follows the focused root result or the active reading.
             if let Some((a, b)) = root_mark.or(self.reading_mark).filter(|&(a, b)| b > a) {
                 let pill = shape(left + a - 3.0 * ratio, row + ratio, left + b + 3.0 * ratio, row + self.reading_height - ratio, 6.0 * ratio);

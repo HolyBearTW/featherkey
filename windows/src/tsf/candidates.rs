@@ -1,7 +1,7 @@
 use super::{service::Data, Count};
 use crate::{
     candidate::{Host, PICK_MESSAGE, PICK_ROOT_MESSAGE, SCROLL_MESSAGE},
-    character_roots::RootMatches,
+    character_roots::{RootFocus, RootMatches},
     engine::Snapshot,
 };
 use shanjie_core::{engine::KeyKind, ffi::ShanjieKey};
@@ -38,7 +38,7 @@ pub struct Candidates {
     document: RefCell<Option<ITfDocumentMgr>>,
     pub snapshot: RefCell<Snapshot>,
     root_preview: RefCell<Option<RootMatches>>,
-    root_selected: Cell<Option<usize>>,
+    root_selected: Cell<Option<RootFocus>>,
     collapsed_prediction: RefCell<Option<String>>,
     root_codes: RefCell<Option<String>>,
     host: RefCell<Option<Box<Host>>>,
@@ -164,10 +164,24 @@ impl Candidates {
         let kind = KeyKind::from_code(key.kind).filter(|_| key.modifiers == 0);
         let selected = self.root_selected.get();
         let next = match (selected, kind) {
-            (Some(index), Some(KeyKind::Enter)) => return Ok(RootKeyAction::Pick(matches.characters[index])),
-            (Some(index), Some(KeyKind::Left | KeyKind::Up)) => Some(index.saturating_sub(1)),
-            (Some(index), Some(KeyKind::Right | KeyKind::Down)) => Some((index + 1).min(matches.characters.len() - 1)),
-            (None, Some(KeyKind::Up)) if self.snapshot.borrow().selected.is_none() => Some(0),
+            (Some(RootFocus::Match(index)), Some(KeyKind::Enter)) => {
+                return Ok(RootKeyAction::Pick(matches.characters[index]));
+            }
+            (Some(RootFocus::Match(0)), Some(KeyKind::Left)) => Some(RootFocus::Original),
+            (Some(RootFocus::Match(index)), Some(KeyKind::Left | KeyKind::Up)) => {
+                Some(RootFocus::Match(index.saturating_sub(1)))
+            }
+            (Some(RootFocus::Match(index)), Some(KeyKind::Right | KeyKind::Down)) => {
+                Some(RootFocus::Match((index + 1).min(matches.characters.len() - 1)))
+            }
+            (Some(RootFocus::Original), Some(KeyKind::Right | KeyKind::Up)) => Some(RootFocus::Match(0)),
+            (None, Some(KeyKind::Up | KeyKind::Right)) => {
+                let snapshot = self.snapshot.borrow();
+                (snapshot.selected.is_none()
+                    && (kind == Some(KeyKind::Up)
+                        || snapshot.cursor as usize == snapshot.preedit.encode_utf16().count()))
+                .then_some(RootFocus::Match(0))
+            }
             _ => None,
         };
         drop(preview);

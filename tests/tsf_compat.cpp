@@ -119,6 +119,9 @@ int wmain(int argc,wchar_t**argv) {
         if (prediction) require(initial.size() > 1 && initial.front().starts_with(L"日月"), 1366);
         else require(initial.empty(), 1367);
         press(VK_LEFT);
+        press(VK_LEFT);
+        require(store->selection.acpStart == 0 && words() == initial, 1409);
+        press(VK_RIGHT);
         require(store->text == L"日月" && store->selection.acpStart == 1 && words() == initial, 1368);
         press(VK_RIGHT);
         require(store->text == L"日月" && store->selection.acpStart == 2 && words() == initial, 1369);
@@ -139,7 +142,8 @@ int wmain(int argc,wchar_t**argv) {
             press(VK_LEFT);
             press(VK_TAB);
             require(store->selection.acpStart == 1 && words() == initial, 1370);
-            press('2');
+            press(VK_RIGHT);
+            press(VK_RETURN);
             require(store->text == initial[1], 1371);
         } else {
             press(VK_DOWN);
@@ -171,6 +175,34 @@ int wmain(int argc,wchar_t**argv) {
         require(store->text == root && compositions() == 1, 1407);
         press(VK_RETURN);
         require(store->text == root && compositions() == 0, 1408);
+
+        if (!prediction) {
+            for (int key : dayAndMoon) press(key);
+            press(VK_DOWN);
+            const auto ordinary = words();
+            require(!ordinary.empty() && ordinary.front() == L"月", 1410);
+            press(VK_RIGHT);
+            press(VK_RETURN);
+            require(store->text == root + L"日月" && compositions() == 1, 1411);
+            press(VK_ESCAPE);
+            require(store->text == root && compositions() == 0, 1412);
+        }
+
+        for (int key : dayAndMoon) press(key);
+        if (prediction) require(words().size() > 1, 1413);
+        press(VK_RIGHT);
+        press(VK_RIGHT);
+        press(VK_RETURN);
+        const auto secondRoot = root + L"冐";
+        require(store->text == secondRoot && compositions() == 1, 1414);
+        press(VK_RETURN);
+        require(store->text == secondRoot && compositions() == 0, 1415);
+
+        for (int key : dayAndMoon) press(key);
+        press(VK_RIGHT);
+        press(VK_LEFT);
+        press(VK_RETURN);
+        require(store->text == secondRoot + L"日月" && compositions() == 0, 1416);
     } else if(scenario.starts_with(L"shift-retain-") || scenario==L"shift-finish-eten") {
         auto tapShift=[&]{
             keyboard(VK_RSHIFT);down(VK_RSHIFT);
