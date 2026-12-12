@@ -113,7 +113,8 @@ pub(crate) fn lookup(text: &str, quick: bool) -> Option<RootMatches> {
         }
         code = code * 27 + digit + 1;
     }
-    if length == 0 {
+    // A single root is also an ordinary character (人, 中, 心); typing one must not open the lookup.
+    if length < 2 {
         return None;
     }
     let index = Index::get();
@@ -147,6 +148,7 @@ mod tests {
         assert_eq!(lookup("日月", false).unwrap().characters, ['明', '冐']);
         assert!(lookup("日月", true).unwrap().characters.contains(&'明'));
         assert!(lookup("日月光", false).is_none());
+        assert!(lookup("人", false).is_none() && lookup("人", true).is_none());
         assert_eq!(describe("Aa123", false), None);
         assert_eq!(describe("語", true).as_deref(), Some("語 → 卜口"));
         assert!(lookup("日月木", true).is_none());
