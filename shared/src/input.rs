@@ -205,7 +205,11 @@ pub fn page_target(selected: usize, len: usize, forward: bool, wrap: bool) -> Op
 /// The core takes every candidate key as upstream's key scheme defines it, apart from one Windows convenience:
 /// in an entered English completion row the second Tab completes, as in a command line.
 pub fn candidate_key(mut k: ShanjieKey, s: &Snapshot, windows: bool) -> ShanjieKey {
-    if windows && k.kind == 13 && k.modifiers == 0 && s.prediction && s.selected.is_some()
+    if windows && k.kind == 9 && k.modifiers == 0 && !s.associated
+        && !s.reading_hint && s.first == 0 && s.selected == Some(0) && !s.candidates.is_empty()
+    {
+        k.kind = 6; // Up at the first candidate closes the list, like Escape.
+    } else if windows && k.kind == 13 && k.modifiers == 0 && s.prediction && s.selected.is_some()
         && s.english_run_utf16_len != 0 && !s.candidates.is_empty()
     {
         k.kind = 3;

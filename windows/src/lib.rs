@@ -1,4 +1,5 @@
 mod bridge;
+mod character_roots;
 pub mod brand;
 #[cfg(test)]mod mixed_regression;
 #[cfg(feature = "input-diagnostics")]

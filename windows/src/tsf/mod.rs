@@ -11,6 +11,7 @@ mod profile_refresh;
 mod privacy;
 mod recovery;
 mod retirement;
+mod root_hint;
 mod rerank;
 mod prediction;
 mod resident;
