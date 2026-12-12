@@ -8,8 +8,9 @@ use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
     os::windows::ffi::OsStrExt,
-    path::{Component, Path, PathBuf},
+    path::PathBuf,
     rc::{Rc, Weak},
+    time::{Duration, Instant},
 };
 use windows::{
     core::*,
@@ -213,16 +214,8 @@ struct Runtime {
     rejected: RefCell<Option<PathBuf>>,
     recovering: Cell<Option<u32>>,
     switching: Cell<bool>,
-}
-
-fn published_version(versions: &Path) -> Option<PathBuf> {
-    let value =
-        std::fs::read_to_string(versions.parent()?.join(crate::installation::TIP_VERSION)).ok()?;
-    let mut parts = Path::new(&value).components();
-    match (parts.next(), parts.next()) {
-        (Some(Component::Normal(version)), None) => Some(versions.join(version)),
-        _ => None,
-    }
+    /// When to ask the new core again, and the wait after that; reaching the core hashes its executable.
+    retry: Cell<Option<(Instant, Duration)>>,
 }
 
 impl Runtime {
@@ -248,7 +241,7 @@ impl Runtime {
             }
             return;
         }
-        let Some(version) = published_version(&self.versions) else {
+        let Some(version) = crate::installation::published_version(&self.versions) else {
             return;
         };
         if version == current.version || self.rejected.borrow().as_ref() == Some(&version) {
@@ -260,9 +253,15 @@ impl Runtime {
         {
             return;
         }
-        if !crate::broker::ready_for_handoff(&version.join("data")) {
+        if self.retry.get().is_some_and(|(at, _)| Instant::now() < at) {
             return;
         }
+        if !crate::broker::ready_for_handoff(&version.join("data")) {
+            let wait = self.retry.get().map_or(Duration::from_secs(2), |(_, wait)| (wait * 2).min(Duration::from_secs(120)));
+            self.retry.set(Some((Instant::now() + wait, wait)));
+            return;
+        }
+        self.retry.set(None);
         let next = match Backend::load(version.clone()) {
             Ok(next) => next,
             Err(error) => {
@@ -330,6 +329,7 @@ pub(super) fn new() -> Option<ITfTextInputProcessorEx> {
                 rejected: RefCell::new(None),
                 recovering: Cell::new(None),
                 switching: Cell::new(false),
+                retry: Cell::new(None),
             }),
             _count: Count::new(),
         }
