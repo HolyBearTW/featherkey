@@ -342,6 +342,25 @@ pub fn start_installed(data: &Path) -> io::Result<()> {
     connect(data, true, Instant::now() + Duration::from_secs(5)).map(|_| ())
 }
 
+/// An update starts the new core beside this one, and loaded TSF instances switch to it when they are idle;
+/// an instance that cannot switch keeps its pipe here. Once the installer published another version and
+/// no pipe or resumable session is left, this core exits.
+fn exit_when_superseded(data: &Path) {
+    let Some(own) = data.parent().map(Path::to_owned) else { return };
+    let Some(versions) = own.parent().filter(|parent| parent.file_name().is_some_and(|name| name == "versions")).map(Path::to_owned) else {
+        return;
+    };
+    let _ = std::thread::Builder::new().name("Featherkey superseded core".into()).spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(60));
+        if session::CONNECTIONS.load(std::sync::atomic::Ordering::Relaxed) == 0
+            && crate::memory::idle() >= session::IDLE_SESSION
+            && crate::installation::published_version(&versions).is_some_and(|published| published != own)
+        {
+            std::process::exit(0);
+        }
+    });
+}
+
 /// The new user core may still be starting when the installer publishes the version.
 pub(crate) fn ready_for_handoff(data: &Path) -> bool {
     if std::env::var_os("SHANJIE_CORE_LOCAL").is_some() {
@@ -549,6 +568,7 @@ fn serve_inner(data: &Path, decode: bool) -> io::Result<()> {
     let _warm = warm; // Keep resources resident even with no input clients.
     crate::memory::trim_mapped_views();
     crate::memory::start_idle_trim();
+    exit_when_superseded(data);
     crate::word_helper::start_resident(data);
     unsafe { windows::Win32::System::Threading::SetEvent(warmed) }.map_err(|e| io::Error::other(e.to_string()))?;
     let sessions: session::Sessions = Default::default();
