@@ -46,10 +46,22 @@ public sealed partial class Segmented : UserControl
 
     void SyncEnabled() => Opacity = IsEnabled ? 1 : 0.4;
 
-    void Build()
+    internal bool IsOptionEnabled(int index) => index >= 0 && index < items.Count;
+
+    internal bool TrySelect(int index)
+    {
+        if (!IsEnabled || !IsOptionEnabled(index)) return false;
+        SelectedIndex = index;
+        return true;
+    }
+
+    void Build() => Build(Options.Split('|'));
+
+    internal void SetLabels(string first, string second) => Build([first, second]);
+
+    void Build(string[] labels)
     {
         row.Children.Clear(); row.ColumnDefinitions.Clear(); items.Clear();
-        var labels = Options.Split('|');
         for (int i = 0; i < labels.Length; i++)
         {
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
