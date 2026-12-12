@@ -4,6 +4,7 @@ use crate::{
     character_roots::RootMatches,
     engine::Snapshot,
 };
+use shanjie_core::{engine::KeyKind, ffi::ShanjieKey};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -25,12 +26,20 @@ pub(super) enum CandidateAction {
     Scroll { forward: bool, by_item: bool },
 }
 
+pub(super) enum RootKeyAction {
+    Pass,
+    Handled,
+    Pick(char),
+}
+
 pub struct Candidates {
     interface: Cell<*mut std::ffi::c_void>,
     manager: ITfUIElementMgr,
     document: RefCell<Option<ITfDocumentMgr>>,
     pub snapshot: RefCell<Snapshot>,
     root_preview: RefCell<Option<RootMatches>>,
+    root_selected: Cell<Option<usize>>,
+    collapsed_prediction: RefCell<Option<String>>,
     root_codes: RefCell<Option<String>>,
     host: RefCell<Option<Box<Host>>>,
     window: Cell<HWND>,
@@ -69,6 +78,8 @@ pub unsafe fn new(
         document: RefCell::new(None),
         snapshot: RefCell::new(Snapshot::default()),
         root_preview: RefCell::new(None),
+        root_selected: Cell::new(None),
+        collapsed_prediction: RefCell::new(None),
         root_codes: RefCell::new(None),
         host: RefCell::new(None),
         window: Cell::new(HWND::default()),
@@ -133,6 +144,8 @@ impl Candidates {
         }
         self.document.borrow_mut().take();
         self.root_preview.borrow_mut().take();
+        self.root_selected.set(None);
+        self.collapsed_prediction.borrow_mut().take();
         self.set_root_codes(None);
         *self.snapshot.borrow_mut() = Snapshot::default();
     }
@@ -141,6 +154,36 @@ impl Candidates {
     }
     pub(super) fn has_root_preview(&self) -> bool {
         self.root_preview.borrow().is_some()
+    }
+    pub(super) fn root_key(&self, key: ShanjieKey) -> Result<RootKeyAction> {
+        let preview = self.root_preview.borrow();
+        let Some(matches) = preview.as_ref() else { return Ok(RootKeyAction::Pass) };
+        if !self.host.borrow().as_ref().is_some_and(|host| host.shown()) {
+            return Ok(RootKeyAction::Pass);
+        }
+        let kind = KeyKind::from_code(key.kind).filter(|_| key.modifiers == 0);
+        let selected = self.root_selected.get();
+        let next = match (selected, kind) {
+            (Some(index), Some(KeyKind::Enter)) => return Ok(RootKeyAction::Pick(matches.characters[index])),
+            (Some(index), Some(KeyKind::Left | KeyKind::Up)) => Some(index.saturating_sub(1)),
+            (Some(index), Some(KeyKind::Right | KeyKind::Down)) => Some((index + 1).min(matches.characters.len() - 1)),
+            (None, Some(KeyKind::Up)) if self.snapshot.borrow().selected.is_none() => Some(0),
+            _ => None,
+        };
+        drop(preview);
+        if selected != next {
+            self.root_selected.set(next);
+            self.show(true)?;
+        }
+        Ok(if next.is_some() || (selected.is_some() && kind == Some(KeyKind::Esc)) {
+            RootKeyAction::Handled
+        } else {
+            RootKeyAction::Pass
+        })
+    }
+
+    pub(super) fn collapse_prediction(&self, preedit: &str) {
+        self.collapsed_prediction.replace(Some(preedit.to_owned()));
     }
     pub(super) fn set_root_codes(&self, codes: Option<String>) {
         let visible = codes.is_some();
@@ -164,7 +207,19 @@ impl Candidates {
         range: &ITfRange,
         state: Snapshot,
     ) -> Result<()> {
-        let state = crate::input::prediction_wait_view(state, &self.snapshot.borrow());
+        let mut state = crate::input::prediction_wait_view(state, &self.snapshot.borrow());
+        // Keep the engine's passive prediction available to Tab. Only the panel is folded.
+        let prediction_hidden = {
+            let mut collapsed = self.collapsed_prediction.borrow_mut();
+            if state.selected.is_some() || collapsed.as_deref().is_some_and(|text| text != state.preedit) {
+                collapsed.take();
+            }
+            collapsed.is_some() && state.prediction
+        };
+        if prediction_hidden {
+            state.candidates.clear();
+            state.total = 0;
+        }
         // Use the document cursor before panel_view hides the reading panel and resets its cursor.
         let word_offset = state
             .active_segment
@@ -177,14 +232,19 @@ impl Candidates {
         let state = crate::input::panel_view(
             state, self.reading_panel.get() || root_preview.is_some(), self.english_hint.get(),
         );
-        if state.candidates.is_empty() && state.preedit.is_empty()
-            && state.english_run_utf16_len == 0 && self.root_codes.borrow().is_none()
-        {
+        let empty = state.candidates.is_empty() && state.preedit.is_empty()
+            && state.english_run_utf16_len == 0 && self.root_codes.borrow().is_none();
+        if empty && !prediction_hidden {
             self.close();
             return Ok(());
         }
         let listed = !state.candidates.is_empty();
         self.revision.set(self.revision.get() + 1);
+        if state.preedit != self.snapshot.borrow().preedit || state.selected.is_some()
+            || root_preview.as_ref() != self.root_preview.borrow().as_ref()
+        {
+            self.root_selected.set(None);
+        }
         *self.snapshot.borrow_mut() = state;
         self.root_preview.replace(root_preview);
         *self.document.borrow_mut() = Some(context.GetDocumentMgr()?);
@@ -207,7 +267,7 @@ impl Candidates {
         if listed {
             self.manager.UpdateUIElement(self.id.get())?;
         }
-        if !self.native.get() {
+        if empty || !self.native.get() {
             self.show(false)?;
             return Ok(());
         }
@@ -293,6 +353,7 @@ impl Candidates {
             host.anchor_right = self.anchor_right.get();
             host.english_hint = self.english_hint.get();
             host.root_preview.clone_from(&self.root_preview.borrow());
+            host.root_selected = self.root_selected.get();
             host.root_codes.clone_from(&self.root_codes.borrow());
             host.publish(
                 self.snapshot.borrow().clone(),

@@ -278,6 +278,7 @@ pub struct Host {
     /// Show the "空白：英文斷開" hint while an English run is open (profile `english_hint`).
     pub english_hint: bool,
     pub(crate) root_preview: Option<RootMatches>,
+    pub(crate) root_selected: Option<usize>,
     pub(crate) root_codes: Option<String>,
     root_hits: Vec<(usize, f32, f32)>,
     /// The bitmap the last frame was drawn into; it only grows.
@@ -415,6 +416,7 @@ impl Host {
                 anchor_right: true,
                 english_hint: true,
                 root_preview: None,
+                root_selected: None,
                 root_codes: None,
                 root_hits: Vec::new(),
                 buffer: Default::default(),
@@ -646,7 +648,11 @@ impl Host {
                 if matches.has_more {
                     text.push('…' as u16);
                 }
-                DWRITE_TEXT_RANGE { startPosition: start, length: text.len() as u32 - start }
+                let length = text.len() as u32 - start;
+                if self.state.selected.is_none() {
+                    text.extend("  ↑".encode_utf16());
+                }
+                DWRITE_TEXT_RANGE { startPosition: start, length }
             }).or_else(|| self.root_codes.as_ref().map(|codes| {
                 let start = text.len() as u32;
                 text.extend(codes.encode_utf16());
@@ -1100,8 +1106,11 @@ impl Host {
         };
         if let Some(reading) = &self.reading {
             let (left, row) = (READING_SIDE * ratio, READING_TOP * ratio);
-            // The Zhuyin being typed (or the character being chosen) sits on a faint accent pill.
-            if let Some((a, b)) = self.reading_mark.filter(|&(a, b)| b > a) {
+            let root_mark = self.root_selected.and_then(|selected| {
+                self.root_hits.iter().find(|&&(index, _, _)| index == selected).map(|&(_, a, b)| (a, b))
+            });
+            // The accent pill follows the focused root result or the active reading.
+            if let Some((a, b)) = root_mark.or(self.reading_mark).filter(|&(a, b)| b > a) {
                 let pill = shape(left + a - 3.0 * ratio, row + ratio, left + b + 3.0 * ratio, row + self.reading_height - ratio, 6.0 * ratio);
                 canvas.fill(inside, pill, Ink::new(self.palette.mark));
             }

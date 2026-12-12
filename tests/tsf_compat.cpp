@@ -123,6 +123,17 @@ int wmain(int argc,wchar_t**argv) {
         press(VK_RIGHT);
         require(store->text == L"日月" && store->selection.acpStart == 2 && words() == initial, 1369);
 
+        const int openCandidates = prediction ? VK_TAB : VK_DOWN;
+        press(openCandidates);
+        const auto beforeFold = words();
+        require(beforeFold.size() > 1, 1401);
+        press(VK_UP);
+        require(words().empty() && store->text == L"日月" && compositions() == 1, 1402);
+        press(VK_UP);
+        press(VK_RIGHT);
+        press(VK_ESCAPE);
+        require(words().empty() && store->text == L"日月" && store->selection.acpStart == 2, 1403);
+
         if (prediction) {
             // The prediction still replaces the original two readings when picked from a middle caret.
             press(VK_LEFT);
@@ -145,6 +156,21 @@ int wmain(int argc,wchar_t**argv) {
         if (compositions()) press(VK_RETURN);
         require(store->text == chosen && compositions() == 0, 1375);
         require(visibleWindow(L"ShanjieRustCandidates") && words().empty(), 1376);
+
+        for (int key : dayAndMoon) press(key);
+        require(store->text == chosen + L"日月" && compositions() == 1, 1404);
+        press(openCandidates);
+        require(words().size() > 1, 1405);
+        press(VK_UP);
+        require(words().empty() && store->text == chosen + L"日月", 1406);
+        press(VK_UP);
+        press(VK_RIGHT);
+        if (prediction) press(VK_LEFT);
+        press(VK_RETURN);
+        const auto root = chosen + (prediction ? L"明" : L"冐");
+        require(store->text == root && compositions() == 1, 1407);
+        press(VK_RETURN);
+        require(store->text == root && compositions() == 0, 1408);
     } else if(scenario.starts_with(L"shift-retain-") || scenario==L"shift-finish-eten") {
         auto tapShift=[&]{
             keyboard(VK_RSHIFT);down(VK_RSHIFT);

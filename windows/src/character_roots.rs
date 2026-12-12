@@ -90,7 +90,7 @@ pub(crate) fn describe(text: &str, quick: bool) -> Option<String> {
     (!items.is_empty()).then(|| items.join("　"))
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct RootMatches {
     pub characters: Vec<char>,
     pub has_more: bool,
