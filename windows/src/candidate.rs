@@ -650,11 +650,7 @@ impl Host {
                 if matches.has_more {
                     text.push('…' as u16);
                 }
-                let length = text.len() as u32 - start;
-                if self.state.selected.is_none() {
-                    text.extend("  ↑".encode_utf16());
-                }
-                DWRITE_TEXT_RANGE { startPosition: start, length }
+                DWRITE_TEXT_RANGE { startPosition: start, length: text.len() as u32 - start }
             }).or_else(|| self.root_codes.as_ref().map(|codes| {
                 let start = text.len() as u32;
                 text.extend(codes.encode_utf16());
