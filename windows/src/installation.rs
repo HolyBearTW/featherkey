@@ -21,6 +21,7 @@ use windows::{
         },
     },
 };
+pub(crate) const TIP_VERSION: &str = "tip-version.txt";
 pub const STANDARD: &str = "{AC59A613-F813-4DAD-BA97-D221A87A6ACE}";
 pub const ETEN: &str = "{338145B4-047A-4564-A0DE-223DC22C1AE1}";
 pub fn user_sid() -> Result<String> {
