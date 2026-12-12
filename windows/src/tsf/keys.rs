@@ -687,6 +687,13 @@ impl Data {
                     } else if key.kind == 2 && key.modifiers == 0 {
                         raw.push(' ');
                     }
+                    if key.modifiers == 0
+                        && (vk.0 == VK_LEFT.0 as usize || vk.0 == VK_RIGHT.0 as usize)
+                        && s.snapshot.prediction && s.snapshot.selected.is_none()
+                        && s.candidates.as_ref().is_some_and(|panel| panel.data.has_root_preview())
+                    {
+                        key.modifiers = shanjie_core::engine::WINDOWS_KEEP_ROOT_PREDICTIONS;
+                    }
                     let out = if let Some(out) = s.engine.key_with_latin(key, latin) {
                         out
                     } else {

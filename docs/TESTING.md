@@ -50,6 +50,10 @@ x86 只確認 32 位元 DLL 能經 TSF 載入並打字（`release.tsf-smoke.{sta
 | `scripts/verify-profile-coexistence.ps1 -OldPackage <舊安裝包>` | 改 profile 格式；沒有舊套件就是未驗 |
 | `scripts/verify-core-recovery.ps1`、`verify-dictionary-store.ps1`、`verify-profile-refresh.ps1`、`verify-update.ps1` | 改到對應的核心復原、詞典儲存、profile 通知或 Caps Lock 路徑 |
 
+## 本機測試安裝檔
+
+只需要一般版時，建置兩種架構後執行 `pwsh -File scripts/package.ps1 -UseExistingBuild -OnlineOnly`。測試包放在 `build/release-candidates/`，安裝時下載內建模型。
+
 ## 本機發布
 
 ```powershell

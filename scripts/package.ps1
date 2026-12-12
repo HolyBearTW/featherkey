@@ -4,6 +4,7 @@
 param(
     [Parameter(ParameterSetName='Candidate')][switch]$UseExistingBuild,
     [Parameter(ParameterSetName='Candidate')][switch]$SkipVerify,
+    [Parameter(ParameterSetName='Candidate')][switch]$OnlineOnly,
     [Parameter(ParameterSetName='Candidate')][ValidatePattern('^[0-9a-f]{32}$')][string]$CandidateId=[guid]::NewGuid().ToString('N'),
     [Parameter(ParameterSetName='Candidate')][string]$SnapshotHash,
     [Parameter(ParameterSetName='Candidate')][string]$PackagingPermitPath,
@@ -22,6 +23,7 @@ if($Promote -or $ExportCiArtifact){
 $candidateRoot=Join-Path $root "build/release-candidates/$CandidateId"
 $snapshot=$null;$permit=$null
 if($SnapshotHash -or $PackagingPermitPath){
+    if($OnlineOnly){throw 'RELEASE packaging requires both installer forms.'}
     if(!$UseExistingBuild -or $SkipVerify){throw 'A RELEASE snapshot requires existing builds and full package integrity verification.'}
     $permit=Assert-ReleasePackagingPermit $root $PackagingPermitPath $CandidateId $SnapshotHash
     $snapshot=$permit.snapshot
@@ -68,15 +70,20 @@ try {
     }
     # The distributed forms are single-file installers: the setup stub carrying the online package, and an offline one carrying the full package.
     $setup = Join-Path $candidateRoot 'Featherkey-Windows-Setup.exe'
-    $offline = Join-Path $candidateRoot 'Featherkey-Windows-Setup-Offline.exe'
     Preserve-Output $setup
-    Preserve-Output $offline
     $packagingRoot=if($snapshot){Join-Path $snapshot.root 'packaging'}else{Join-Path $root 'dist/setup'}
     if($snapshot){Assert-ReleasePackageCopy $snapshot $output;Assert-OnlinePackage $output $online}
     & "$packagingRoot/shanjie-pack.exe" "$packagingRoot/安裝輕羽注音.exe" $online $setup
     if ($LASTEXITCODE) { throw 'Single-file installer packing failed.' }
-    & "$packagingRoot/shanjie-pack.exe" "$packagingRoot/安裝輕羽注音.exe" $output $offline
-    if ($LASTEXITCODE) { throw 'Offline installer packing failed.' }
+    $offlineHash = $null
+    if (!$OnlineOnly) {
+        $offline = Join-Path $candidateRoot 'Featherkey-Windows-Setup-Offline.exe'
+        Preserve-Output $offline
+        & "$packagingRoot/shanjie-pack.exe" "$packagingRoot/安裝輕羽注音.exe" $output $offline
+        if ($LASTEXITCODE) { throw 'Offline installer packing failed.' }
+        $offlineHash=(Get-FileHash -LiteralPath $offline).Hash.ToLowerInvariant()
+        Set-Content "$offline.sha256" "$offlineHash  Featherkey-Windows-Setup-Offline.exe" -Encoding utf8NoBOM
+    }
     if($snapshot){
         $null=Get-ReleaseSnapshot $root $snapshot.id $snapshot.sha256 -VerifyFiles
         Assert-ReleasePackageCopy $snapshot $output
@@ -85,9 +92,8 @@ try {
     }
     $installerHash=(Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant()
     Set-Content "$setup.sha256" "$installerHash  Featherkey-Windows-Setup.exe" -Encoding utf8NoBOM
-    $offlineHash=(Get-FileHash -LiteralPath $offline).Hash.ToLowerInvariant()
-    Set-Content "$offline.sha256" "$offlineHash  Featherkey-Windows-Setup-Offline.exe" -Encoding utf8NoBOM
     $candidate=[ordered]@{schema=2;id=$CandidateId;snapshot_id=$snapshot.id;snapshot_sha256=$snapshot.sha256;packaging_permit_sha256=$permit.sha256;source=(Get-ReleaseIdentity $root);integrity_verified=(!$SkipVerify);installer_sha256=$installerHash;offline_installer_sha256=$offlineHash;created_utc=[DateTimeOffset]::UtcNow.ToString('O')}
     [IO.File]::WriteAllText((Join-Path $candidateRoot 'candidate.json'),($candidate|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
-    Write-Host "Candidate only: $setup and $offline. Complete local release with scripts/release.ps1."
+    if ($OnlineOnly) { Write-Host "Local online candidate: $setup" }
+    else { Write-Host "Candidate only: $setup and $offline. Complete local release with scripts/release.ps1." }
 } finally { Pop-Location }

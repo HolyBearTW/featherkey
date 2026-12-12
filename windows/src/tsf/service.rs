@@ -1,4 +1,4 @@
-use super::{candidates::{self, CandidateAction}, mode, resident, Count};
+use super::{candidates::{self, CandidateAction}, mode, reload::IFeatherkeyReloadV1, resident, Count};
 use crate::{
     engine::{Engine, Snapshot},
     input::{Associated, Pinyin, Special},
@@ -162,6 +162,7 @@ pub struct Data {
     pub(super) active_word_atom: Cell<Option<u32>>,
     pub ending: Cell<bool>,
     pub editing: Cell<bool>,
+    pending_edits: Cell<usize>,
     pub mode_revision: Cell<u64>,
     pub(super) ascii_spacing_host: bool,
     pub(super) ascii_spacing_continuation: Cell<bool>,
@@ -204,6 +205,7 @@ pub struct Data {
     ITfTextEditSink,
     ITfThreadFocusSink,
     ITfDisplayAttributeProvider,
+    IFeatherkeyReloadV1,
     Agile = false
 )]
 pub(super) struct Service {
@@ -215,6 +217,7 @@ pub fn new() -> ITfTextInputProcessorEx {
         active_word_atom: Cell::new(None),
         ending: Cell::new(false),
         editing: Cell::new(false),
+        pending_edits: Cell::new(0),
         mode_revision: Cell::new(0),
         ascii_spacing_host: std::env::current_exe().ok().is_some_and(|app| {
             super::privacy::app_allows_ascii_spacing(app.file_name().and_then(|name| name.to_str()))
@@ -258,9 +261,17 @@ struct Edit {
     data: Rc<Data>,
     operation: RefCell<Option<Box<dyn FnOnce(u32) -> Result<()>>>>,
 }
+impl Drop for Edit {
+    fn drop(&mut self) {
+        if self.operation.get_mut().is_some() {
+            self.data.pending_edits.set(self.data.pending_edits.get() - 1);
+        }
+    }
+}
 impl ITfEditSession_Impl for Edit_Impl {
     fn DoEditSession(&self, cookie: u32) -> Result<()> {
         let already_editing = self.data.editing.replace(true);
+        self.data.pending_edits.set(self.data.pending_edits.get() - 1);
         let result = self.operation.borrow_mut().take().unwrap()(cookie);
         self.data.editing.set(already_editing);
         if let Err(e) = &result {
@@ -292,6 +303,7 @@ impl Data {
         operation: impl FnOnce(u32) -> Result<()> + 'static,
     ) -> Result<HRESULT> {
         let client = self.state.borrow().client;
+        self.pending_edits.set(self.pending_edits.get() + 1);
         let edit: ITfEditSession = Edit {
             _owner: self.owner(),
             data: self.clone(),
@@ -300,6 +312,26 @@ impl Data {
         .into();
         unsafe { context.RequestEditSession(client, &edit, flags) }
     }
+    pub(super) fn reload_mode(&self) -> Option<u32> {
+        let state = self.state.try_borrow().ok()?;
+        let recovery = self.recovery.try_borrow().ok()?;
+        if state.thread.is_none() || state.composition.is_some()
+            || !state.snapshot.preedit.is_empty() || !state.snapshot.candidates.is_empty()
+            || self.editing.get() || self.ending.get() || self.pending_edits.get() != 0
+            || !recovery.is_empty() || recovery.refresh || state.engine.recovery_pending()
+            || self.later.borrow().is_some() || !self.retiring.borrow().is_empty()
+            || self.profile_update.borrow().is_some() || self.focus_handoff.borrow().is_some()
+            || self.rerank_wait.get().is_some() || self.prediction_wait.get().is_some()
+            || self.word_popup.borrow().as_ref().is_some_and(|popup| popup.active())
+            || self.word_request.borrow().is_some() || self.word_lookup.borrow().is_some()
+        {
+            return None;
+        }
+        let width = state.full_width;
+        drop(state);
+        Some(u32::from(self.chinese()) | (u32::from(width) << 1))
+    }
+
     pub fn chinese(&self) -> bool {
         self.state
             .borrow()
@@ -428,7 +460,7 @@ impl Data {
             if updating || s.engine.recovery_pending() {
                 s.retire_core();
             }
-            let final_text = if s.full_width { crate::input::full_width(&final_text) } else { final_text };
+            let final_text = s.emitted(&final_text);
             (s.context.clone(), s.composition.take(), final_text)
         };
         let pending = self.later.borrow_mut().take();
@@ -665,11 +697,7 @@ impl Data {
             }
             self.diagnostic_range("apply.initial_range",&range,cookie,0);
             let width = self.state.borrow().full_width;
-            let committed = if width {
-                crate::input::full_width(&out.commit)
-            } else {
-                out.commit.clone()
-            };
+            let committed = self.state.borrow().emitted(&out.commit);
             // Only the text sent to the application gains the spaces; the core's commit and learning stay as they are.
             let committed = {
                 let mut s = self.state.borrow_mut();
@@ -822,6 +850,11 @@ impl Data {
         &self, context: &ITfContext, cookie: u32, caret: &ITfRange,
         out: Snapshot, selected: bool, learning_changed: bool,
     ) -> Result<()> {
+        let codes = if out.preedit.is_empty() && !out.commit.is_empty() {
+            self.root_codes(&out.commit)
+        } else {
+            None
+        };
         let candidates = {
             let mut s = self.state.borrow_mut();
             s.context = Some(context.clone());
@@ -859,6 +892,7 @@ impl Data {
             s.candidates.as_ref().map(|c| c.data.clone())
         };
         if let Some(candidates) = candidates {
+            candidates.set_root_codes(codes);
             if let Err(error) = candidates.update(
                 context,
                 cookie,

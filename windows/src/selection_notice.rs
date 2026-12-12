@@ -7,17 +7,21 @@ impl Notice {
         Self::open_at(owner,owner,theme)
     }
     pub(crate) unsafe fn open_at(owner:HWND,source:HWND,theme:u32)->Result<Self> {
-        let class=w!("Shanjie.Selection.Notice.v1");
-        RegisterClassW(&WNDCLASSW{lpfnWndProc:Some(procedure),hInstance:HINSTANCE(crate::tsf::module().0),lpszClassName:class,..Default::default()});
         let mut rect=RECT::default(); GetWindowRect(source,&mut rect)?;
+        Self::popup(owner,source,POINT{x:rect.left,y:rect.top+40},theme,"此欄位無法取得反白內容，請重新反白後再試。")
+    }
+    unsafe fn popup(owner: HWND, source: HWND, anchor: POINT, theme: u32, text: &str) -> Result<Self> {
+        let class=w!("Shanjie.Selection.Notice.v2");
+        RegisterClassW(&WNDCLASSW{lpfnWndProc:Some(procedure),hInstance:HINSTANCE(crate::tsf::module().0),lpszClassName:class,..Default::default()});
         let width=390; let height=60;
         let mut monitor=MONITORINFO{cbSize:std::mem::size_of::<MONITORINFO>() as u32,..Default::default()};
         GetMonitorInfoW(MonitorFromWindow(source,MONITOR_DEFAULTTONEAREST),&mut monitor).ok()?;
-        let x=rect.left.clamp(monitor.rcWork.left,(monitor.rcWork.right-width).max(monitor.rcWork.left));
-        let y=(rect.top+40).clamp(monitor.rcWork.top,(monitor.rcWork.bottom-height).max(monitor.rcWork.top));
+        let x=anchor.x.clamp(monitor.rcWork.left,(monitor.rcWork.right-width).max(monitor.rcWork.left));
+        let y=anchor.y.clamp(monitor.rcWork.top,(monitor.rcWork.bottom-height).max(monitor.rcWork.top));
         let window=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,class,
-            w!("此欄位無法取得反白內容，請重新反白後再試。"),WS_POPUP|WS_BORDER,
+            PCWSTR(crate::wide(text).as_ptr()),WS_POPUP|WS_BORDER,
             if std::env::var_os("SHANJIE_HEADLESS").is_some(){-12000}else{x},y,width,height,Some(owner),None,Some(HINSTANCE(crate::tsf::module().0)),None)?;
+        let notice=Self(window);
         SetWindowLongPtrW(window,GWLP_USERDATA,theme as _);
         SetPropW(window,w!("Shanjie.Notice.Source"),Some(HANDLE(source.0)))?;
         let dpi=windows::Win32::UI::HiDpi::GetDpiForWindow(window).max(96) as i32;
@@ -27,7 +31,7 @@ impl Notice {
         SetWindowPos(window,Some(HWND_TOPMOST),if std::env::var_os("SHANJIE_HEADLESS").is_some(){-12000}else{x},y,width,height,SWP_NOACTIVATE)?;
         SetTimer(Some(window),1,4000,None);SetTimer(Some(window),2,100,None);
         let _=ShowWindow(window,SW_SHOWNOACTIVATE);
-        Ok(Self(window))
+        Ok(notice)
     }
 }
 unsafe extern "system" fn procedure(window:HWND,message:u32,wp:WPARAM,lp:LPARAM)->LRESULT {
@@ -50,8 +54,9 @@ unsafe extern "system" fn procedure(window:HWND,message:u32,wp:WPARAM,lp:LPARAM)
             let dpi=windows::Win32::UI::HiDpi::GetDpiForWindow(window).max(96) as i32;
             let font=CreateFontW(-16*dpi/96,0,0,0,400,0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH.0 as u32,&crate::font::family());
             let old=SelectObject(dc,font.into()); rect.left+=12*dpi/96;rect.right-=12*dpi/96;
-            let mut text=crate::wide("此欄位無法取得反白內容，請重新反白後再試。"); text.pop();
-            DrawTextW(dc,&mut text,&mut rect,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+            let mut text=vec![0;GetWindowTextLengthW(window) as usize+1];
+            let length=GetWindowTextW(window,&mut text).max(0) as usize;
+            DrawTextW(dc,&mut text[..length],&mut rect,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
             SelectObject(dc,old);let _=DeleteObject(font.into());
         }
         let _=EndPaint(window,&paint); return LRESULT(0);
