@@ -403,6 +403,24 @@ int wmain(int argc,wchar_t**argv) {
             require(store->text==before && store->selection.acpStart==caret.acpStart && store->selection.acpEnd==caret.acpEnd,1105);
         }
         keyboard(VK_CONTROL,VK_MENU);BOOL accepted=FALSE;
+        if(scenario==L"modifiers-empty") {
+            // Alt shortcuts can be delivered through the TSF preserved-key route.
+            TF_PRESERVEDKEY chord{VK_OEM_COMMA,TF_MOD_CONTROL|TF_MOD_ALT};
+            GUID id{};
+            require(proxy->GetPreservedKey(context.Get(),&chord,&id)==S_OK,1501);
+            require(SUCCEEDED(keys->OnPreservedKey(context.Get(),id,&accepted)) && accepted,1502);
+            require(store->text==L"符號",1503);
+            keyboard(0);down('1');require(store->text==L"，" && compositions()==0,1504);
+            wchar_t local[32768];GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);
+            auto path=std::wstring(local)+L"\\Featherkey\\profile.ini";
+            require(WritePrivateProfileStringW(L"shortcuts",L"symbol_keyboard",L"0",path.c_str()),1505);
+            localNotify(L"Shanjie.ProfileChanged.v2");
+            require(proxy->GetPreservedKey(context.Get(),&chord,&id)==S_FALSE,1506);
+            require(WritePrivateProfileStringW(L"shortcuts",L"symbol_keyboard",L"1",path.c_str()),1507);
+            localNotify(L"Shanjie.ProfileChanged.v2");
+            require(proxy->GetPreservedKey(context.Get(),&chord,&id)==S_OK,1508);
+            keyboard(VK_CONTROL,VK_MENU);accepted=FALSE;
+        }
         require(SUCCEEDED(keys->OnTestKeyDown(context.Get(),VK_OEM_COMMA,flags(VK_OEM_COMMA,false),&accepted))&&accepted,1106);
         BOOL eaten=FALSE;require(SUCCEEDED(keys->OnKeyDown(context.Get(),VK_OEM_COMMA,flags(VK_OEM_COMMA,false),&eaten))&&eaten,1107);
         keyboard(0);down(VK_ESCAPE);
