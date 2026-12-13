@@ -179,6 +179,7 @@ pub struct Data {
     pub(super) ascii_spacing_host: bool,
     pub(super) ascii_spacing_continuation: Cell<bool>,
     pub(super) profile_update: RefCell<Option<super::profile_refresh::Pending>>,
+    awaiting_profile: Cell<bool>,
     pub(super) generation: Cell<u64>,
     pub(super) recovery: RefCell<super::recovery::Recovery>,
     pub(super) rebuild: RefCell<resident::Rebuild>,
@@ -236,6 +237,7 @@ pub fn new() -> ITfTextInputProcessorEx {
         }),
         ascii_spacing_continuation: Cell::new(false),
         profile_update: RefCell::new(None),
+        awaiting_profile: Cell::new(false),
         generation: Cell::new(0),
         recovery: RefCell::new(Default::default()),
         rebuild: RefCell::new(Default::default()),
@@ -1124,7 +1126,9 @@ impl Data {
         let mode_changed = current.get("input", "chinese", "") != old.get("input", "chinese", "");
         let width_changed =
             current.get("input", "full_width", "") != old.get("input", "full_width", "");
-        if rebuild || mode_changed {
+        // Before the initial profile arrives there is no composition to cancel.
+        // Keep the first key and its context in the normal recovery queue.
+        if !self.awaiting_profile.replace(false) && (rebuild || mode_changed) {
             self.cancel()?;
         }
         let prediction_changed =
@@ -1225,8 +1229,13 @@ impl Data {
         }
         Ok(())
     }
-    pub fn ensure_engine(&self) -> Result<()> {
-        self.prepare_engine()?;
+    pub fn ensure_engine(self: &Rc<Self>) -> Result<()> {
+        if self.awaiting_profile.get() {
+            let prefs = profile::load(&profile::path()).map_err(|_| Error::from_hresult(E_FAIL))?;
+            self.apply_profile(prefs, false, None)?;
+        } else {
+            self.prepare_engine()?;
+        }
         let mut s = self.state.borrow_mut();
         if !s.engine.is_open() {
             // Activation already started the load. An unusually early key joins
@@ -1355,8 +1364,14 @@ impl ITfTextInputProcessorEx_Impl for Service_Impl {
             if let Ok(categories) = CoCreateInstance::<_, ITfCategoryMgr>(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER) {
                 self.data.active_word_atom.set(categories.RegisterGUID(&super::composition_style::ACTIVE_WORD).ok());
             }
-            let preferences =
-                profile::load(&profile::path()).map_err(|_| Error::from_hresult(E_FAIL))?;
+            let preferences = match profile::load(&profile::path()) {
+                Ok(prefs) => { self.data.awaiting_profile.set(false); prefs }
+                Err(_) if profile::uses_remote_profile() => {
+                    self.data.awaiting_profile.set(true);
+                    Document::parse(include_str!("../../../profiles/windows.ini")).map_err(|_| Error::from_hresult(E_FAIL))?
+                }
+                Err(_) => return Err(E_FAIL.into()),
+            };
             let mut path = [0u16; 32768];
             let length = windows::Win32::System::LibraryLoader::GetModuleFileNameW(
                 Some(super::module()),
@@ -1450,7 +1465,9 @@ impl ITfTextInputProcessorEx_Impl for Service_Impl {
                     s.mode_sink = mode_sink;
                 }
             }
-            self.data.prepare_engine()?;
+            if !self.data.awaiting_profile.get() {
+                self.data.prepare_engine()?;
+            }
             Ok(())
         })();
         if let Err(e) = &result {
