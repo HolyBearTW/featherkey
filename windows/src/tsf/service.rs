@@ -172,6 +172,7 @@ impl Drop for State {
 pub struct Data {
     pub state: RefCell<State>,
     pub(super) active_word_atom: Cell<Option<u32>>,
+    pub(super) symbol_key_registered: Cell<bool>,
     pub ending: Cell<bool>,
     pub editing: Cell<bool>,
     pending_edits: Cell<usize>,
@@ -228,6 +229,7 @@ pub fn new() -> ITfTextInputProcessorEx {
     let data = Rc::new(Data {
         state: RefCell::new(State::default()),
         active_word_atom: Cell::new(None),
+        symbol_key_registered: Cell::new(false),
         ending: Cell::new(false),
         editing: Cell::new(false),
         pending_edits: Cell::new(0),
@@ -517,6 +519,7 @@ impl Data {
         self.rebuild.borrow_mut().reset();
         let cancelled=self.cancel();
         self.retire_before_deactivate();
+        self.preserve_symbol_key(false);
         // Unadvising TSF and destroying the last native window can synchronously
         // call OnPopContext. Detach ownership before any external cleanup.
         let (thread,client,sinks,bar,button,mode_sink,candidates,watcher,observer)={
@@ -1179,6 +1182,7 @@ impl Data {
                 c.data.vertical.set(current.vertical_candidates());
             }
         }
+        self.preserve_symbol_key(current.flag("shortcuts", "symbol_keyboard", true));
         if let Some(engine) = retired { resident::retire(engine); }
         if adopted { configure_prediction_notification(&mut self.state.borrow_mut())?; }
         if let Some(popup)=self.word_popup.borrow().as_ref(){let _=popup.set_appearance(current.number("appearance","theme",0),crate::appearance::Appearance::from_document(&current));}
@@ -1432,6 +1436,7 @@ impl ITfTextInputProcessorEx_Impl for Service_Impl {
             self.data.state.borrow_mut().candidates = Some(candidates);
             let keys: ITfKeystrokeMgr = thread.cast()?;
             keys.AdviseKeyEventSink(client, &self.to_interface::<ITfKeyEventSink>(), true)?;
+            self.data.preserve_symbol_key(preferences.flag("shortcuts", "symbol_keyboard", true));
             let source: ITfSource = thread.cast()?;
             let thread_sink = source.AdviseSink(
                 &ITfThreadMgrEventSink::IID,
